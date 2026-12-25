@@ -1,0 +1,17 @@
+{
+  "name": "white-page",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2"
+  }
+}

@@ -1,0 +1,167 @@
+# The guide
+
+Everything White can do, in more detail than the [README](README.md).
+
+## What the agent can do
+
+| Tool | What it does |
+|---|---|
+| `look` | Reads the board as lines of Chalk, and what you selected, wrote and changed since last time |
+| `draw` | Draws and changes with lines of Chalk, as one step. A line that does not work comes back with its number and a hint |
+| `arrange` | Tidies items as a flow, tree, grid or columns |
+| `say` | Writes a line in the board's chat, with answers you can click |
+| `wait` | Listens until you write, answer or change something |
+| `picture` | Sees the board as an image, to check its own work |
+| `map` | Draws a codebase: its parts and who uses whom |
+
+Every answer names the page the agent is on. After drawing, the board also tells it if that step made a mess: things on top of each
+other, words that do not fit, an arrow through a box.
+
+**You come first.** While you drag an item or write in it, an agent cannot move it, reword it or remove it. And if you moved or
+reworded something while the agent was thinking, its next step leaves that alone and tells it what you did. Only if it then asks
+again does it go through. The rest of the same step, such as a colour, is not held up.
+
+**The view follows the agent** until you move or zoom the board yourself. Then it is yours. Press 1 to see everything and let it
+follow again.
+
+Every step an agent takes can be undone as one step: next to what it is doing, or later in the chat. Hold "Before" next to it to see
+the board without that step. Your own undo (⌘Z) only takes back your own work.
+
+**Show it what you mean.** Hold K and circle something, or tap it. The next line you write in the chat carries it.
+
+### How fast
+
+The same two tasks, done once by each agent on an M4 Max, with the first version of these tools and with these. Seconds are from start
+to finish, tokens are what the model wrote. One run each, so take them as a rough picture. The task files, the program that ran them
+and all results are in [bench](bench).
+
+| | Draw a shop, 16 items and 9 arrows | | Change four things on it | |
+|---|---|---|---|---|
+| | first version | now | first version | now |
+| Claude Sonnet | 6.0 s, 787 | 4.3 s, 315 | not run | 5.2 s, 294 |
+| Claude Opus | 14.3 s, 1,127 | 8.8 s, 567 | 13.3 s, 955 | 9.1 s, 435 |
+| Claude Haiku | 23.1 s, 4,441 | 9.8 s, 1,832 | 10.9 s, 1,546 | 10.1 s, 1,599 |
+| Codex | 20.8 s, 505 | 14.8 s, 240 | not run | 18.8 s, 222 |
+
+What every agent has to read about all the tools before it starts is 2,854 characters. In the first version it was 8,875.
+
+## See a codebase
+
+```
+white map ~/code/my-project                   # the picture, as lines of Chalk
+white map ~/code/my-project --deeper Plugins  # one part of it, the same way
+```
+
+Or tell your agent: *map ~/code/my-project on the board*. It has a tool for that, `map`, which draws the picture itself. There is no
+model in it: the program reads which file imports which and puts them into 10 to 20 parts, in well under a second for thousands of
+files. The agent gets a page of facts with it (size, main files, strongest links) and can explain the picture without reading the code.
+
+It reads Rust, TypeScript, JavaScript, Python, Go, Java, Kotlin, Swift, C, C++, Ruby, PHP and Zig. Tests, docs, examples and
+generated files are counted, not drawn. An arrow points to what a part uses, a pill is where the program starts, and a dashed arrow
+marked "loop" closes a circle. Web calls between a page and its server are found too.
+
+## Standard forms
+
+A statement of work, a decision record, a C4 picture, a risk list: many things have a known good form. White knows thirty of them and finds the
+right one in plain words. No AI and no network is needed for that.
+
+```
+white frameworks                                    # all of them, by kind
+white frameworks "contract for a small client job"  # the one that fits, ready to fill in
+white frameworks --save plan "Our kick-off"         # a new one from a good board of yours
+```
+
+An agent asks by itself: *a friend wants me to build her bakery a web shop, help me write down what we agree* gives a board with the parts of a
+statement of work. After each step it hears what is still open, such as "6 of 8 parts. Empty: Not included, Accepted when". What only you can know
+becomes a question on the board, not an invention.
+
+One form is one small text file. Yours go into `~/White/frameworks/`, those of a project into its `.white/frameworks/`. [FRAMEWORKS.md](FRAMEWORKS.md)
+says how to write one. They help to think of everything. They are no legal advice, and they do not prove that a rule was followed.
+
+## Talk to it
+
+Hold **Talk** at the bottom of the board, or M, speak, and let go. The words show in the chat line, and half a second later they go to
+your agent, together with what you have selected. Escape cancels, also in that half second.
+
+The words are made on your own computer by [whisper.cpp](https://github.com/ggml-org/whisper.cpp). The board starts it when you first
+talk and stops it after ten quiet minutes. It uses a speech model that is already on your computer, or the one you name with
+`--voice-model`. If something is missing, the board says what to type. The names on your board help it to hear them right.
+
+The microphone is open only while you hold. A click on the button shows the choices: hands-free, which listens until you stop it, and
+reading the words before they go out. There you can also pick the browser's own speech recognition. It needs nothing installed, but
+Chrome sends the sound to Google.
+
+## Many boards
+
+Click the name at the top left, or press G. There you find every board with a small picture, when it was changed and how much on it is
+still open. The search looks through all words on all boards and takes you to the item. "Add a second page" puts one next to this
+board, for a subject that belongs to it but wants its own space.
+
+**Nothing gets lost.** The trash keeps boards until you put them back. "Earlier versions" has up to twenty for each board: look at one,
+close it, or go back to it, which can be undone like anything else. What you did can still be undone after a restart. Trash and
+versions are kept outside your project, so they never end up in git.
+
+## What is on the board
+
+Everything common is a button at the bottom, one click each: Select, Box, Note, Text, Arrow, Pen, Insert, Tidy and Ask AI. Insert holds the rest, such as sections, tables and pictures. Click one and then
+the board, or drag it there. What you select brings its own buttons: colour, shape, size, connect, meaning, copy, delete, ask about this. The small
+plus next to an item makes the next one, joined and ready to write. An empty board offers six ways to begin. Keys and ⌘K do the same, but nothing needs them.
+
+Boxes in six shapes, notes, text, sections, arrows that stay attached, and a pen. Colours, filled or outlined or dashed, four text
+sizes. A section carries what is in it. Pictures can be pasted or dropped. They are kept as files in a folder next to the board, and
+the board file only holds their names.
+
+**Paste** a Mermaid flowchart, a list with bullets or numbers, or lines of Chalk, and they become real items. Copying items gives
+other programs, and agents, the same lines.
+
+Any item can have a meaning: idea, step, system, pain, decision, question or task. Pains, decisions, questions and tasks count
+as open until they are marked done. The "open" button at the top shows only those.
+
+## Shortcuts
+
+| | |
+|---|---|
+| Write | double click, or Enter on a selected item. Esc when done |
+| Grow a map | Tab: the next item, joined and ready to write. Enter after it: one beside it |
+| Find an item, or do something by its name | ⌘K |
+| Show the agent something | hold K and circle or tap it |
+| Tidy | select several items and press Tidy, or ⌘K and "tidy". You see it first, then keep it or put it back |
+| Tools | V select, H hand, B box, N note, T text, S section, A arrow, P pen |
+| Join two items | select one and drag one of the dots next to it. Let go over nothing to get a new box |
+| Move the board | Space and drag, right button and drag, or two fingers |
+| Zoom | pinch, mouse wheel, + and - |
+| Show everything, the selection, actual size | 1, 2, 0 |
+| Select more | Shift and click, or drag a frame |
+| Duplicate, copy while dragging | ⌘D, Alt and drag |
+| No snapping, straight line | ⌘ and drag, Shift and drag |
+| Mark done | X |
+| To the front, to the back | ] and [ |
+| Undo, redo | ⌘Z, ⇧⌘Z |
+| Write to the agent | / |
+| Talk to the agent | hold M |
+| All boards | G |
+| All of these | ? |
+
+On a touch screen: drag with one finger to move the board, pinch to zoom, tap twice to write, hold on an item to select several.
+
+## The file
+
+One readable JSON file with one line for each item, so a change shows up in git as one changed line. It is written next to the old
+file and then swapped in, so it is never half written. Boards from version 1 open as they are, and looking at one changes no byte.
+
+You can keep boards in git, in a synced folder, or edit them by hand while they are open. White takes in what others change. If both
+sides changed different things, both are kept. If both changed the same thing, the board's stays and the other version is under
+"Earlier versions". A file with git's conflict marks is left alone until you have settled them, and what you draw meanwhile is kept safe.
+
+New boards are in `~/White`, in a folder that follows their name.
+
+## Work on it
+
+```
+cargo test                     # the rules: the language, per-field changes, person first, undo, places, file safety
+cd web && npm install
+npm run build                  # the page, into assets/page (kept in git, so cargo alone is enough to run)
+npm run check && npm test      # types, then a real MCP client and a headless browser on the real program
+```
+
+The browser tests use the headless Chrome that Playwright keeps on a Mac, or the one `CHROME` points to.

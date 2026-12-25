@@ -1,0 +1,238 @@
+// Sizes and letter widths, from the same files the program reads. Mirrors src/look.rs. Colours are in paint.ts.
+import { height, rows } from "./rich.ts";
+import { grid } from "./table.ts";
+import icons from "../../shared/icons.json" with { type: "json" };
+import data from "../../shared/look.json" with { type: "json" };
+import widths from "../../shared/metrics.json" with { type: "json" };
+
+export type Kind = "box" | "text" | "note" | "section" | "arrow" | "pen" | "image" | "table" | "legend";
+export type Heads = "end" | "both" | "none";
+export type Shape = "rounded" | "rectangle" | "ellipse" | "diamond" | "pill" | "cylinder";
+export type Style = "fill" | "outline" | "dashed" | "bare" | "bars";
+export type Size = "s" | "m" | "l" | "xl";
+export type Font = "plain" | "hand" | "code";
+export type Meaning = "idea" | "step" | "system" | "pain" | "decision" | "question" | "task";
+export type State = "works" | "partly" | "suggested" | "later";
+export type Point = [number, number];
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Item extends Rect {
+  id: string;
+  kind: Kind;
+  /** The box it lives in, or null for the page itself. */
+  inside: string | null;
+  shape: Shape;
+  text: string;
+  color: string;
+  style: Style;
+  size: Size;
+  font: Font;
+  /** `null` is the usual one: centred in a box, on the left elsewhere. */
+  align: "left" | "center" | null;
+  meaning: Meaning | null;
+  /** How far it is: works today, partly, suggested, later. */
+  state: State | null;
+  /** The name of a small icon at its corner. */
+  icon: string;
+  done: boolean | null;
+  from: string | null;
+  to: string | null;
+  start: Point | null;
+  end: Point | null;
+  points: number[];
+  /** How wide the columns of a table are, compared with each other. */
+  cols: number[];
+  /** For an arrow at a row of a table: the words of its first cell. */
+  from_row: string;
+  to_row: string;
+  heads: Heads;
+  src: string;
+  z: number;
+  by: string;
+  edited_by: string;
+}
+export type Fields = Partial<Item>;
+
+export const LOOK = data;
+export const SHAPES: Shape[] = ["rounded", "rectangle", "pill", "ellipse", "diamond", "cylinder"];
+export const MEANINGS = Object.keys(data.meanings) as Meaning[];
+export const COLORS = data.colors;
+export const STATES = Object.keys(data.states) as State[];
+export const ICONS = icons.paths as Record<string, string>;
+export const ICON_WORDS = icons.words as Record<string, string>;
+const iconNames = Object.keys(ICONS).sort();
+/** Icons stand in the words as letters that no language uses. */
+export const isIcon = (c: string) => c >= "\ue000" && c <= "\ue0ff";
+export const iconLetter = (word: string): string | null => {
+  const n = iconNames.indexOf(ICON_WORDS[word.toLowerCase()] ?? word.toLowerCase());
+  return n < 0 ? null : String.fromCharCode(0xe000 + n);
+};
+export const iconOf = (c: string) => ICONS[iconNames[c.charCodeAt(0) - 0xe000]!] ?? "";
+/** How wide an icon between words is. */
+export const ICON = 1.3;
+export const LINE = data.lineHeight;
+
+export function blank(id: string, kind: Kind): Item {
+  return {
+    id, kind, inside: null, shape: "rounded", x: 0, y: 0, w: 144, h: 72, text: "",
+    color: "ink", style: kind === "box" || kind === "note" ? "outline" : "fill", size: "m", font: "plain", align: null,
+    meaning: null, state: null, icon: "", done: null, from: null, to: null, start: null, end: null, points: [], cols: [], from_row: "", to_row: "", heads: "end", src: "", z: 0, by: "", edited_by: "",
+  };
+}
+
+export const isOpen = (i: Item) => (i.done === null ? i.meaning !== null && data.open.includes(i.meaning) : !i.done);
+
+export const fontSize = (kind: Kind, size: Size): number => data.sizes[kind === "box" ? "box" : kind === "section" || kind === "arrow" ? "label" : "text"][size];
+/** What some words are for. The look decides which letters they get. */
+export type Role = "name" | "under" | "words" | "heading" | "label" | "head" | "hurts";
+export function role(i: Item): Role {
+  if (i.kind === "box") return "name";
+  if (i.kind === "section" || i.kind === "arrow") return "label";
+  return i.kind === "text" && (i.size === "l" || i.size === "xl") ? "heading" : "words";
+}
+
+/** One font file: how wide its letters are, and how far they reach up and down, all for a letter size of 1. */
+export interface Face {
+  /** For the canvas, without a size: `700 #px "White Glass"`. */
+  css(size: number): string;
+  family: string;
+  weight: string;
+  up: number;
+  down: number;
+  wide(c: string): number;
+}
+const order = new Map([...widths.letters].map((c, k) => [c, k])), made = new Map<string, Face>();
+/** A font by its name in shared/metrics.json, such as `glass-700`. */
+export function face(name: string): Face {
+  let f = made.get(name);
+  if (!f) {
+    const w = (widths.faces as Record<string, { up: number; down: number; wide?: number[]; every?: number }>)[name]!, [kind, weight] = name.split("-") as [string, string];
+    const family = `"White ${kind[0]!.toUpperCase()}${kind.slice(1)}", sans-serif`;
+    f = {
+      up: w.up, down: w.down, family, weight, css: (size) => `${weight} ${size}px ${family}`,
+      wide(c) {
+        if (isIcon(c)) return ICON;
+        const k = order.get(c), known = k === undefined ? 0 : (w.every ?? w.wide![k]!);
+        if (known) return known / 1000;
+        const n = c.codePointAt(0)!;
+        if (n < 0x20 || (n >= 0x200b && n <= 0x200f) || (n >= 0xfe00 && n <= 0xfe0f)) return 0;
+        return (n >= 0x1100 && n <= 0x11ff) || (n >= 0x2600 && n <= 0x27bf) || (n >= 0x2e80 && n <= 0xffff) || (n >= 0x1f000 && n <= 0x3ffff) ? 1 : 0.58;
+      },
+    };
+    made.set(name, f);
+  }
+  return f;
+}
+/** The letters lines are broken with. They are those of the Glass look: a board keeps its lines whatever it is looked at in. */
+export function plainFace(font: Font, r: Role, bold: boolean): Face {
+  const strong = bold || r === "name" || r === "hurts";
+  if (font !== "plain") return face(`${font}-${strong ? 700 : 500}`);
+  return face(strong ? "glass-700" : r === "heading" ? "head-500" : r === "label" ? "glass-500" : "glass-400");
+}
+export function textWidth(text: string, size: number, r: Role): number {
+  const f = plainFace("plain", r, false);
+  let units = 0;
+  for (const c of text) units += f.wide(c);
+  return units * size;
+}
+
+export function wrap(text: string, max: number, size: number, r: Role): string[] {
+  const lines: string[] = [];
+  for (const paragraph of text.split("\n")) {
+    let line = "";
+    for (const word of paragraph.split(" ")) {
+      const joined = line === "" ? word : `${line} ${word}`;
+      if (textWidth(joined, size, r) <= max + 0.01) {
+        line = joined;
+        continue;
+      }
+      if (line !== "") {
+        lines.push(line);
+        line = "";
+      }
+      for (const c of word) {
+        if (line !== "" && textWidth(line + c, size, r) > max + 0.01) {
+          lines.push(line);
+          line = "";
+        }
+        line += c;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+export interface Label {
+  lines: string[];
+  size: number;
+  w: number;
+  h: number;
+}
+const labels = new WeakMap<Item, { key: string; label: Label | null }>();
+/** The words on an arrow: lines, letter size, and the room they take. */
+export function labelOf(arrow: Item): Label | null {
+  const key = `${arrow.size}|${arrow.text}`;
+  const old = labels.get(arrow);
+  if (old?.key === key) return old.label;
+  let label: Label | null = null;
+  if (arrow.text.trim()) {
+    const size = fontSize("arrow", arrow.size), lines = wrap(arrow.text, 190, size, "label");
+    label = { lines, size, w: Math.max(...lines.map((t) => textWidth(t, size, "label"))) + 14, h: lines.length * size * LINE + 4 };
+  }
+  labels.set(arrow, { key, label });
+  return label;
+}
+
+/** The next step of a grid. The dots of the board are 24 apart, and things begin and end on them or half way between. */
+export const up = (v: number, step: number) => Math.ceil((v - 0.05) / step) * step;
+/** The nearest place on it. */
+export const onGrid = (v: number) => Math.round(v / 12) * 12;
+const names = new WeakMap<Item, { key: string; r: Rect }>();
+/** The words over a section, which stand outside, above the line. */
+export function title(i: Item): Rect {
+  const key = `${i.x}|${i.y}|${i.w}|${i.size}|${i.text}`, old = names.get(i);
+  if (old?.key === key) return old.r;
+  const size = fontSize(i.kind, i.size), lines = i.text.trim() ? wrap(i.text, Math.max(60, i.w - 8), size, "label") : [], high = lines.length ? up(lines.length * size * LINE + 5, 12) : 0;
+  const r = { x: i.x + 4, y: i.y - high, w: Math.max(0, ...lines.map((t) => textWidth(t, size, "label"))), h: Math.max(0, high - 6) };
+  names.set(i, { key, r });
+  return r;
+}
+/** All the room an item takes, a section with its name. */
+export const outer = (i: Item): Rect => {
+  if (i.kind !== "section" || !i.text.trim()) return i;
+  const over = i.y - title(i).y;
+  return { x: i.x, y: i.y - over, w: i.w, h: i.h + over };
+};
+
+export const lid = (r: Rect) => Math.min(Math.max(6, Math.min(15, r.w * 0.07)), r.h * 0.2);
+
+/** Space between an item's edge and its words: left and right, top, bottom. */
+export function insets(i: Item, r: Rect = i): [number, number, number] {
+  if (i.kind === "note") return [16, 14, 14];
+  if (i.kind !== "box") return [0, 0, 0];
+  switch (i.shape) {
+    case "pill": return [Math.min(r.h / 2, 26), 12, 12];
+    case "ellipse": return [r.w * 0.147 + 4, r.h * 0.147 + 2, r.h * 0.147 + 2];
+    case "diamond": return [r.w * 0.25, r.h * 0.25, r.h * 0.25];
+    case "cylinder": return [14, lid(r) * 2 + 9, lid(r) + 8];
+    default: return [14, 13.75, 13.75];
+  }
+}
+
+export function heightFor(i: Item): number {
+  if (i.kind === "table") return Math.ceil(grid(i).ys.at(-1)!);
+  const [side, top, bottom] = insets(i, { x: 0, y: 0, w: i.w, h: 1000 });
+  const words = height(rows(i, i.w - 2 * side));
+  if (i.kind === "box" && i.shape === "ellipse") return Math.ceil((words + 4) / 0.706);
+  if (i.kind === "box" && i.shape === "diamond") return Math.ceil(words * 2);
+  return Math.ceil(i.kind === "box" || i.kind === "note" ? words + top + bottom : words);
+}
+
+export const penWidth = (s: Size) => ({ s: 2, m: 3.5, l: 7, xl: 13 })[s];

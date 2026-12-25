@@ -1,0 +1,299 @@
+//! Levels of a board: the same boxes, opened in place. A pure function from a board, a level and what somebody opened by
+//! hand to where each thing is drawn. The board itself never changes, and with level 1 everything is where it is stored.
+//!
+//! An opened box needs more room and pushes the others away. Left stays left, above stays above, no gap gets smaller, and a
+//! row stays a row: what could move or stay takes the middle. If nothing opens, nothing moves. It returns an ordinary flat board in which opened boxes are sections, so
+//! pictures and exports need nothing else. The page does the same; `web/tests/inside-cases.json` keeps the two equal.
+
+use crate::inside::Tree;
+use crate::model::{Board, Item, Kind, Rect};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// The name of an opened box stands in a band at the top. There is some air around what is inside.
+pub const BAND: f64 = 52.0;
+pub const SIDE: f64 = 36.0;
+
+#[derive(Debug, Default)]
+pub struct View {
+    /// Flat: everything that can be seen, in one set of coordinates.
+    pub board: Board,
+    /// Boxes that are open now.
+    pub open: HashSet<String>,
+    /// Arrows that stand for several, with how many.
+    pub count: BTreeMap<String, usize>,
+}
+
+/// One thing on one axis: where it starts, how long it is, and how much longer it gets.
+#[derive(Clone, Copy, Debug)]
+struct Span {
+    start: f64,
+    size: f64,
+    more: f64,
+}
+
+/// How far each thing moves so that everything that came before another one still does, with the same gap at least.
+/// Between the least it has to move and the most it could, it takes the middle. Also returns how much longer it all gets.
+fn spread(spans: &[Span]) -> (Vec<f64>, f64) {
+    let tenth = |v: f64| (v * 10.0).round() as i64;
+    let start: Vec<i64> = spans.iter().map(|s| tenth(s.start)).collect();
+    let end: Vec<i64> = spans.iter().map(|s| tenth(s.start + s.size)).collect();
+    let n = spans.len();
+    let sorted = |key: &dyn Fn(usize) -> (i64, i64)| {
+        let mut all: Vec<usize> = (0..n).collect();
+        all.sort_by_key(|&k| key(k));
+        all
+    };
+    let (by_start, by_end) = (sorted(&|k| (start[k], end[k])), sorted(&|k| (end[k], start[k])));
+    // From the left: behind everything that ends before it.
+    let mut low = vec![0.0f64; n];
+    let (mut done, mut most) = (0, 0.0f64);
+    for &b in &by_start {
+        while done < n && end[by_end[done]] <= start[b] && start[by_end[done]] < start[b] {
+            most = most.max(low[by_end[done]] + spans[by_end[done]].more);
+            done += 1;
+        }
+        low[b] = most;
+    }
+    let all = (0..n).map(|k| low[k] + spans[k].more).fold(0.0, f64::max);
+    // From the right: before everything that starts behind it.
+    let mut high = vec![0.0f64; n];
+    let (mut done, mut least) = (n, all);
+    for &a in by_end.iter().rev() {
+        while done > 0 && start[by_start[done - 1]] >= end[a] && start[by_start[done - 1]] > start[a] {
+            least = least.min(high[by_start[done - 1]]);
+            done -= 1;
+        }
+        high[a] = least - spans[a].more;
+    }
+    ((0..n).map(|k| (low[k] + high[k]) / 2.0).collect(), all)
+}
+
+/// Something that is placed: an item, or a loose end of an arrow (0 its start, 1 its end).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Thing<'a>(&'a str, Option<usize>);
+
+struct Unfolding<'a> {
+    levels: HashMap<Option<&'a str>, Vec<&'a Item>>,
+    level: usize,
+    chosen: &'a HashMap<String, bool>,
+    /// New places, in the coordinates of each thing's own level.
+    places: HashMap<Thing<'a>, Rect>,
+    open: HashSet<&'a str>,
+}
+
+impl<'a> Unfolding<'a> {
+    fn opens(&self, id: &str, depth: usize) -> bool {
+        self.levels.contains_key(&Some(id)) && self.chosen.get(id).copied().unwrap_or(depth + 1 < self.level)
+    }
+
+    /// Works out the inside of a box, or the page, and returns its bounds.
+    fn level(&mut self, box_: Option<&'a str>, depth: usize) -> Option<Rect> {
+        let items = self.levels.get(&box_)?.clone();
+        let sections: Vec<&Item> = items.iter().copied().filter(|i| i.kind == Kind::Section).collect();
+        // The smallest section around, as `Board::parent` says it.
+        let home = |r: &Rect, me: Option<&Item>| {
+            let around = sections.iter().filter(|s| me.is_none_or(|i| i.id != s.id)).filter(|s| match me {
+                Some(i) if i.kind == Kind::Section => s.w * s.h > i.w * i.h && s.rect().grow(1.0).contains(r),
+                _ => s.rect().has(r.cx(), r.cy()),
+            });
+            around.min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)).then_with(|| a.id.cmp(&b.id))).map(|s| s.id.as_str())
+        };
+        let mut groups: HashMap<Option<&str>, Vec<(Thing<'a>, Rect)>> = HashMap::new();
+        for i in items {
+            if i.is_solid() {
+                groups.entry(home(&i.rect(), Some(i))).or_default().push((Thing(&i.id, None), i.rect()));
+            }
+            for (n, p) in [i.start, i.end].iter().enumerate().filter(|_| !i.is_solid()) {
+                if let Some(p) = p {
+                    let r = Rect::new(p[0], p[1], 0.0, 0.0);
+                    groups.entry(home(&r, None)).or_default().push((Thing(&i.id, Some(n)), r));
+                }
+            }
+        }
+        let mut shifts = HashMap::new();
+        self.group(None, &groups, depth, &mut shifts);
+        // A section carries what is in it.
+        let mut bounds: Option<Rect> = None;
+        let mut next: Vec<(Option<&str>, f64, f64)> = vec![(None, 0.0, 0.0)];
+        while let Some((section, dx, dy)) = next.pop() {
+            for (t, r) in groups.get(&section).into_iter().flatten() {
+                let (sx, sy, w, h): (f64, f64, f64, f64) = shifts[t];
+                let r = Rect::new(r.x + dx + sx, r.y + dy + sy, w, h);
+                self.places.insert(*t, r);
+                bounds = Some(bounds.map_or(r, |b| b.union(&r)));
+                if t.1.is_none() && groups.contains_key(&Some(t.0)) && section != Some(t.0) {
+                    next.push((Some(t.0), dx + sx, dy + sy));
+                }
+            }
+        }
+        bounds
+    }
+
+    /// The things in one section, or on the level outside of all sections. Returns how much more room they need.
+    fn group(
+        &mut self, section: Option<&str>, groups: &HashMap<Option<&str>, Vec<(Thing<'a>, Rect)>>, depth: usize,
+        shifts: &mut HashMap<Thing<'a>, (f64, f64, f64, f64)>,
+    ) -> (f64, f64) {
+        let Some(things) = groups.get(&section) else { return (0.0, 0.0) };
+        let mut more = vec![(0.0, 0.0); things.len()];
+        for (k, (t, r)) in things.iter().enumerate().filter(|(_, (t, _))| t.1.is_none()) {
+            if groups.contains_key(&Some(t.0)) && section != Some(t.0) {
+                more[k] = self.group(Some(t.0), groups, depth, shifts);
+            } else if self.opens(t.0, depth) {
+                self.open.insert(t.0);
+                let inner = self.level(Some(t.0), depth + 1).unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
+                more[k] = ((inner.w + 2.0 * SIDE - r.w).max(0.0), (inner.h + BAND + SIDE - r.h).max(0.0));
+            }
+        }
+        let axis = |start: &dyn Fn(&Rect) -> f64, size: &dyn Fn(&Rect) -> f64, m: &dyn Fn(&(f64, f64)) -> f64| {
+            spread(&things.iter().zip(&more).map(|((_, r), g)| Span { start: start(r), size: size(r), more: m(g) }).collect::<Vec<_>>())
+        };
+        let (x, w) = axis(&|r| r.x, &|r| r.w, &|g| g.0);
+        let (y, h) = axis(&|r| r.y, &|r| r.h, &|g| g.1);
+        for (k, (t, r)) in things.iter().enumerate() {
+            shifts.insert(*t, (x[k], y[k], r.w + more[k].0, r.h + more[k].1));
+        }
+        (w, h)
+    }
+}
+
+/// `inside` is the box to start in, `None` for the page. Level 1 opens nothing, 2 every box once, and so on. `chosen` says
+/// of single boxes whether they are open, whatever the level.
+pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, chosen: &HashMap<String, bool>) -> View {
+    let mut levels: HashMap<Option<&str>, Vec<&Item>> = HashMap::new();
+    for i in board.items.values().filter(|i| i.is_solid() || i.from.is_none() || i.to.is_none()) {
+        levels.entry(i.inside.as_deref()).or_default().push(i);
+    }
+    let start = inside.and_then(|b| board.items.get_key_value(b)).map(|(k, _)| k.as_str());
+    let mut all = Unfolding { levels, level, chosen, places: HashMap::new(), open: HashSet::new() };
+    all.level(start, 0);
+
+    // From the outside in, each level gets its place in the box around it.
+    let mut view = View { board: Board { form: board.form.clone(), ..Default::default() }, ..Default::default() };
+    let mut next = vec![(start, 0.0, 0.0)];
+    while let Some((box_, dx, dy)) = next.pop() {
+        for i in all.levels.get(&box_).into_iter().flatten() {
+            let mut out = Item { inside: None, ..(*i).clone() };
+            if i.is_solid() {
+                let r = all.places[&Thing(&i.id, None)];
+                (out.x, out.y, out.w, out.h) = (r.x + dx, r.y + dy, r.w, r.h);
+            }
+            for (n, p) in [&mut out.start, &mut out.end].into_iter().enumerate() {
+                if let (Some(p), Some(r)) = (p, all.places.get(&Thing(&i.id, Some(n)))) {
+                    *p = [r.x + dx, r.y + dy];
+                }
+            }
+            if all.open.contains(i.id.as_str()) {
+                out.kind = Kind::Section;
+                let things = all.levels[&Some(i.id.as_str())].iter();
+                let ends = things.clone().flat_map(|t| [0, 1].map(|n| Thing(&t.id, Some(n))));
+                let inner = Rect::around(things.clone().map(|t| Thing(&t.id, None)).chain(ends).filter_map(|t| all.places.get(&t))).unwrap();
+                next.push((Some(&i.id), out.x + (out.w - inner.w) / 2.0 - inner.x, out.y + BAND - inner.y));
+                view.open.insert(i.id.clone());
+            }
+            view.board.items.insert(i.id.clone(), out);
+        }
+    }
+    arrows(board, tree, &mut view);
+    view
+}
+
+/// Arrows end at the nearest thing one can see. Several that fall together become one, which knows how many it is. One that
+/// somebody drew between the two boxes speaks for them and is not counted: it says the same in general. For the same reason
+/// it goes, if it has no words, when its box is open and one can see a finer one.
+fn arrows(board: &Board, tree: &Tree, view: &mut View) {
+    let shown: HashSet<String> = view.board.solids().map(|i| i.id.clone()).collect();
+    let seen = |id: &str| [id].into_iter().chain(tree.around(id)).find(|i| shown.contains(*i)).map(str::to_string);
+    let mut joined: Vec<(String, String, bool, Item, usize)> = vec![];
+    let mut at: HashMap<(String, String), usize> = HashMap::new();
+    let mut own = vec![];
+    for a in board.in_order().into_iter().filter(|a| a.kind == Kind::Arrow) {
+        let ends = match (&a.from, &a.to) {
+            (None, None) => continue,
+            (f, t) => (f.as_deref().map(seen), t.as_deref().map(seen)),
+        };
+        let (from, to) = match ends {
+            (Some(Some(f)), Some(Some(t))) => (f, t),
+            // One end is loose: that has a place of its own.
+            (Some(Some(f)), None) if view.board.get(&a.id).is_some() => {
+                own.push(Item { from: Some(f), ..view.board.items[&a.id].clone() });
+                continue;
+            }
+            (None, Some(Some(t))) if view.board.get(&a.id).is_some() => {
+                own.push(Item { to: Some(t), ..view.board.items[&a.id].clone() });
+                continue;
+            }
+            _ => {
+                view.board.items.remove(&a.id);
+                continue;
+            }
+        };
+        // Not between a box and what is in it.
+        if from == to || tree.is_within(&from, &to) || tree.is_within(&to, &from) {
+            continue;
+        }
+        let real = a.from.as_ref() == Some(&from) && a.to.as_ref() == Some(&to);
+        let new = Item { from: Some(from.clone()), to: Some(to.clone()), ..a.clone() };
+        if real {
+            // Two that somebody drew between the same two things stay two. The first one speaks for the hidden ones.
+            match at.get(&(from.clone(), to.clone())) {
+                Some(&k) if !joined[k].2 => (joined[k].2, joined[k].3) = (true, new),
+                Some(_) => joined.push((from, to, true, new, 0)),
+                None => {
+                    at.insert((from.clone(), to.clone()), joined.len());
+                    joined.push((from, to, true, new, 0));
+                }
+            }
+            continue;
+        }
+        match at.get(&(from.clone(), to.clone())) {
+            Some(&k) => {
+                let (.., real, first, count) = &mut joined[k];
+                *count += 1;
+                if !*real {
+                    // It can only say what all of them say.
+                    if first.text != new.text {
+                        first.text = String::new();
+                    }
+                    if first.color != new.color {
+                        first.color = "ink".into();
+                    }
+                    if first.style != new.style {
+                        first.style = crate::model::Style::Fill;
+                    }
+                    if first.heads != new.heads {
+                        first.heads = crate::model::Heads::End;
+                    }
+                    (first.meaning, first.done) = (first.meaning.filter(|m| new.meaning == Some(*m)), first.done.filter(|d| new.done == Some(*d)));
+                }
+            }
+            None => {
+                at.insert((from.clone(), to.clone()), joined.len());
+                joined.push((from, to, false, new, 1));
+            }
+        }
+    }
+    let general = |j: &(String, String, bool, Item, usize)| j.2 && j.3.text.is_empty() && (view.open.contains(&j.0) || view.open.contains(&j.1));
+    let mut told: HashMap<(&str, &str), bool> = joined.iter().filter(|j| general(j)).map(|j| ((j.0.as_str(), j.1.as_str()), false)).collect();
+    if !told.is_empty() {
+        let starts: HashSet<&str> = told.keys().map(|p| p.0).collect();
+        for (from, to, ..) in &joined {
+            for f in [from.as_str()].into_iter().chain(tree.around(from)).filter(|f| starts.contains(f)) {
+                for t in [to.as_str()].into_iter().chain(tree.around(to)).filter(|t| (f, *t) != (from, to)) {
+                    told.entry((f, t)).and_modify(|v| *v = true);
+                }
+            }
+        }
+    }
+    let gone: HashSet<String> = joined.iter().filter(|j| general(j) && told[&(j.0.as_str(), j.1.as_str())]).map(|j| j.3.id.clone()).collect();
+    joined.retain(|j| !gone.contains(&j.3.id));
+    for i in own.into_iter().chain(joined.into_iter().map(|(.., mut a, n)| {
+        if n > 1 {
+            a.text = if a.text.is_empty() { n.to_string() } else { format!("{} ({n})", a.text) };
+            view.count.insert(a.id.clone(), n);
+        }
+        a
+    })) {
+        view.board.items.insert(i.id.clone(), i);
+    }
+}

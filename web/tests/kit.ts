@@ -1,0 +1,196 @@
+// Starts the real program, a real MCP client and a real browser for the tests.
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Browser, type Page, chromium } from "playwright-core";
+
+/** Everything a test started, so that it is stopped even when the test fails half way. */
+const started: (() => unknown)[] = [];
+export async function stopAll(): Promise<void> {
+  for (const stop of started.splice(0).reverse()) await Promise.race([Promise.resolve().then(stop).catch(() => {}), pause(3000)]);
+}
+
+const root = new URL("../../", import.meta.url).pathname;
+const called = readFileSync(`${root}Cargo.toml`, "utf8").match(/^name = "(.+)"/m)![1];
+/** WHITE_PROGRAM (or PROGRAM) names another build, such as the debug one, which reads the page from disk. */
+export const program = process.env.WHITE_PROGRAM ?? process.env.PROGRAM ?? [`${root}target/release/${called}`, `${root}target/debug/${called}`].find(existsSync)!;
+export const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export interface Running {
+  file: string;
+  /** The page of that file. */
+  address: string;
+  base: string;
+  key: string;
+  env: NodeJS.ProcessEnv;
+  child: ChildProcess;
+  stop(): Promise<void>;
+  /** A request with the key, about this page. */
+  ask(path: string, how?: { method?: string; body?: unknown; page?: string | null }): Promise<Response>;
+}
+const all: Running[] = [];
+
+/** Folders of their own for a White, so that no test ever touches the boards of whoever runs it. */
+export function ownFolders(): NodeJS.ProcessEnv {
+  const place = mkdtempSync(join(tmpdir(), "white-test-"));
+  const env = { ...process.env, WHITE_DATA: join(place, "data"), WHITE_HOME: join(place, "boards"), BROWSER: "/usr/bin/true" };
+  // Whatever a test started there, also when it failed half way.
+  started.push(() => spawnSync(program, ["stop"], { env }));
+  return env;
+}
+export const newFile = (name = "web-shop.json") => join(realpathSync(mkdtempSync(join(tmpdir(), "whiteboard-"))), name);
+export const note = (env: NodeJS.ProcessEnv) => JSON.parse(readFileSync(join(env.WHITE_DATA!, "running.json"), "utf8")) as { port: number; key: string; pid: number };
+
+/** Far away from each other, because tests run side by side and some start again at the same port. */
+const anyPort = () => 20_000 + Math.floor(Math.random() * 28_000);
+export async function start(file = newFile(), port = anyPort(), more: string[] = [], env = ownFolders()): Promise<Running> {
+  const child = spawn(program, ["serve", "--port", String(port), ...more], { stdio: ["ignore", "pipe", "inherit"], env });
+  let out = "";
+  const base = await new Promise<string>((done, fail) => {
+    child.stdout!.on("data", (d) => {
+      out += d;
+      const m = out.match(/is at (http:\S+)/);
+      if (m) done(m[1]!);
+    });
+    child.on("exit", () => fail(new Error(`the program stopped: ${out}`)));
+  });
+  const stop = () => new Promise<void>((done) => {
+    if (child.exitCode !== null || child.signalCode !== null) return done();
+    child.on("exit", () => done());
+    child.kill("SIGTERM");
+  });
+  started.push(stop);
+  const key = note(env).key;
+  const r: Running = {
+    file, address: "", base, key, env, child, stop,
+    ask: (path, how = {}) => {
+      const page = how.page === null ? "" : `${path.includes("?") ? "&" : "?"}page=${how.page ?? r.address.split("/p/")[1] ?? ""}`;
+      const body = how.body === undefined ? {} : { body: how.body instanceof Uint8Array ? how.body as Uint8Array<ArrayBuffer> : JSON.stringify(how.body) };
+      return fetch(base + path + page, { method: how.method ?? (how.body === undefined ? "GET" : "POST"), headers: { "x-key": key, "content-type": "application/json" }, ...body });
+    },
+  };
+  const opened = await (await r.ask("/open", { body: { path: file }, page: null })).json() as { page: string };
+  r.address = `${base}/p/${opened.page}`;
+  all.push(r);
+  return r;
+}
+/** The White that a test means by an address or a file. */
+const whose = (what: string) => all.findLast((r) => what.startsWith(r.base) || what === r.file);
+const lone = ownFolders();
+
+export interface AgentHands {
+  client: Client;
+  call(name: string, args?: Record<string, unknown>, ms?: number): Promise<{ text: string; image?: Buffer; wrong: boolean }>;
+  close(): Promise<void>;
+}
+async function hands(client: Client, close: () => Promise<void>): Promise<AgentHands> {
+  started.push(close);
+  return {
+    client,
+    async call(name, args = {}, ms = 60_000) {
+      const r = await client.callTool({ name, arguments: args }, undefined, { timeout: ms });
+      const parts = r.content as { type: string; text?: string; data?: string }[];
+      const image = parts.find((p) => p.type === "image");
+      return {
+        text: parts.filter((p) => p.type === "text").map((p) => p.text).join("\n"),
+        ...(image ? { image: Buffer.from(image.data!, "base64") } : {}),
+        wrong: r.isError === true,
+      };
+    },
+    close,
+  };
+}
+export async function overHttp(address: string, name = "claude-code"): Promise<AgentHands> {
+  const client = new Client({ name, version: "1" });
+  const r = whose(address)!;
+  const t = new StreamableHTTPClientTransport(new URL(`${r.base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${r.key}` } } });
+  await client.connect(t);
+  return hands(client, async () => {
+    await t.terminateSession();
+    await client.close();
+  });
+}
+export async function overStdio(file: string | null, name = "codex-mcp-client", env = whose(file ?? "")?.env ?? lone, more: string[] = [], cwd?: string): Promise<AgentHands> {
+  const client = new Client({ name, version: "1" });
+  await client.connect(new StdioClientTransport({ command: program, args: ["mcp", ...(file ? [file] : []), ...more], stderr: "ignore", env: env as Record<string, string>, ...(cwd ? { cwd } : {}) }));
+  return hands(client, () => client.close());
+}
+
+/** Runs the program on the command line. `lines` go in one by one, so they arrive as if somebody were still writing. */
+export async function run(words: string[], lines: string[] = [], wait = 0, env = words.map(whose).find((r) => r)?.env ?? lone, cwd?: string): Promise<{ out: string; code: number }> {
+  const child = spawn(program, words, { stdio: ["pipe", "pipe", "pipe"], env, ...(cwd ? { cwd } : {}) });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (out += d));
+  const end = once(child, "close");
+  for (const l of lines) {
+    child.stdin.write(`${l}\n`);
+    if (wait) await pause(wait);
+  }
+  child.stdin.end();
+  const [code] = await end;
+  return { out, code };
+}
+
+/** The browser Playwright already keeps on this computer. Nothing is downloaded, and no personal profile is used. */
+export async function browser(args: string[] = []): Promise<Browser> {
+  const cache = join(homedir(), "Library/Caches/ms-playwright");
+  const folder = existsSync(cache) ? readdirSync(cache).filter((f) => f.startsWith("chromium_headless_shell")).sort().pop() : undefined;
+  const path = process.env.CHROME ?? (folder && join(cache, folder, "chrome-headless-shell-mac-arm64/chrome-headless-shell"));
+  if (!path || !existsSync(path)) throw new Error("No headless browser found. Set CHROME to one.");
+  const b = await chromium.launch({ executablePath: path, args });
+  started.push(() => b.close());
+  return b;
+}
+export async function open(b: Browser, address: string, how: { w?: number; h?: number; dark?: boolean; touch?: boolean; scale?: number; calm?: boolean } = {}): Promise<Page> {
+  const c = await b.newContext({
+    viewport: { width: how.w ?? 1440, height: how.h ?? 900 },
+    deviceScaleFactor: how.scale ?? 1,
+    colorScheme: how.dark ? "dark" : "light",
+    hasTouch: how.touch ?? false,
+    isMobile: how.touch ?? false,
+    reducedMotion: how.calm ? "reduce" : "no-preference",
+  });
+  const p = await c.newPage();
+  p.setDefaultTimeout(5000);
+  p.on("pageerror", (e) => console.error("PAGE ERROR", e.stack ?? e.message));
+  p.on("console", (m) => m.type() === "error" && console.error("PAGE SAYS", m.text()));
+  await enter(p, address);
+  await p.waitForFunction(() => (window as any).whiteboard?.app.ready);
+  return p;
+}
+/** Opens a page as White does: with a ticket for the key in the address. */
+export async function enter(p: Page, address: string): Promise<void> {
+  const ticket = await (await whose(address)!.ask("/ticket", { method: "POST", page: null })).text();
+  await p.goto(`${address}#t=${ticket}`);
+}
+/** The middle of an item on the screen. */
+export const spot = (p: Page, id: string) =>
+  p.evaluate((id) => {
+    const { items, view } = (window as any).whiteboard;
+    const i = items.get(id);
+    return i && { x: (i.x + i.w / 2 - view.x) * view.zoom, y: (i.y + i.h / 2 - view.y) * view.zoom, w: i.w * view.zoom, h: i.h * view.zoom };
+  }, id);
+export const item = (p: Page, id: string) => p.evaluate((id) => ({ ...(window as any).whiteboard.items.get(id) }), id);
+
+/** A small web shop: five parts, two pains and an open question. */
+export const SHOP = {
+  doing: "Drawing the order flow",
+  add: [
+    { id: "shop", text: "Storefront", meaning: "system", color: "blue", style: "fill" },
+    { id: "backend", kind: "section", text: "Backend", place: "right of shop" },
+    { id: "api", text: "Orders API", meaning: "system", place: "inside backend" },
+    { id: "queue", text: "Job queue", shape: "pill", place: "right of api" },
+    { id: "worker", text: "Payment worker", place: "below queue" },
+    { id: "db", text: "Orders", shape: "cylinder", color: "teal", style: "fill", place: "below api" },
+    { id: "slow", text: "Checkout is slow at noon", meaning: "pain", place: "below shop" },
+    { id: "twice", text: "Some cards are charged twice when a job runs again", meaning: "pain", place: "right of worker" },
+    { id: "which", text: "Do we keep card details, or let the bank do it?", meaning: "question", place: "above twice" },
+  ],
+  arrows: ["shop -> api: HTTPS", "api -> queue: jobs", "queue -> worker", "worker -> db: result", "api -> db: orders", "twice -> worker"],
+};

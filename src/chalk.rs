@@ -1,0 +1,2013 @@
+//! Chalk, the board as plain lines. LANGUAGE.md has the rules. This file reads lines, works out what they
+//! mean on a board that already has things on it, and writes a board as lines.
+
+use crate::change::{distance, short, slug};
+use crate::inside::{Level, Tree, can_hold};
+use crate::look::look;
+use crate::rich::bare;
+use crate::table;
+use crate::model::{Align, Board, Fields, Font, Heads, Item, Kind, Meaning, Shape, Size, Style, check_id, read_color};
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+
+// What one line says
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Details {
+    /// Fields as the board knows them: kind, shape, color, ...
+    pub fields: Fields,
+    /// Places in words: ("right of", "API")
+    pub place: Vec<(String, String)>,
+    pub id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mention {
+    pub words: String,
+    pub details: Details,
+    /// `Name: a short line under it`
+    pub under: Option<String>,
+    /// In quotes or with a sign: exactly these words, whatever else they look like.
+    pub exact: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub heads: Heads,
+    pub dashed: bool,
+    /// Written right to left, `A <- B`.
+    pub back: bool,
+    pub label: Option<String>,
+    pub details: Details,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Line {
+    Title(String),
+    Doing(String),
+    /// `[green] means paid`
+    Means(String, String),
+    /// `---`, a line across the board
+    Rule,
+    /// One item, or several joined by arrows. There is one link less than there are items.
+    Items(Vec<Mention>, Vec<Link>),
+    Section(Mention),
+    /// A row of a table: `| Apple | 3 |`
+    Row(Vec<String>),
+    /// `inside Checkout:`, with the way there if one name is not enough.
+    Inside(Vec<String>),
+    Reword(Mention, Mention),
+    Remove(String),
+    RemoveArrows(Vec<String>),
+}
+
+/// A line that was read, with how far it is indented and what was odd about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Read {
+    pub indent: usize,
+    pub line: Line,
+    pub notes: Vec<String>,
+}
+
+/// A line with its number, read or with what is wrong with it.
+pub type Numbered = (usize, Result<Option<Read>, String>);
+
+const SIGNS: &[(&str, &str, Option<bool>)] = &[
+    ("- [ ] ", "task", None), ("- [x] ", "task", Some(true)), ("- [X] ", "task", Some(true)),
+    ("[ ] ", "task", None), ("[x] ", "task", Some(true)), ("[X] ", "task", Some(true)),
+    ("! ", "pain", None), ("? ", "question", None), ("= ", "decision", None), ("* ", "idea", None),
+    ("- ", "", None), ("\u{2022} ", "", None),
+];
+
+/// Arrows as they are written, longest first. The last field says whether they need a space on both sides,
+/// because words may contain them.
+const ARROWS: &[(&str, Heads, bool, bool, bool)] = &[
+    // written, heads, dashed, right to left, needs spaces
+    ("<-->", Heads::Both, false, false, false), ("<..>", Heads::Both, true, false, false), ("<->", Heads::Both, false, false, false),
+    ("-.->", Heads::End, true, false, false), ("..>", Heads::End, true, false, false), ("==>", Heads::End, false, false, false),
+    ("-->", Heads::End, false, false, false), ("->", Heads::End, false, false, false),
+    ("\u{2194}", Heads::Both, false, false, false), ("\u{2192}", Heads::End, false, false, false),
+    ("<--", Heads::End, false, true, true), ("<-", Heads::End, false, true, true),
+    ("---", Heads::None, false, false, true), ("--", Heads::None, false, false, true), ("-.-", Heads::None, true, false, true),
+];
+
+/// True where a quote opens: at the start of words, not after them as in 5" pipe.
+fn opens_quote(before: &str) -> bool {
+    before.trim_end().is_empty() || before.ends_with([' ', '[', ':', '>', ',', '='])
+}
+
+/// Splits `text` at the first place outside quotes where `at` says how long the separator is.
+fn split_outside<'a, T>(text: &'a str, mut at: impl FnMut(&str, &str) -> Option<(usize, T)>) -> Option<(&'a str, T, &'a str)> {
+    let mut quoted = false;
+    let mut skip = false;
+    for (i, c) in text.char_indices() {
+        if skip {
+            skip = false;
+            continue;
+        }
+        match c {
+            '\\' if quoted => skip = true,
+            '"' if quoted => quoted = false,
+            // A quote that never closes is only a character.
+            '"' if opens_quote(&text[..i]) && closes(&text[i + 1..]) => quoted = true,
+            _ if quoted => {}
+            _ => {
+                if let Some((length, found)) = at(&text[..i], &text[i..]) {
+                    return Some((&text[..i], found, &text[i + length..]));
+                }
+            }
+        }
+    }
+    None
+}
+fn closes(rest: &str) -> bool {
+    let mut skip = false;
+    rest.chars().any(|c| {
+        let end = c == '"' && !skip;
+        skip = c == '\\' && !skip;
+        end
+    })
+}
+
+/// Words, with quotes taken off if there are any.
+fn unquote(text: &str) -> String {
+    let t = text.trim();
+    // One pair of quotes around all of it, not the ones of `"A: b" / "C"`.
+    let inner = t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|i| (!i.ends_with('\\') || i.ends_with("\\\\")) && !closes(i));
+    let Some(inner) = inner else { return t.split_whitespace().collect::<Vec<_>>().join(" ") };
+    let mut out = String::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some(c) => out.push(c),
+                None => out.push('\\'),
+            },
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+const PLACES: &[(&str, &str)] = &[
+    ("to the right of ", "right of"), ("right of ", "right of"), ("to the left of ", "left of"), ("left of ", "left of"),
+    ("above ", "above"), ("below ", "below"), ("under ", "below"), ("next to ", "near"), ("near ", "near"),
+    ("inside ", "inside"), ("in ", "inside"), ("between ", "between"),
+];
+/// Out of every box and section.
+const ON_THE_PAGE: &[&str] = &["on the page", "on page", "in the page"];
+
+/// One detail as fields of an item, or `None` if it is no detail at all.
+fn detail(word: &str) -> Option<Vec<(&'static str, Value)>> {
+    let w = word.trim().to_lowercase();
+    let shape = |s: Shape| Some(vec![("kind", json!("box")), ("shape", json!(s.word()))]);
+    match w.as_str() {
+        "box" | "rounded" => return shape(Shape::Rounded),
+        "rectangle" | "rect" | "square" => return shape(Shape::Rectangle),
+        "ellipse" | "circle" | "oval" => return shape(Shape::Ellipse),
+        "diamond" => return shape(Shape::Diamond),
+        "pill" => return shape(Shape::Pill),
+        "db" | "database" | "cylinder" => return shape(Shape::Cylinder),
+        "note" | "sticky" => return Some(vec![("kind", json!("note"))]),
+        "text" => return Some(vec![("kind", json!("text"))]),
+        "image" | "picture" => return Some(vec![("kind", json!("image"))]),
+        "section" => return Some(vec![("kind", json!("section"))]),
+        "table" => return Some(vec![("kind", json!("table"))]),
+        "done" => return Some(vec![("done", json!(true))]),
+        "open" => return Some(vec![("done", json!(false))]),
+        // What `look` says of a box with something in it. Sent back, it changes nothing.
+        _ if w.split_once(' ').is_some_and(|(n, what)| matches!(what, "inside" | "open") && n.parse::<u32>().is_ok()) => return Some(vec![]),
+        "fill" | "filled" | "solid" => return Some(vec![("style", json!("fill"))]),
+        "outline" | "outlined" => return Some(vec![("style", json!("outline"))]),
+        "dashed" | "dotted" => return Some(vec![("style", json!("dashed"))]),
+        "bare" => return Some(vec![("style", json!("bare"))]),
+        "bars" => return Some(vec![("kind", json!("table")), ("style", json!("bars"))]),
+        "hurts" => return Some(vec![("meaning", json!("pain"))]),
+        "small" => return Some(vec![("size", json!("s"))]),
+        "medium" | "normal" => return Some(vec![("size", json!("m"))]),
+        "large" | "big" => return Some(vec![("size", json!("l"))]),
+        "huge" => return Some(vec![("size", json!("xl"))]),
+        "heading" => return Some(vec![("kind", json!("text")), ("size", json!("l"))]),
+        "title" => return Some(vec![("kind", json!("text")), ("size", json!("xl"))]),
+        "hand" | "handwritten" => return Some(vec![("font", json!("hand"))]),
+        "code" | "mono" => return Some(vec![("font", json!("code"))]),
+        "plain" => return Some(vec![("font", json!("plain"))]),
+        "left" => return Some(vec![("align", json!("left"))]),
+        "centre" | "center" | "centered" => return Some(vec![("align", json!("center"))]),
+        _ => {}
+    }
+    let state = match w.as_str() {
+        "works" | "works today" | "built" | "live" => "works",
+        "partly" | "partly built" | "in progress" => "partly",
+        "suggested" | "pick" => "suggested",
+        "later" | "planned" | "not built" | "missing" | "not yet" => "later",
+        _ => "",
+    };
+    if !state.is_empty() {
+        return Some(vec![("state", json!(state))]);
+    }
+    if let Some(name) = w.strip_prefix("icon ") {
+        // One that is not there is said when it is put on the item.
+        return Some(vec![("icon", json!(crate::icons::find(name).unwrap_or(name.trim())))]);
+    }
+    if Meaning::read(&w).is_some() {
+        return Some(vec![("meaning", json!(w))]);
+    }
+    if let Some((x, y)) = w.strip_prefix("at ").and_then(|p| p.split_once(',')) {
+        let (x, y) = (x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?);
+        return Some(vec![("x", json!(x)), ("y", json!(y))]);
+    }
+    if let Some((a, b)) = w.split_once('x') {
+        if let (Ok(a), Ok(b)) = (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+            return Some(vec![("w", json!(a)), ("h", json!(b))]);
+        }
+    }
+    read_color(&json!(w)).ok().map(|c| vec![("color", json!(c))])
+}
+
+/// The fields for a shape or kind by its name here.
+pub fn shape_fields(name: &str) -> Fields {
+    detail(name).unwrap_or_default().into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+}
+
+fn known_details() -> Vec<String> {
+    let words = [
+        "box", "rectangle", "ellipse", "diamond", "pill", "db", "database", "note", "text", "done", "open", "fill", "outline", "dashed", "small",
+        "heading", "title", "large", "huge", "hand", "code", "left", "centre", "works", "partly", "suggested", "later", "hurts", "bars",
+    ];
+    words.iter().map(|w| w.to_string()).chain(Meaning::ALL.iter().map(|w| w.to_string())).chain(look().colors.iter().cloned()).collect()
+}
+
+/// What is in the brackets. `Err` when it is not a list of details but part of the words.
+fn read_details(inside: &str) -> Result<(Details, Vec<String>), Option<String>> {
+    // A comma also stands in "at 120,80".
+    let mut parts: Vec<String> = vec![];
+    for p in inside.split(',') {
+        match parts.last_mut() {
+            Some(last) if last.trim().to_lowercase().starts_with("at ") && !last.contains(',') && p.trim().parse::<f64>().is_ok() => {
+                *last = format!("{last},{p}");
+            }
+            _ => parts.push(p.to_string()),
+        }
+    }
+    let (mut out, mut unknown, mut close, mut good) = (Details::default(), vec![], None, 0);
+    for p in parts.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+        let low = p.to_lowercase();
+        if let Some(id) = low.strip_prefix("id=").map(|_| p[3..].trim()) {
+            check_id(id).map_err(Some)?;
+            out.id = Some(id.into());
+        } else if ON_THE_PAGE.contains(&low.as_str()) {
+            out.place.push(("on the page".into(), String::new()));
+        } else if let Some((w, way)) = PLACES.iter().find(|(w, _)| low.starts_with(w)) {
+            out.place.push((way.to_string(), p[w.len()..].trim().to_string()));
+        } else if let Some(fields) = detail(p) {
+            out.fields.extend(fields.into_iter().map(|(k, v)| (k.to_string(), v)));
+        } else {
+            let near = known_details().into_iter().map(|k| (distance(&low, &k), k)).min();
+            if let Some((_, k)) = near.filter(|(d, _)| *d <= 1 + low.len() / 5 && low.chars().count() > 3) {
+                close = Some(format!("I do not know \"{p}\" in brackets. Did you mean \"{k}\"?"));
+            }
+            unknown.push(p.to_string());
+            continue;
+        }
+        good += 1;
+    }
+    match (good, close) {
+        (_, Some(hint)) => Err(Some(hint)),
+        (0, None) => Err(None),
+        _ => Ok((out, unknown)),
+    }
+}
+
+/// Takes `[...]` off the end of some words.
+fn take_details(text: &str, notes: &mut Vec<String>) -> Result<(String, Details), String> {
+    let t = text.trim_end();
+    if t.ends_with(']') {
+        // The bracket that belongs to the last one, outside quotes.
+        let mut start = None;
+        let mut rest = t;
+        let mut base = 0;
+        while let Some((before, _, after)) = split_outside(rest, |_, r| r.starts_with('[').then_some((1, ()))) {
+            start = Some(base + before.len());
+            base += before.len() + 1;
+            rest = after;
+        }
+        if let Some(at) = start {
+            let inside = &t[at + 1..t.len() - 1];
+            match read_details(inside) {
+                Ok((details, unknown)) => {
+                    if !unknown.is_empty() {
+                        notes.push(format!("left out \"{}\", which is no detail I know", unknown.join(", ")));
+                    }
+                    return Ok((t[..at].trim_end().to_string(), details));
+                }
+                Err(Some(hint)) => return Err(hint),
+                Err(None) => notes.push(format!("read \"[{inside}]\" as part of the words")),
+            }
+        }
+    }
+    Ok((t.to_string(), Details::default()))
+}
+
+fn read_mention(text: &str, notes: &mut Vec<String>) -> Result<Mention, String> {
+    let mut t = text.trim();
+    let mut sign = None;
+    for (s, meaning, done) in SIGNS {
+        if let Some(rest) = t.strip_prefix(s) {
+            sign = Some((*meaning, *done));
+            t = rest.trim_start();
+            break;
+        }
+    }
+    let (words, mut details) = take_details(t, notes)?;
+    if let Some((meaning, done)) = sign {
+        let put = |f: &mut Fields, k: &str, v: Value| {
+            f.entry(k.to_string()).or_insert(v);
+        };
+        put(&mut details.fields, "kind", json!("note"));
+        if !meaning.is_empty() {
+            put(&mut details.fields, "meaning", json!(meaning));
+        }
+        if meaning == "task" {
+            put(&mut details.fields, "done", done.map_or(Value::Null, |d| json!(d)));
+        }
+    }
+    let quoted = words.starts_with('"');
+    let words = unquote(words.rsplit_once(" (").filter(|(_, c)| !quoted && c.split(", ").all(|c| c.trim_end_matches(')').ends_with(" inside") || c.ends_with(" open)")) && c.starts_with(|c: char| c.is_ascii_digit())).map_or(&words, |w| w.0));
+    if words.is_empty() && !quoted && details.id.is_none() {
+        return Err("there are no words here".into());
+    }
+    Ok(Mention { words, details, under: None, exact: quoted || sign.is_some() })
+}
+
+/// The same for something that stands alone: `API: takes orders` is a name with a line under it.
+fn read_named(text: &str, notes: &mut Vec<String>) -> Result<Mention, String> {
+    let t = text.trim();
+    let colon = |before: &str, rest: &str| (rest.starts_with(": ") && !before.trim().is_empty()).then_some((2, ()));
+    let split = split_outside(t, colon).filter(|(_, _, line)| !SIGNS.iter().any(|(s, ..)| t.starts_with(s)) && !line.trim().is_empty());
+    let Some((name, _, line)) = split else { return read_mention(t, notes) };
+    let (line, more) = take_details(line, notes)?;
+    let mut m = read_mention(name, notes)?;
+    m.details.fields.extend(more.fields);
+    m.details.place.extend(more.place);
+    m.details.id = m.details.id.or(more.id);
+    let kind = m.details.fields.get("kind").and_then(Value::as_str);
+    if line.is_empty() || matches!(kind, Some("note" | "text")) {
+        // Words that run on are not a name.
+        m.words = if line.is_empty() { format!("{}:", m.words) } else { format!("{}: {}", m.words, unquote(&line)) };
+    } else {
+        m.under = Some(unquote(&line));
+    }
+    Ok(m)
+}
+
+/// "B: label" after an arrow. A colon inside a time or an address is not a label.
+fn split_label(text: &str) -> (&str, Option<&str>) {
+    let found = split_outside(text, |before, rest| {
+        let mut next = rest.chars();
+        if next.next() != Some(':') {
+            return None;
+        }
+        let (last, next) = (before.chars().last(), next.next());
+        let label = match next {
+            None => true,
+            Some(c) if c.is_whitespace() => true,
+            Some(c) => c.is_alphabetic() && last.is_some_and(|l| l.is_alphabetic() || l == ']' || l == '"'),
+        };
+        label.then_some((1, ()))
+    });
+    match found {
+        Some((name, _, label)) => (name, Some(label)),
+        None => (text, None),
+    }
+}
+
+/// Reads one line. `Ok(None)` for an empty one.
+pub fn read_line(raw: &str) -> Result<Option<Read>, String> {
+    let line = raw.trim_end();
+    let indent = line.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 2 } else { 1 }).sum();
+    let t = line.trim_start();
+    let mut notes = vec![];
+    let done = |line: Line, notes: Vec<String>| Ok(Some(Read { indent, line, notes }));
+    if t.is_empty() || t.starts_with("```") {
+        return Ok(None);
+    }
+    if t.len() > 2 && t.chars().all(|c| c == '-') {
+        return done(Line::Rule, notes);
+    }
+    if let Some(row) = t.strip_prefix('|') {
+        let row = row.trim_end();
+        let cells = table::cells(row.strip_suffix('|').filter(|r| !r.ends_with('\\')).unwrap_or(row));
+        // The line of dashes in Markdown is only for looks.
+        let dashes = cells.iter().all(|c| !c.is_empty() && c.contains('-') && c.chars().all(|c| "-: ".contains(c)));
+        return if dashes { Ok(None) } else { done(Line::Row(cells), notes) };
+    }
+    if let Some(words) = t.strip_prefix("//") {
+        return done(Line::Doing(unquote(words)), notes);
+    }
+    if let Some(words) = t.strip_prefix("# ") {
+        return done(Line::Title(unquote(words)), notes);
+    }
+    if let Some((color, words)) = t.strip_prefix('[').and_then(|t| t.split_once("] means")) {
+        let known = detail(color).unwrap_or_default().into_iter().find_map(|(k, v)| match (k, v.as_str()?) {
+            ("color" | "state", v) => Some(v.to_string()),
+            ("meaning", "pain") => Some("hurts".into()),
+            _ => None,
+        });
+        let color = known.ok_or(format!("\"{color}\" is no colour or state. Write `[green] means paid` or `[later] means next year`"))?;
+        return done(Line::Means(color, unquote(words)), notes);
+    }
+    if t.starts_with("##") && t.trim_start_matches('#').starts_with(' ') {
+        let mut m = read_mention(t.trim_start_matches('#'), &mut notes)?;
+        m.details.fields.entry("kind".to_string()).or_insert(json!("text"));
+        m.details.fields.entry("size".to_string()).or_insert(json!("l"));
+        return done(Line::Items(vec![m], vec![]), notes);
+    }
+    if let Some(rest) = t.strip_prefix("remove ") {
+        let mut names = vec![];
+        let mut rest = rest;
+        while let Some((name, _, after)) = split_outside(rest, find_arrow) {
+            names.push(unquote(name));
+            rest = after;
+        }
+        names.push(unquote(split_label(rest).0));
+        if names.iter().any(String::is_empty) {
+            return Err("write `remove Name` or `remove A -> B`".into());
+        }
+        return done(if names.len() == 1 { Line::Remove(unquote(rest)) } else { Line::RemoveArrows(names) }, notes);
+    }
+    let reword = |_: &str, rest: &str| rest.starts_with(" => ").then_some((4, ()));
+    if let Some((from, _, to)) = split_outside(t, reword) {
+        let (from, to) = (read_mention(from, &mut notes)?, read_named(to, &mut notes)?);
+        return done(Line::Reword(from, to), notes);
+    }
+    // Items and the arrows between them.
+    let (mut mentions, mut links): (Vec<Mention>, Vec<Link>) = (vec![], vec![]);
+    let mut rest = t;
+    let mut arrow: Option<(Heads, bool, bool)> = None;
+    loop {
+        let split = split_outside(rest, find_arrow);
+        let part = split.as_ref().map_or(rest, |s| s.0);
+        if let Some((heads, dashed, back)) = arrow {
+            let (name, label) = split_label(part);
+            let (label, details) = match label {
+                Some(l) => {
+                    let (l, d) = take_details(l, &mut notes)?;
+                    (Some(unquote(&l)).filter(|l| !l.is_empty()), d)
+                }
+                None => (None, Details::default()),
+            };
+            links.push(Link { heads, dashed, back, label, details });
+            mentions.push(read_mention(name, &mut notes).map_err(|_| "there is nothing after the arrow".to_string())?);
+        } else if split.is_some() {
+            mentions.push(read_mention(part, &mut notes).map_err(|e| if e.starts_with("there are no") { "there is nothing before the arrow".into() } else { e })?);
+        }
+        match split {
+            Some((_, a, after)) => {
+                arrow = Some(a);
+                rest = after;
+            }
+            None => break,
+        }
+    }
+    if !mentions.is_empty() {
+        return done(Line::Items(mentions, links), notes);
+    }
+    if let Some(way) = t.strip_prefix("inside ").and_then(|w| w.strip_suffix(':')).filter(|w| !w.trim().is_empty() && !w.ends_with(']')) {
+        return done(Line::Inside(steps(way)), notes);
+    }
+    // "Backend:", "Backend [blue]:" or "Backend: [blue]"
+    let (before, bracket) = match t.rfind('[') {
+        Some(at) if t.ends_with(']') && t[..at].trim_end().ends_with(':') => (t[..at].trim_end(), &t[at..]),
+        _ => (t, ""),
+    };
+    if before.ends_with(':') && !(before.starts_with('"') && before.ends_with(":\"")) {
+        let mut m = read_mention(&format!("{} {bracket}", before.trim_end_matches(':')), &mut notes)?;
+        m.details.fields.insert("kind".into(), json!("section"));
+        return done(Line::Section(m), notes);
+    }
+    let m = read_named(t, &mut notes)?;
+    done(Line::Items(vec![m], vec![]), notes)
+}
+
+/// "Web shop / Checkout" as its names.
+fn steps(way: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut rest = way;
+    while let Some((name, _, after)) = split_outside(rest, |_, r| r.starts_with(" / ").then_some((3, ()))) {
+        out.push(unquote(name));
+        rest = after;
+    }
+    out.push(unquote(rest));
+    out
+}
+
+fn find_arrow(before: &str, rest: &str) -> Option<(usize, (Heads, bool, bool))> {
+    let c = rest.as_bytes()[0];
+    if !matches!(c, b'-' | b'<' | b'.' | b'=' | 0xE2) {
+        return None;
+    }
+    ARROWS.iter().find_map(|(written, heads, dashed, back, spaces)| {
+        let after = rest.strip_prefix(written)?;
+        let apart = before.ends_with(' ') && (after.is_empty() || after.starts_with(' '));
+        (!spaces || apart).then_some((written.len(), (*heads, *dashed, *back)))
+    })
+}
+
+// What lines mean on a board
+
+/// An item or arrow that these lines made.
+#[derive(Clone, Debug)]
+struct New {
+    id: String,
+    fields: Fields,
+    place: Vec<String>,
+    section: Option<String>,
+    /// The box it is in.
+    level: Level,
+    /// Had a line of its own outside every section, so an arrow in one does not pull it in.
+    outside: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Open {
+    Section(String),
+    Inside(String),
+}
+impl Open {
+    fn id(&self) -> &str {
+        match self {
+            Open::Section(i) | Open::Inside(i) => i,
+        }
+    }
+}
+
+/// How far a name reaches. The same words may stand in several boxes.
+#[derive(Clone, Copy, PartialEq)]
+enum Reach {
+    /// A line of its own in a box says what is in there.
+    Here,
+    /// The ends of an arrow: here, or in the boxes around.
+    Around,
+    /// To change, remove or place something it has to be there already, and may be anywhere.
+    Anywhere,
+}
+
+/// Reads lines in order and remembers what they made, so more lines can follow later.
+#[derive(Default)]
+pub struct Reader {
+    /// Does not know what is on the board, for pasting: a copy must become new items.
+    apart: bool,
+    /// The box all of it goes into, for pasting while one is in a box.
+    pub base: Level,
+    /// The box that the line which is read now is about.
+    level: Level,
+    /// Sections, and boxes one is drawing in, with how far they are indented.
+    open: Vec<(usize, Open)>,
+    /// The last line, if it was one plain item: a deeper line after it makes it a section.
+    last: Option<(usize, String)>,
+    new: Vec<New>,
+    arrows: Vec<New>,
+    /// Names that lines gave with `id=`, and earlier words of reworded items.
+    names: HashMap<String, String>,
+    /// A line across the board goes above what comes next.
+    rule: bool,
+    /// How far a box was indented that the line before opened.
+    under: Option<usize>,
+    /// The table that rows on the next line belong to, and how often each first cell came up in this list of rows.
+    table: Option<String>,
+    seen: HashMap<String, usize>,
+    count: usize,
+    ended: bool,
+    /// How often new words looked like a mistake. Said a few times only.
+    hints: usize,
+}
+
+/// What a piece of Chalk comes down to, for `change`.
+#[derive(Default, Debug)]
+pub struct Work {
+    pub input: Fields,
+    /// Items these lines made earlier, which may be laid out again.
+    pub again: HashSet<String>,
+    pub title: Option<String>,
+    pub doing: Option<String>,
+    /// Lines that did not work, with their number.
+    pub problems: Vec<(usize, String)>,
+    pub notes: Vec<(usize, String)>,
+}
+
+pub fn norm(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// The board and the new things as these lines see them.
+struct Book<'a> {
+    board: Option<&'a Board>,
+    by_words: HashMap<String, Vec<String>>,
+    /// Kind and section of everything there is.
+    all: HashMap<String, (Kind, Option<String>)>,
+    /// And its box.
+    tree: Tree,
+    arrows: HashMap<(String, String), String>,
+    edits: Vec<(String, Fields)>,
+    removed: Vec<String>,
+}
+
+enum Found {
+    One(String),
+    Many(Vec<String>),
+    None,
+}
+
+impl Book<'_> {
+    /// An item goes by all its words, by the name in its first line, and by either without Markdown.
+    fn add_words(&mut self, id: &str, words: &str, boxed: bool) {
+        let mut all = vec![norm(words)];
+        if boxed {
+            all.push(norm(words.split('\n').next().unwrap_or("")));
+        }
+        if words.contains(['*', '~', '=', '`', '[']) {
+            all.extend(all.clone().iter().map(|w| norm(&bare(w))));
+        }
+        all.sort();
+        all.dedup();
+        for w in all.into_iter().filter(|w| !w.is_empty()) {
+            self.by_words.entry(w).or_default().push(id.to_string());
+        }
+    }
+    fn drop_words(&mut self, id: &str) {
+        self.by_words.values_mut().for_each(|l| l.retain(|i| i != id));
+    }
+    fn edit(&mut self, id: &str) -> &mut Fields {
+        let at = self.edits.iter().position(|(i, _)| i == id).unwrap_or_else(|| {
+            self.edits.push((id.to_string(), Map::new()));
+            self.edits.len() - 1
+        });
+        &mut self.edits[at].1
+    }
+    /// Words that are there and differ from these only as a typing mistake does. "Server A" and "Server B",
+    /// or "Step 1" and "Step 2", are two things.
+    fn mistyped(&self, words: &str, level: Option<&str>) -> Option<String> {
+        let low = norm(words);
+        let mine: Vec<&str> = low.split(' ').collect();
+        let slip = |a: &str, b: &str| {
+            let least = a.chars().count().min(b.chars().count());
+            a == b || least >= 4 && a.len().abs_diff(b.len()) <= 2 && !a.contains(|c: char| c.is_ascii_digit()) && distance(a, b) <= if least > 7 { 2 } else { 1 }
+        };
+        let near = self.by_words.iter().filter(|(w, l)| !l.is_empty() && w.len().abs_diff(low.len()) <= 3).find(|(w, l)| {
+            if !l.iter().any(|i| self.tree.home(i) == level) {
+                return false;
+            }
+            let theirs: Vec<&str> = w.split(' ').collect();
+            theirs.len() == mine.len() && theirs.iter().zip(&mine).filter(|(a, b)| a != b).count() == 1 && theirs.iter().zip(&mine).all(|(a, b)| slip(a, b))
+        })?;
+        Some(self.board.and_then(|b| b.get(&near.1[0])).map_or(near.0.clone(), |i| i.text.clone()))
+    }
+    /// The way to an item through the boxes it is in.
+    fn way(&self, id: &str) -> String {
+        let words = |id: &str| self.by_words.iter().find(|(_, l)| l.iter().any(|i| i == id)).map_or(id.into(), |(w, _)| self.board.and_then(|b| b.get(id)).map_or(w.clone(), |i| i.text.clone()));
+        let mut way: Vec<String> = [id].into_iter().chain(self.tree.around(id)).map(|i| quote(&short_words(&words(i)))).collect();
+        way.reverse();
+        way.join(" / ")
+    }
+    /// Close words, for a hint.
+    fn hint(&self, words: &str) -> String {
+        let low = norm(words);
+        let near = self.by_words.iter().filter(|(_, l)| !l.is_empty()).map(|(w, l)| (distance(&low, w), w, &l[0])).min();
+        match near {
+            Some((d, w, id)) if d <= 1 + low.chars().count() / 4 => {
+                let shown = self.board.and_then(|b| b.get(id)).map_or(w.clone(), |i| i.text.clone());
+                format!(". Did you mean \"{}\"?", short(&shown, 60))
+            }
+            _ => String::new(),
+        }
+    }
+}
+
+impl Reader {
+    /// For pasting: everything becomes new, whatever is on the board already.
+    pub fn apart() -> Reader {
+        Reader { apart: true, ..Default::default() }
+    }
+
+    /// The level a line is on, and the boxes around it, the nearest first.
+    fn levels<'a>(&'a self, book: &'a Book) -> impl Iterator<Item = Option<&'a str>> {
+        let own = self.level.as_deref();
+        std::iter::successors(Some(own), |l| l.map(|b| book.tree.home(b)))
+    }
+
+    fn find(&self, book: &Book, words: &str, here: Option<&str>, section: Option<bool>, reach: Reach) -> Found {
+        if let Some(id) = self.names.get(&norm(words)).filter(|id| book.all.contains_key(*id)) {
+            return Found::One(id.clone());
+        }
+        let all = book.by_words.get(&norm(words)).cloned().unwrap_or_default();
+        let mut found: Vec<String> = vec![];
+        for level in self.levels(book) {
+            found = all.iter().filter(|i| book.tree.home(i) == level).cloned().collect();
+            if !found.is_empty() || reach == Reach::Here {
+                break;
+            }
+        }
+        let id = words.trim();
+        if found.is_empty() && reach == Reach::Anywhere {
+            // The id of something near comes before the words of something far.
+            if book.all.contains_key(id) && self.levels(book).any(|l| l == book.tree.home(id)) {
+                return Found::One(id.into());
+            }
+            found = all.clone();
+        }
+        // A box and a section may share their words. What is asked for decides.
+        if let (Some(want), true) = (section, found.len() > 1) {
+            let fits: Vec<String> = found.iter().filter(|i| (book.all[*i].0 == Kind::Section) == want).cloned().collect();
+            if !fits.is_empty() {
+                found = fits;
+            }
+        }
+        if found.len() > 1 {
+            let same: Vec<String> = found.iter().filter(|i| book.all[*i].1.as_deref() == here).cloned().collect();
+            if same.len() == 1 {
+                found = same;
+            }
+        }
+        match found.len() {
+            0 => {
+                // An id names one thing wherever it is. But "cache" in another box is only another cache.
+                if book.all.contains_key(id) && !all.iter().any(|i| i == id) {
+                    return Found::One(id.into());
+                }
+                let way = steps(words);
+                if way.len() > 1 { self.on_the_way(book, &way).map_or(Found::None, Found::One) } else { Found::None }
+            }
+            1 => Found::One(found.remove(0)),
+            _ => Found::Many(found),
+        }
+    }
+
+    /// "Web shop / Checkout": each name in the box before it. The first one can be anywhere.
+    fn on_the_way(&self, book: &Book, way: &[String]) -> Option<String> {
+        let (first, rest) = way.split_first()?;
+        let Found::One(mut at) = self.find(book, first, None, None, Reach::Anywhere) else { return None };
+        for name in rest {
+            let inside: Vec<&String> = book.by_words.get(&norm(name))?.iter().filter(|i| book.tree.home(i) == Some(&at)).collect();
+            let [one] = inside[..] else { return None };
+            at = one.clone();
+        }
+        Some(at)
+    }
+
+    /// Something that has to be there.
+    fn known(&self, book: &Book, words: &str, here: Option<&str>) -> Result<String, String> {
+        match self.find(book, words, here, None, Reach::Anywhere) {
+            Found::One(id) => Ok(id),
+            Found::Many(ids) => Err(several(book, words, &ids)),
+            Found::None => Err(format!("there is no \"{}\"{}", short(words, 60), book.hint(words))),
+        }
+    }
+
+    /// "Card provider red" and "Fraud check in Backend", which should have brackets. Only where nothing else can be
+    /// meant: a colour, `done` or a look after the words of an item that was there before, or a section that is there.
+    fn without_brackets(&self, book: &Book, m: &Mention, here: Option<&str>) -> Option<Mention> {
+        if m.exact || m.details != Details::default() {
+            return None;
+        }
+        let section = |p: &str| {
+            let name = p.strip_prefix("in ").or(p.strip_prefix("inside "))?;
+            matches!(self.find(book, name, here, Some(true), Reach::Around), Found::One(id) if book.all[&id].0 == Kind::Section).then_some(())
+        };
+        let clear = |p: &str| matches!(p, "done" | "fill" | "filled" | "outline" | "dashed") || read_color(&json!(p)).is_ok();
+        for (at, _) in m.words.match_indices(' ').collect::<Vec<_>>().into_iter().rev() {
+            let (before, rest) = (&m.words[..at], m.words[at + 1..].trim());
+            let known = |words: &str| matches!(self.find(book, words, here, None, Reach::Around), Found::One(id) if book.board.is_some_and(|b| b.get(&id).is_some()));
+            let Ok((name, _)) = take_details(before, &mut vec![]) else { continue };
+            let parts: Vec<&str> = rest.split(',').map(str::trim).collect();
+            let fits = if known(&name) { parts.iter().all(|p| clear(&p.to_lowercase()) || section(p).is_some()) } else { parts.len() == 1 && section(rest).is_some() };
+            if fits {
+                let (words, mut details) = take_details(&format!("{name} [{rest}]"), &mut vec![]).ok()?;
+                let (_, own) = take_details(before, &mut vec![]).ok()?;
+                details.fields.extend(own.fields);
+                return Some(Mention { words, details, under: None, exact: true });
+            }
+        }
+        None
+    }
+
+    /// "Cart [in Checkout]" is the Cart that is in there, if there is one. Out on the page comes the only one there is.
+    fn placed(&self, book: &Book, m: &Mention, here: Option<&str>) -> Option<String> {
+        let (way, name) = m.details.place.iter().find(|(w, _)| w == "inside" || w == "on the page")?;
+        let same = book.by_words.get(&norm(&m.words))?;
+        if way == "on the page" {
+            let Found::One(id) = self.find(book, &m.words, None, None, Reach::Anywhere) else { return None };
+            return same.iter().find(|i| book.tree.home(i).is_none()).cloned().or(Some(id));
+        }
+        let Found::One(b) = self.find(book, name, here, Some(true), Reach::Anywhere) else { return None };
+        same.iter().find(|i| book.tree.home(i) == Some(&b) || book.all[*i].1.as_ref() == Some(&b)).cloned()
+    }
+
+    /// Finds an item or makes it. `alone` when it is the only thing on its line.
+    fn mention(&mut self, book: &mut Book, m: &Mention, here: Option<&str>, alone: bool, notes: &mut Vec<String>) -> Result<String, String> {
+        let wants_section = m.details.fields.get("kind") == Some(&json!("section"));
+        let found = match &m.details.id {
+            Some(id) => match self.names.get(&norm(id)).or(book.all.contains_key(id).then_some(id)) {
+                Some(id) if book.all.contains_key(id) => Found::One(id.clone()),
+                _ => Found::None,
+            },
+            None => match self.placed(book, m, here) {
+                Some(id) => Found::One(id),
+                None => self.find(book, &m.words, here, Some(wants_section), if alone { Reach::Here } else { Reach::Around }),
+            },
+        };
+        let id = match found {
+            Found::Many(ids) => return Err(several(book, &m.words, &ids)),
+            Found::One(id) => {
+                self.rule = false;
+                let (kind, home) = book.all[&id].clone();
+                // An arrow named it a moment ago, and now it turns out to be a section.
+                let grows = wants_section && kind == Kind::Box && m.under.is_none() && self.is_only_named(&id);
+                if let Some(n) = self.new.iter_mut().find(|n| grows && n.id == id) {
+                    n.fields.insert("kind".into(), json!("section"));
+                    book.all.insert(id.clone(), (Kind::Section, home.clone()));
+                } else if wants_section && !matches!(kind, Kind::Section | Kind::Table) {
+                    return Err(format!("\"{}\" is already there as a {}. Give the section other words", m.words, kind.word()));
+                }
+                if let Some(n) = self.new.iter_mut().find(|n| n.id == id) {
+                    n.outside |= alone && here.is_none();
+                    // Made by an arrow a moment ago, and now part of a section: that is where it belongs.
+                    if (alone || !n.outside) && home.is_none() && here.is_some() && here != Some(id.as_str()) && n.level == self.level {
+                        n.section = here.map(str::to_string);
+                        book.all.insert(id.clone(), (kind, n.section.clone()));
+                    }
+                }
+                id
+            }
+            Found::None => {
+                if let Some(meant) = self.without_brackets(book, m, here).filter(|_| !self.apart) {
+                    let rest = m.words.get(meant.words.len()..).unwrap_or("").trim().trim_start_matches('[').replace(']', ",");
+                    notes.push(format!("read as {} [{}]. Details go in square brackets", quote(&meant.words), rest.trim()));
+                    return self.mention(book, &meant, here, alone, notes);
+                }
+                if m.details.fields.get("kind") == Some(&json!("image")) {
+                    return Err("pictures come from the person, by pasting or dropping them".into());
+                }
+                let taken = |id: &String| book.all.contains_key(id) || book.board.is_some_and(|b| b.items.contains_key(id));
+                let wish = m.details.id.clone().filter(|_| !self.apart).unwrap_or_else(|| slug(&m.words));
+                let mut id = wish.clone();
+                let mut k = 2;
+                while taken(&id) {
+                    id = format!("{wish}-{k}");
+                    k += 1;
+                }
+                if let Some(name) = &m.details.id {
+                    self.names.insert(norm(name), id.clone());
+                }
+                if let Some(other) = book.by_words.get(&norm(&m.words)).and_then(|l| l.first()).filter(|_| !self.apart && self.level == self.base && self.hints < 5) {
+                    self.hints += 1;
+                    notes.push(format!("\"{}\" is new here. The other one is {}", short(&m.words, 60), book.way(other)));
+                }
+                if let Some(near) = book.mistyped(&m.words, self.level.as_deref()).filter(|_| !self.apart && self.hints < 5) {
+                    self.hints += 1;
+                    notes.push(format!("\"{}\" is new. Did you mean \"{}\"?", short(&m.words, 60), short(&near, 60)));
+                }
+                let mut fields = Map::new();
+                fields.insert("id".into(), json!(id));
+                fields.insert("kind".into(), json!("box"));
+                fields.insert("text".into(), json!(m.under.as_ref().map_or(m.words.clone(), |u| format!("{}\n{u}", m.words))));
+                let kind = m.details.fields.get("kind").and_then(Value::as_str).and_then(Kind::read).unwrap_or(Kind::Box);
+                if here.is_none() && std::mem::take(&mut self.rule) {
+                    fields.insert("rule".into(), json!(true));
+                }
+                self.new.push(New { id: id.clone(), fields, place: vec![], section: here.map(str::to_string), level: self.level.clone(), outside: alone && here.is_none() });
+                book.all.insert(id.clone(), (kind, here.map(str::to_string)));
+                book.tree.put(&id, self.level.clone());
+                if m.details.id.is_none() || !m.words.is_empty() {
+                    book.add_words(&id, &m.words, true);
+                }
+                id
+            }
+        };
+        if let Some(under) = &m.under {
+            self.put_under(book, &id, under)?;
+        }
+        self.details(book, &id, &m.details, here)?;
+        Ok(id)
+    }
+
+    /// The lines under a name are replaced, the name stays as it is.
+    fn put_under(&mut self, book: &mut Book, id: &str, under: &str) -> Result<(), String> {
+        match book.all[id].0 {
+            Kind::Section => return Err("a section has only a title. Put a note in it, or give the box other words".into()),
+            Kind::Table => return Err("a table changes by its rows: its name with a colon, and then lines like `| Apple | 3 |`".into()),
+            _ => {}
+        }
+        let with = |old: &str| format!("{}\n{under}", old.split('\n').next().unwrap_or(""));
+        if let Some(n) = self.new.iter_mut().find(|n| n.id == id) {
+            let text = with(n.fields.get("text").and_then(Value::as_str).unwrap_or(""));
+            n.fields.insert("text".into(), json!(text));
+        } else if let Some(i) = book.board.and_then(|b| b.get(id)) {
+            let text = with(&i.text);
+            if text != i.text {
+                book.edit(id).insert("text".into(), json!(text));
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds details to an item. On something that is already on the board only what is different counts,
+    /// so sending a line again changes nothing.
+    fn details(&mut self, book: &mut Book, id: &str, d: &Details, here: Option<&str>) -> Result<(), String> {
+        let mut place = vec![];
+        for (way, name) in &d.place {
+            if way == "on the page" {
+                place.push((way.clone(), String::new(), None));
+            } else if way == "between" {
+                let (a, b) = name.split_once(" and ").ok_or("write \"between A and B\"")?;
+                place.push((way.clone(), self.known(book, a, here)?, Some(self.known(book, b, here)?)));
+            } else {
+                let other = match self.find(book, name, here, (way == "inside").then_some(true), Reach::Anywhere) {
+                    Found::One(i) => i,
+                    Found::Many(ids) => return Err(several(book, name, &ids)),
+                    Found::None => return Err(format!("there is no \"{}\" to place it {way}{}", short(name, 60), book.hint(name))),
+                };
+                if other == id {
+                    return Err("it cannot be placed by itself".into());
+                }
+                place.push((way.clone(), other, None));
+            }
+        }
+        let words = |p: &(String, String, Option<String>)| match &p.2 {
+            Some(b) => format!("between {} and {b}", p.1),
+            None => format!("{} {}", p.0, p.1),
+        };
+        if let Some(n) = self.new.iter_mut().find(|n| n.id == id) {
+            for (k, v) in &d.fields {
+                n.fields.insert(k.clone(), v.clone());
+            }
+            if let Some(kind) = d.fields.get("kind").and_then(Value::as_str).and_then(Kind::read) {
+                book.all.entry(id.to_string()).and_modify(|a| a.0 = kind);
+            }
+            for p in &place {
+                if p.0 == "on the page" {
+                    (n.section, n.level) = (None, None);
+                } else if p.0 == "inside" {
+                    // In a box, or in a section, which is in a box or on the page itself.
+                    let section = book.all[&p.1].0 == Kind::Section;
+                    n.section = section.then(|| p.1.clone());
+                    n.level = if section { book.tree.home(&p.1).map(str::to_string) } else { Some(p.1.clone()) };
+                }
+                if p.0 == "inside" || p.0 == "on the page" {
+                    book.all.entry(id.to_string()).and_modify(|a| a.1 = n.section.clone());
+                    book.tree.put(id, n.level.clone());
+                } else {
+                    n.place = vec![words(p)];
+                }
+            }
+            return Ok(());
+        }
+        let Some(item) = book.board.and_then(|b| b.get(id)) else { return Ok(()) };
+        let mut fields = d.fields.clone();
+        // A shape on a note makes it a box, but a sign on a box does not make it a note.
+        let sign = fields.get("kind") == Some(&json!("note")) && !fields.contains_key("shape") && fields.contains_key("meaning");
+        // `API [heading]` makes the words of a box that is there larger, and no more.
+        let larger = fields.get("kind") == Some(&json!("text")) && matches!(fields.get("size").and_then(Value::as_str), Some("l" | "xl")) && item.kind != Kind::Text;
+        if sign || larger || matches!(item.kind, Kind::Section | Kind::Arrow | Kind::Pen | Kind::Image | Kind::Table) {
+            fields.shift_remove("kind");
+        }
+        if fields.contains_key("done") && fields["done"].is_null() && item.done != Some(true) {
+            fields.shift_remove("done");
+        }
+        fields.retain(|k, v| {
+            let mut wish = item.clone();
+            wish.set(k, v).is_err() || wish != *item
+        });
+        let board = book.board.unwrap();
+        let holds = |p: &(String, String, Option<String>)| {
+            if p.0 == "on the page" {
+                return item.inside.is_none();
+            }
+            let (r, Some(o)) = (item.rect(), board.get(&p.1).map(Item::rect)) else { return false };
+            if p.0 != "inside" && board.get(&p.1).is_some_and(|o| o.inside != item.inside) {
+                return false;
+            }
+            match p.0.as_str() {
+                "right of" => r.x >= o.right() && r.y < o.bottom() && r.bottom() > o.y,
+                "left of" => r.right() <= o.x && r.y < o.bottom() && r.bottom() > o.y,
+                "above" => r.bottom() <= o.y && r.x < o.right() && r.right() > o.x,
+                "below" => r.y >= o.bottom() && r.x < o.right() && r.right() > o.x,
+                "inside" => item.inside.as_ref() == Some(&p.1) || board.parent(id).is_some_and(|s| s.id == p.1),
+                _ => false,
+            }
+        };
+        let out = place.iter().any(|p| p.0 == "on the page" && !holds(p));
+        // From this line on it is there.
+        let goes = place.iter().find(|p| p.0 == "inside" && !holds(p)).map(|p| if book.all[&p.1].0 == Kind::Section { book.tree.home(&p.1).map(str::to_string) } else { Some(p.1.clone()) });
+        if let Some(to) = goes.or(out.then_some(None)) {
+            for i in board.contents(id).iter().chain([&id.to_string()]) {
+                book.tree.put(i, to.clone());
+            }
+        }
+        let place: Vec<String> = place.iter().filter(|p| p.0 != "on the page" && !holds(p)).map(words).collect();
+        if out {
+            book.edit(id).insert("level".into(), Value::Null);
+        }
+        if !fields.is_empty() || !place.is_empty() {
+            let edit = book.edit(id);
+            edit.extend(fields);
+            if !place.is_empty() {
+                edit.insert("place".into(), json!(place.join(", ")));
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets the level the line is on, and gives the section it is in.
+    fn whereabouts(&mut self) -> Option<String> {
+        let inside = self.open.iter().rev().find(|(_, o)| matches!(o, Open::Inside(_)));
+        self.level = inside.map(|(_, o)| o.id().to_string()).or(self.base.clone());
+        match self.open.last() {
+            Some((_, Open::Section(id))) => Some(id.clone()),
+            _ => None,
+        }
+    }
+    /// Named by an arrow a moment ago and nothing more, so it can still become a section.
+    fn is_only_named(&self, id: &str) -> bool {
+        self.new.iter().any(|n| n.id == id && !n.outside && !n.fields.contains_key("shape"))
+    }
+
+    /// One end of an arrow: an item, or `Prices | Apple`, a row of a table.
+    fn hang(&mut self, book: &mut Book, m: &Mention, here: Option<&str>, notes: &mut Vec<String>) -> Result<(String, String), String> {
+        if let Some((name, row)) = m.words.split_once(" | ").filter(|_| !m.exact) {
+            if let Found::One(id) = self.find(book, name, here, None, Reach::Around) {
+                if book.all[&id].0 == Kind::Table {
+                    let rows = table::read(&self.text_of(book, &id)).1;
+                    let key = table::key(row);
+                    let found = rows.iter().find(|r| table::key(&r[0]) == key).ok_or_else(|| {
+                        let all: Vec<&str> = rows.iter().skip(1).take(12).map(|r| table::tint(&r[0]).0).collect();
+                        format!("\"{}\" has no row \"{}\". Its rows: {}", short(name, 60), short(row, 60), all.join(", "))
+                    })?;
+                    return Ok((id, bare(table::tint(&found[0]).0)));
+                }
+            }
+        }
+        Ok((self.mention(book, m, here, false, notes)?, String::new()))
+    }
+    /// The words of an item as these lines have them so far.
+    fn text_of(&self, book: &Book, id: &str) -> String {
+        let fresh = self.new.iter().chain(&self.arrows).find(|n| n.id == id).and_then(|n| n.fields.get("text"));
+        let edited = book.edits.iter().find(|(i, _)| i == id).and_then(|(_, f)| f.get("text"));
+        fresh.or(edited).and_then(Value::as_str).map(str::to_string).or_else(|| Some(book.board?.get(id)?.text.clone())).unwrap_or_default()
+    }
+    fn put_text(&mut self, book: &mut Book, id: &str, text: String) {
+        if let Some(n) = self.new.iter_mut().chain(&mut self.arrows).find(|n| n.id == id) {
+            n.fields.insert("text".into(), json!(text));
+        } else if self.text_of(book, id) != text {
+            book.edit(id).insert("text".into(), json!(text));
+        }
+    }
+    /// A row goes to the table named on the line before. One with the same first cell is replaced, others are added.
+    fn row(&mut self, book: &mut Book, here: Option<&str>, cells: &[String]) -> Result<(), String> {
+        let named = self.table.clone().or(here.map(str::to_string));
+        let id = match named {
+            Some(id) => id,
+            None => {
+                // One without a name is known by its first row.
+                let head = table::line(cells);
+                let there = book.board.filter(|_| !self.apart).and_then(|b| b.solids().find(|i| i.kind == Kind::Table && i.inside == self.level && called(i).is_empty() && i.text.split('\n').nth(1) == Some(&head)));
+                there.map(|i| i.id.clone()).unwrap_or_else(|| {
+                    let id = (1..).map(|k| if k == 1 { "table".into() } else { format!("table-{k}") }).find(|i| !book.all.contains_key(i) && book.board.is_none_or(|b| !b.items.contains_key(i))).unwrap();
+                    let fields = Map::from_iter([("id".to_string(), json!(id)), ("kind".into(), json!("table")), ("text".into(), json!(""))]);
+                    self.new.push(New { id: id.clone(), fields, place: vec![], section: here.map(str::to_string), level: self.level.clone(), outside: here.is_none() });
+                    book.all.insert(id.clone(), (Kind::Table, here.map(str::to_string)));
+                    book.tree.put(&id, self.level.clone());
+                    id
+                })
+            }
+        };
+        if book.all.get(&id).is_none_or(|a| a.0 != Kind::Table) {
+            let full = self.new.iter().any(|n| n.section.as_deref() == Some(&id));
+            let Some(n) = self.new.iter_mut().find(|n| n.id == id).filter(|_| !full) else {
+                return Err("rows need a table: its name with a colon on the line before, one that is not a section or box already".into());
+            };
+            n.fields.insert("kind".into(), json!("table"));
+            n.fields.shift_remove("shape");
+            book.all.entry(id.clone()).and_modify(|a| a.0 = Kind::Table);
+        }
+        if self.table.as_ref() != Some(&id) {
+            self.seen.clear();
+            self.table = Some(id.clone());
+        }
+        let old = self.text_of(book, &id);
+        let (mut lines, key) = (old.split('\n').map(str::to_string).collect::<Vec<_>>(), table::key(&cells[0]));
+        let nth = self.seen.entry(key.clone()).or_default();
+        let same: Vec<usize> = (1..lines.len()).filter(|k| table::key(&table::cells(&lines[*k])[0]) == key).collect();
+        match same.get(*nth) {
+            Some(k) => {
+                // A colour that was there stays, unless a new one is given.
+                let was = table::cells(&lines[*k]);
+                let keep = |(k, c): (usize, &String)| match was.get(k).map(|w| table::tint(w)) {
+                    Some((_, Some(color))) if table::tint(c).1.is_none() => format!("{c} {{{color}}}"),
+                    _ => c.clone(),
+                };
+                lines[*k] = table::line(&cells.iter().enumerate().map(keep).collect::<Vec<_>>());
+            }
+            None => lines.push(table::line(cells)),
+        }
+        *nth += 1;
+        self.put_text(book, &id, lines.join("\n"));
+        Ok(())
+    }
+
+    fn link(&mut self, book: &mut Book, a: (String, String), b: (String, String), l: &Link) -> Result<(), String> {
+        if a == b || a.0 == b.0 && (a.1.is_empty() || b.1.is_empty()) {
+            return Err("an arrow needs two different items".into());
+        }
+        let (from, to) = if l.back { (b, a) } else { (a, b) };
+        let mut fields = Map::new();
+        if let Some(label) = &l.label {
+            fields.insert("text".into(), json!(label));
+        }
+        if l.dashed {
+            fields.insert("style".into(), json!("dashed"));
+        }
+        if l.heads != Heads::End {
+            fields.insert("heads".into(), json!(l.heads.word()));
+        }
+        for (k, v) in &l.details.fields {
+            if !matches!(k.as_str(), "color" | "style" | "size" | "meaning" | "done") {
+                return Err("an arrow can have a colour, dashed, a size, a meaning or done in brackets".into());
+            }
+            fields.insert(k.clone(), v.clone());
+        }
+        let hangs = |(id, row): &(String, String)| if row.is_empty() { id.clone() } else { format!("{id}|{}", table::key(row)) };
+        let key = (hangs(&from), hangs(&to));
+        let back = (key.1.clone(), key.0.clone());
+        let ((from, from_row), (to, to_row)) = (from, to);
+        // Without a direction, or with both, the other way round is the same arrow.
+        let there = book.arrows.get(&key).or_else(|| {
+            let id = book.arrows.get(&back)?;
+            let both = l.heads != Heads::End || self.arrows.iter().find(|n| n.id == *id).map(|n| n.fields.contains_key("heads")).unwrap_or(false)
+                || book.board.and_then(|b| b.get(id)).is_some_and(|a| a.heads != Heads::End);
+            both.then_some(id)
+        });
+        if let Some(id) = there.cloned() {
+            if let Some(n) = self.arrows.iter_mut().find(|n| n.id == id) {
+                n.fields.extend(fields);
+            } else if let Some(item) = book.board.and_then(|b| b.get(&id)) {
+                fields.retain(|k, v| {
+                    let mut wish = item.clone();
+                    wish.set(k, v).is_err() || wish != *item
+                });
+                if !fields.is_empty() {
+                    book.edit(&id).extend(fields);
+                }
+            }
+            return Ok(());
+        }
+        let base = format!("{}-{}", crate::change::shorter(&from), crate::change::shorter(&to));
+        let mut id = base.clone();
+        let mut k = 2;
+        while book.all.contains_key(&id) || book.board.is_some_and(|b| b.items.contains_key(&id)) {
+            id = format!("{base}-{k}");
+            k += 1;
+        }
+        fields.insert("id".into(), json!(id));
+        fields.insert("kind".into(), json!("arrow"));
+        fields.insert("from".into(), json!(from));
+        fields.insert("to".into(), json!(to));
+        for (k, row) in [("from_row", from_row), ("to_row", to_row)] {
+            if !row.is_empty() {
+                fields.insert(k.into(), json!(row));
+            }
+        }
+        book.all.insert(id.clone(), (Kind::Arrow, None));
+        book.arrows.insert(key, id.clone());
+        self.arrows.push(New { id, fields, place: vec![], section: None, level: None, outside: false });
+        Ok(())
+    }
+
+    /// Numbers and reads some text. Numbers go on from the text before.
+    pub fn number(&mut self, text: &str) -> Vec<Numbered> {
+        let numbered = text.lines().map(|l| {
+            self.count += 1;
+            // Under this `look` says other things, which are not to be drawn.
+            self.ended |= l.starts_with("--- ");
+            (self.count, if self.ended { Ok(None) } else { read_line(l) })
+        });
+        numbered.collect()
+    }
+
+    /// What these lines have made so far.
+    pub fn made(&self) -> HashSet<String> {
+        self.new.iter().chain(&self.arrows).map(|n| n.id.clone()).collect()
+    }
+
+    /// Works out more lines. `board` is the board as it is now, `changed` what other people have touched since
+    /// these lines made it: that is theirs now.
+    pub fn take(&mut self, board: &Board, lines: Vec<Numbered>, changed: &dyn Fn(&str) -> bool) -> Work {
+        let mut work = Work::default();
+        // Things made earlier that somebody removed or changed are not ours to lay out any more.
+        let seen: HashSet<String> = self.new.iter().chain(&self.arrows).map(|n| n.id.clone()).filter(|id| board.items.contains_key(id)).collect();
+        let first = self.new.is_empty() && self.arrows.is_empty();
+        if !first {
+            let ours = |n: &New| seen.contains(&n.id) && !changed(&n.id);
+            self.new.retain(ours);
+            let left: HashSet<String> = self.new.iter().map(|n| n.id.clone()).collect();
+            self.arrows.retain(|n| ours(n) && n.id != LEGEND && ["from", "to"].iter().any(|e| n.fields[*e].as_str().is_some_and(|i| left.contains(i))));
+            work.again = self.new.iter().chain(&self.arrows).map(|n| n.id.clone()).collect();
+        }
+        let mut book = Book {
+            board: Some(board),
+            by_words: HashMap::new(),
+            all: HashMap::new(),
+            tree: board.tree(),
+            arrows: HashMap::new(),
+            edits: vec![],
+            removed: vec![],
+        };
+        for i in board.in_order() {
+            if self.apart && !work.again.contains(&i.id) {
+                continue;
+            }
+            let home = if i.is_solid() { board.parent(&i.id).map(|p| p.id.clone()) } else { None };
+            book.all.insert(i.id.clone(), (i.kind, home));
+            if i.kind == Kind::Arrow {
+                if let (Some(f), Some(t)) = (&i.from, &i.to) {
+                    let hangs = |id: &String, row: &str| if row.is_empty() { id.clone() } else { format!("{id}|{}", table::key(row)) };
+                    book.arrows.entry((hangs(f, &i.from_row), hangs(t, &i.to_row))).or_insert(i.id.clone());
+                }
+            } else if i.is_solid() && !i.text.is_empty() {
+                book.add_words(&i.id, if i.kind == Kind::Table { called(i) } else { &i.text }, i.kind == Kind::Box);
+            }
+        }
+        for (number, line) in lines {
+            let read = match line {
+                Ok(Some(r)) => r,
+                Ok(None) => continue,
+                Err(e) => {
+                    work.problems.push((number, e));
+                    continue;
+                }
+            };
+            work.notes.extend(read.notes.iter().map(|n| (number, n.clone())));
+            let mut notes = vec![];
+            if let Err(e) = self.one(&mut book, &read, &mut work, &mut notes) {
+                work.problems.push((number, e));
+            }
+            work.notes.extend(notes.into_iter().map(|n| (number, n)));
+        }
+        // As `change` wants it.
+        let mut add: Vec<Value> = vec![];
+        for n in &self.new {
+            let mut f = n.fields.clone();
+            f.insert("level".into(), json!(n.level));
+            let home = n.section.as_ref().map_or("outside".into(), |s| format!("inside {s}"));
+            let place: Vec<String> = [home].into_iter().chain(n.place.iter().cloned()).collect();
+            if !place.is_empty() && !f.contains_key("x") {
+                f.insert("place".into(), json!(place.join(", ")));
+            }
+            add.push(Value::Object(f));
+        }
+        add.extend(self.arrows.iter().map(|n| Value::Object(n.fields.clone())));
+        let edit: Vec<Value> = book
+            .edits
+            .into_iter()
+            .filter(|(id, _)| !book.removed.contains(id))
+            .map(|(id, mut f)| {
+                f.insert("id".into(), json!(id));
+                Value::Object(f)
+            })
+            .collect();
+        for (key, list) in [("add", add), ("edit", edit), ("remove", book.removed.iter().map(|i| json!(i)).collect())] {
+            if !list.is_empty() {
+                work.input.insert(key.into(), Value::Array(list));
+            }
+        }
+        work
+    }
+
+    fn one(&mut self, book: &mut Book, read: &Read, work: &mut Work, notes: &mut Vec<String>) -> Result<(), String> {
+        match &read.line {
+            Line::Title(t) => {
+                work.title = Some(t.clone());
+                return Ok(());
+            }
+            Line::Doing(t) => {
+                work.doing = Some(t.clone());
+                return Ok(());
+            }
+            Line::Rule => {
+                self.rule = read.indent == 0;
+                return Ok(());
+            }
+            Line::Means(color, words) => {
+                // One line for each colour, in an item that is not on the board itself.
+                let old = self.text_of(book, LEGEND);
+                let mut lines: Vec<String> = old.split('\n').filter(|l| !l.is_empty() && l.split_once(": ").is_none_or(|(c, _)| c != color)).map(str::to_string).collect();
+                if !words.is_empty() {
+                    lines.push(format!("{color}: {words}"));
+                }
+                if book.all.contains_key(LEGEND) || book.board.is_some_and(|b| b.items.contains_key(LEGEND)) {
+                    self.put_text(book, LEGEND, lines.join("\n"));
+                } else if !lines.is_empty() {
+                    let fields = Map::from_iter([("id".to_string(), json!(LEGEND)), ("kind".into(), json!("legend")), ("text".into(), json!(lines.join("\n")))]);
+                    self.arrows.push(New { id: LEGEND.into(), fields, place: vec![], section: None, level: None, outside: true });
+                    book.all.insert(LEGEND.into(), (Kind::Legend, None));
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        let under = self.under.take();
+        if let Line::Row(cells) = &read.line {
+            self.last = None;
+            // Rows need not be indented, neither under a name nor right under a box they go into.
+            self.open.retain(|(indent, o)| (*indent < read.indent || under == Some(*indent)) && !book.removed.iter().any(|r| r == o.id()));
+            let here = self.whereabouts();
+            return self.row(book, here.as_deref(), cells);
+        }
+        self.table = None;
+        // A forgotten colon: something deeper under a plain new item makes that item a section.
+        if let Some((indent, id)) = self.last.take() {
+            if read.indent > indent {
+                if let Some(n) = self.new.iter_mut().find(|n| n.id == id) {
+                    n.fields.insert("kind".into(), json!("section"));
+                    n.fields.shift_remove("shape");
+                    book.all.entry(id.clone()).and_modify(|a| a.0 = Kind::Section);
+                    self.open.retain(|(i, _)| *i < indent);
+                    self.open.push((indent, Open::Section(id)));
+                }
+            }
+        }
+        self.open.retain(|(indent, o)| *indent < read.indent && book.all.contains_key(o.id()));
+        let here = self.whereabouts();
+        let here = here.as_deref();
+        match &read.line {
+            Line::Section(m) => {
+                // "Checkout:" for a box that is there means what is in it.
+                let box_ = match self.find(book, &m.words, here, Some(true), Reach::Here) {
+                    Found::One(id) if can_hold(book.all[&id].0) && m.details.id.is_none() && !self.is_only_named(&id) => Some(id),
+                    _ => None,
+                };
+                if let Some(id) = box_ {
+                    notes.push(format!("read as `inside {}:`, because that is a {}", quote(&m.words), book.all[&id].0.word()));
+                    self.open.push((read.indent, Open::Inside(id)));
+                    self.under = Some(read.indent);
+                    return Ok(());
+                }
+                let id = self.mention(book, m, here, true, notes)?;
+                self.seen.clear();
+                self.table = Some(id.clone());
+                if book.all[&id].0 != Kind::Table {
+                    self.open.push((read.indent, Open::Section(id)));
+                }
+            }
+            Line::Inside(way) => {
+                // "Input / Output" can also be one name.
+                let whole = match self.find(book, &way.join(" / "), here, None, Reach::Around) {
+                    Found::One(id) if way.len() > 1 => Some(id),
+                    _ => self.on_the_way(book, way),
+                };
+                let id = match (whole, way.as_slice()) {
+                    (Some(id), _) => id,
+                    (None, [one]) => match self.find(book, one, here, None, Reach::Around) {
+                        Found::Many(ids) => return Err(several(book, one, &ids)),
+                        _ => self.mention(book, &Mention { words: one.clone(), exact: true, ..Default::default() }, here, true, notes)?,
+                    },
+                    _ => return Err(format!("there is no \"{}\"{}", way.join(" / "), book.hint(way.last().unwrap()))),
+                };
+                let kind = book.all[&id].0;
+                match kind {
+                    Kind::Section => self.open.push((read.indent, Open::Section(id))),
+                    _ if can_hold(kind) => self.open.push((read.indent, Open::Inside(id))),
+                    _ => return Err(format!("a {} cannot have anything inside", kind.word())),
+                }
+            }
+            Line::Items(mentions, links) => {
+                let alone = links.is_empty();
+                if !alone {
+                    let mut ends = vec![];
+                    for m in mentions {
+                        ends.push(self.hang(book, m, here, notes)?);
+                    }
+                    for (k, l) in links.iter().enumerate() {
+                        self.link(book, ends[k].clone(), ends[k + 1].clone(), l)?;
+                    }
+                    return Ok(());
+                }
+                let mut ids = vec![self.mention(book, &mentions[0], here, alone, notes)?];
+                if alone && mentions[0].details == Details::default() && self.new.iter().any(|n| n.id == ids[0]) {
+                    self.last = Some((read.indent, ids.remove(0)));
+                }
+            }
+            Line::Reword(from, to) => {
+                let id = match (self.find(book, &from.words, here, None, Reach::Anywhere), self.find(book, &to.words, here, None, Reach::Here)) {
+                    (Found::One(a), Found::One(b)) if a != b => {
+                        return Err(format!("there is already a \"{}\". Remove one of the two, or use other words", short(&to.words, 60)));
+                    }
+                    (Found::One(a), _) => a,
+                    // Said twice: it has these words already.
+                    (Found::None, Found::One(b)) => b,
+                    (Found::Many(ids), _) => return Err(several(book, &from.words, &ids)),
+                    _ => return Err(format!("there is no \"{}\"{}", short(&from.words, 60), book.hint(&from.words))),
+                };
+                book.drop_words(&id);
+                book.add_words(&id, &to.words, true);
+                self.names.insert(norm(&from.words), id.clone());
+                // What stood under the old name stays, unless all of it was named or something new is given.
+                let text = |old: &str| match (&to.under, old.split_once('\n')) {
+                    (Some(u), _) => format!("{}\n{u}", to.words),
+                    (None, Some((name, rest))) if norm(name) == norm(&from.words) || norm(&bare(name)) == norm(&from.words) => format!("{}\n{rest}", to.words),
+                    _ => to.words.clone(),
+                };
+                if let Some(n) = self.new.iter_mut().find(|n| n.id == id) {
+                    let new = text(n.fields.get("text").and_then(Value::as_str).unwrap_or(""));
+                    n.fields.insert("text".into(), json!(new));
+                } else if let Some(i) = book.board.and_then(|b| b.get(&id)) {
+                    let new = if matches!(i.kind, Kind::Box | Kind::Table) { text(&i.text) } else { to.words.clone() };
+                    if new != i.text {
+                        book.edit(&id).insert("text".into(), json!(new));
+                    }
+                }
+                self.details(book, &id, &to.details, here)?;
+            }
+            Line::Remove(name) => {
+                if let Some((t, row)) = name.split_once(" | ") {
+                    if let Found::One(id) = self.find(book, t, here, None, Reach::Anywhere) {
+                        if book.all[&id].0 == Kind::Table {
+                            let (old, key) = (self.text_of(book, &id), table::key(row));
+                            let left: Vec<&str> = old.split('\n').enumerate().filter(|(k, l)| *k < 2 || table::key(&table::cells(l)[0]) != key).map(|(_, l)| l).collect();
+                            if left.len() == old.split('\n').count() {
+                                return Err(format!("there is no row \"{}\" in \"{}\"", short(row, 60), short(t, 60)));
+                            }
+                            self.put_text(book, &id, left.join("\n"));
+                            return Ok(());
+                        }
+                    }
+                }
+                let ids = match self.known(book, name, here) {
+                    Ok(id) => vec![id],
+                    Err(e) => {
+                        // Perhaps a list.
+                        let each: Vec<Result<String, String>> = name.split(',').map(|n| self.known(book, &unquote(n), here)).collect();
+                        if each.len() < 2 || each.iter().any(Result::is_err) {
+                            let quoted = format!("remove {name}");
+                            return Err(if e.contains("Did you mean") || e.contains("several") { e } else { format!("{e}. If these are the words of an item, write \"{quoted}\" in quotes") });
+                        }
+                        each.into_iter().flatten().collect()
+                    }
+                };
+                for id in ids {
+                    self.drop(book, &id);
+                }
+            }
+            Line::RemoveArrows(names) => {
+                let mut ids = vec![];
+                for n in names {
+                    ids.push(self.known(book, n, here)?);
+                }
+                for w in ids.windows(2) {
+                    let key = (w[0].clone(), w[1].clone());
+                    let id = book.arrows.get(&key).cloned().ok_or_else(|| format!("there is no arrow from \"{}\" to \"{}\"", names[0], names[names.len() - 1]))?;
+                    self.drop(book, &id);
+                }
+            }
+            Line::Title(_) | Line::Doing(_) | Line::Row(_) | Line::Means(..) | Line::Rule => {}
+        }
+        Ok(())
+    }
+
+    fn drop(&mut self, book: &mut Book, id: &str) {
+        // What is in it goes with it.
+        let deep: Vec<String> = book.all.keys().filter(|i| book.tree.is_within(i, id)).cloned().collect();
+        for i in deep {
+            self.new.retain(|n| n.id != i);
+            self.arrows.retain(|n| n.fields["from"] != json!(i) && n.fields["to"] != json!(i));
+            book.arrows.retain(|(f, t), _| *f != i && *t != i);
+            book.drop_words(&i);
+            book.all.remove(&i);
+        }
+        self.new.retain(|n| n.id != id);
+        self.arrows.retain(|n| n.id != id && n.fields.get("from") != Some(&json!(id)) && n.fields.get("to") != Some(&json!(id)));
+        self.new.iter_mut().filter(|n| n.section.as_deref() == Some(id)).for_each(|n| n.section = None);
+        book.arrows.retain(|(f, t), a| f != id && t != id && a != id);
+        book.drop_words(id);
+        book.all.remove(id);
+        if book.board.is_some_and(|b| b.items.contains_key(id)) {
+            book.removed.push(id.to_string());
+        }
+    }
+}
+
+fn several(book: &Book, words: &str, ids: &[String]) -> String {
+    if ids.windows(2).any(|w| book.tree.home(&w[0]) != book.tree.home(&w[1])) {
+        let ways: Vec<String> = ids.iter().map(|i| book.way(i)).collect();
+        return format!("several items say \"{}\". Say which: {}", short(words, 60), ways.join(", "));
+    }
+    format!("several items say \"{}\". Use the name in brackets that look shows: {}", short(words, 60), ids.join(", "))
+}
+
+// Writing
+
+#[derive(Default)]
+pub struct Show<'a> {
+    pub title: Option<&'a str>,
+    /// With `at x,y` and the size.
+    pub places: bool,
+    pub only_open: bool,
+    /// Only what is in this section, or in this box.
+    pub inside: Option<&'a str>,
+    /// How many levels: 0 or 1 is one, 2 also reads every box on it, and so on.
+    pub level: usize,
+    /// Only these.
+    pub only: Option<&'a HashSet<String>>,
+}
+
+/// Puts words in quotes if they could be read as something else.
+fn quote(words: &str) -> String {
+    let odd = words.is_empty()
+        || words.trim() != words
+        || words.contains("  ")
+        || words.contains(['\n', '"', '\\'])
+        || words.contains(": ")
+        || words.contains("=>")
+        || words.contains(" | ")
+        || words.starts_with('|')
+        || words.ends_with([':', ']'])
+        || words.starts_with(['#', '['])
+        || words.starts_with("//")
+        || words.starts_with("```")
+        || words.starts_with("remove ")
+        || SIGNS.iter().any(|(s, ..)| words.starts_with(s))
+        || split_outside(words, find_arrow).is_some()
+        || split_label(words).1.is_some();
+    if !odd {
+        return words.into();
+    }
+    in_quotes(words)
+}
+fn in_quotes(words: &str) -> String {
+    format!("\"{}\"", words.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
+}
+
+/// How to call things: by their words, if that is clear where one stands, and otherwise with the way there or by id.
+struct Names<'a> {
+    board: &'a Board,
+    tree: Tree,
+    /// How often the same words stand on one level.
+    count: HashMap<(Option<&'a str>, String), usize>,
+}
+impl<'a> Names<'a> {
+    fn new(board: &'a Board) -> Self {
+        let mut count = HashMap::new();
+        board.solids().for_each(|i| *count.entry((i.inside.as_deref(), norm(called(i)))).or_default() += 1);
+        Names { board, tree: board.tree(), count }
+    }
+    /// Whether another item on its level has the same words, or it has none.
+    fn twice(&self, i: &Item) -> bool {
+        called(i).is_empty() || self.count.get(&(i.inside.as_deref(), norm(called(i)))).is_some_and(|n| *n > 1)
+    }
+    fn there(&self, level: Option<&str>, words: &str) -> bool {
+        // The key borrows from the board, so this one has to as well.
+        let level = level.and_then(|l| self.board.items.get_key_value(l)).map(|(k, _)| k.as_str());
+        self.count.contains_key(&(level, norm(words)))
+    }
+    /// Whether something in a box around has the same words.
+    fn around_has(&self, i: &Item) -> bool {
+        let up = std::iter::successors(i.inside.as_deref(), |b| self.tree.home(b));
+        up.map(|b| self.tree.home(b)).any(|level| self.there(level, called(i)))
+    }
+    /// For the line `inside ...:` on the level of the box itself.
+    fn head(&self, id: &str, from: Option<&str>) -> String {
+        match self.board.get(id) {
+            Some(i) if i.inside.as_deref() == from && !self.twice(i) => step(i),
+            _ => self.of(id, from),
+        }
+    }
+    /// A solid item, as one calls it on a level.
+    fn of(&self, id: &str, from: Option<&str>) -> String {
+        let Some(i) = self.board.get(id) else { return id.into() };
+        if self.twice(i) {
+            return id.into();
+        }
+        let words = quote(&short_words(called(i)));
+        let home = i.inside.as_deref();
+        // On the same level or on one around it, unless something nearer has the same words.
+        let mut at = from;
+        loop {
+            if at == home {
+                return words;
+            }
+            match at {
+                Some(b) if !self.there(at, called(i)) => at = self.tree.home(b),
+                _ => break,
+            }
+        }
+        // The way from the level where both can be seen.
+        let mut way = vec![step(i)];
+        for b in self.tree.around(id) {
+            let box_ = &self.board.items[b];
+            if self.twice(box_) {
+                return id.into();
+            }
+            way.push(step(box_));
+            if from == box_.inside.as_deref() || from.is_some_and(|f| self.tree.around(f).any(|u| Some(u) == box_.inside.as_deref())) {
+                break;
+            }
+        }
+        way.reverse();
+        way.join(" / ")
+    }
+}
+
+/// One name on a way, where " / " would be read as the next step.
+fn step(i: &Item) -> String {
+    if called(i).contains(" / ") { in_quotes(called(i)) } else { quote(called(i)) }
+}
+
+struct Writer<'a> {
+    board: &'a Board,
+    show: &'a Show<'a>,
+    names: Names<'a>,
+    /// The section of every item that is shown.
+    home: HashMap<&'a str, Option<&'a str>>,
+    /// How much is in each box.
+    counts: HashMap<String, (usize, usize)>,
+    /// The level that is written now.
+    at: Option<&'a str>,
+    introduced: HashSet<&'a str>,
+    /// Boxes with something inside, in the order in which they were written.
+    boxes: Vec<&'a str>,
+    out: String,
+}
+
+/// What an item is called: the first line in a box, all words elsewhere.
+pub fn called(i: &Item) -> &str {
+    if matches!(i.kind, Kind::Box | Kind::Table) { i.text.split('\n').next().unwrap_or("") } else { &i.text }
+}
+
+fn at_row(row: &str) -> String {
+    if row.is_empty() { String::new() } else { format!(" | {row}") }
+}
+
+/// The id of what the colours mean.
+pub const LEGEND: &str = "legend";
+
+/// The name of an item: its words, with the way there if it is in a box, or its id where that is not enough.
+pub fn name_of(board: &Board, id: &str) -> String {
+    let names = Names::new(board);
+    match board.get(id) {
+        Some(i) if i.kind == Kind::Arrow => {
+            let end = |e: &Option<String>| e.as_deref().map_or("...".into(), |e| names.of(e, None));
+            format!("{} -> {}", end(&i.from), end(&i.to))
+        }
+        _ => names.of(id, None),
+    }
+}
+/// The same for the whole board at once.
+pub fn names(board: &Board) -> HashMap<String, String> {
+    let names = Names::new(board);
+    let mut out: HashMap<String, String> = board.solids().map(|i| (i.id.clone(), names.of(&i.id, None))).collect();
+    for a in board.arrows() {
+        let end = |e: &Option<String>| e.as_ref().and_then(|e| out.get(e).cloned()).unwrap_or("...".into());
+        let name = format!("{} -> {}", end(&a.from), end(&a.to));
+        out.insert(a.id.clone(), name);
+    }
+    out
+}
+
+/// Names in messages need not repeat a whole paragraph.
+fn short_words(words: &str) -> String {
+    if words.chars().count() > 120 { short(words, 120) } else { words.into() }
+}
+
+fn details_of(i: &Item, by_sign: bool, twice: bool, places: bool, inside: Option<&(usize, usize)>) -> String {
+    let mut d: Vec<String> = vec![];
+    if let Some((n, open)) = inside {
+        d.push(format!("{n} inside"));
+        if *open > 0 {
+            d.push(format!("{open} open"));
+        }
+    }
+    match i.kind {
+        Kind::Box if i.shape != Shape::Rounded => d.push(if i.shape == Shape::Cylinder { "db" } else { i.shape.word() }.into()),
+        Kind::Text | Kind::Image => d.push(i.kind.word().into()),
+        _ => {}
+    }
+    if let (Some(m), false) = (i.meaning, by_sign) {
+        d.push(m.word().into());
+    }
+    if let Some(t) = i.state {
+        d.push(t.word().into());
+    }
+    if !i.icon.is_empty() {
+        d.push(format!("icon {}", i.icon));
+    }
+    match i.done {
+        Some(true) if !(by_sign && i.meaning == Some(Meaning::Task)) => d.push("done".into()),
+        Some(false) => d.push("open".into()),
+        _ => {}
+    }
+    let usual = "ink";
+    if i.color != usual && i.kind != Kind::Image {
+        d.push(i.color.clone());
+    }
+    let plain = if matches!(i.kind, Kind::Box | Kind::Note) { Style::Outline } else { Style::Fill };
+    if i.style != plain && i.kind != Kind::Arrow {
+        d.push(i.style.word().into());
+    }
+    match i.size {
+        Size::S => d.push("small".into()),
+        Size::L => d.push("heading".into()),
+        Size::Xl => d.push("title".into()),
+        Size::M => {}
+    }
+    if i.font != Font::Plain {
+        d.push(i.font.word().into());
+    }
+    if let Some(a) = i.align.filter(|a| (*a == Align::Center) != (i.kind == Kind::Box)) {
+        d.push(if a == Align::Center { "centre" } else { "left" }.into());
+    }
+    if twice || called(i).is_empty() && i.kind != Kind::Arrow {
+        d.push(format!("id={}", i.id));
+    }
+    if places && i.kind != Kind::Arrow {
+        d.push(format!("at {:.0},{:.0}", i.x, i.y));
+        d.push(format!("{:.0}x{:.0}", i.w, i.h));
+    }
+    if d.is_empty() { String::new() } else { format!(" [{}]", d.join(", ")) }
+}
+
+fn sign_of(i: &Item) -> Option<&'static str> {
+    if i.kind != Kind::Note {
+        return None;
+    }
+    Some(match i.meaning {
+        Some(Meaning::Pain) => "! ",
+        Some(Meaning::Question) => "? ",
+        Some(Meaning::Decision) => "= ",
+        Some(Meaning::Idea) => "* ",
+        Some(Meaning::Task) if i.done == Some(true) => "[x] ",
+        Some(Meaning::Task) => "[ ] ",
+        _ => "- ",
+    })
+}
+
+/// One item as Chalk says it the first time.
+pub fn say(i: &Item, twice: bool, places: bool, inside: Option<&(usize, usize)>) -> String {
+    let sign = sign_of(i);
+    let by_sign = sign.is_some_and(|s| s != "- ");
+    let words = match i.text.split_once('\n') {
+        // A name with a line under it.
+        Some((name, line)) if i.kind == Kind::Box && ![name, line].iter().any(|t| t.trim().is_empty() || t.trim() != *t || t.contains(['\n', '"', '\\']) || t.contains("  ")) => {
+            format!("{}: {}", quote(name), if line.ends_with(']') || split_outside(line, find_arrow).is_some() { quote(line) } else { line.into() })
+        }
+        _ => quote(&i.text),
+    };
+    format!("{}{words}{}", sign.unwrap_or(""), details_of(i, by_sign, twice, places, inside))
+}
+
+impl<'a> Writer<'a> {
+    fn mention(&mut self, id: &'a str) -> String {
+        let i = &self.board.items[id];
+        // Only on its own level a name can bring details along. Elsewhere it would be a new item.
+        if i.inside.as_deref() == self.at && self.introduced.insert(&i.id) && !matches!(i.kind, Kind::Section | Kind::Table) {
+            if self.counts.contains_key(id) {
+                self.boxes.push(id);
+            }
+            return say(i, !called(i).is_empty() && self.names.twice(i), self.show.places, self.counts.get(id));
+        }
+        self.names.of(id, self.at)
+    }
+
+    fn arrow(&mut self, line: &mut String, a: &'a Item) {
+        let dashed = a.style != Style::Fill;
+        line.push_str(match (a.heads, dashed) {
+            (Heads::End, false) => " -> ",
+            (Heads::End, true) => " ..> ",
+            (Heads::Both, false) => " <-> ",
+            (Heads::Both, true) => " <..> ",
+            (Heads::None, _) => " -- ",
+        });
+        let to = self.mention(a.to.as_deref().unwrap_or(""));
+        line.push_str(&to);
+        line.push_str(&at_row(&a.to_row));
+        let mut details = details_of(a, false, false, false, None);
+        if a.heads == Heads::None && dashed {
+            details = if details.is_empty() { " [dashed]".into() } else { details.replacen('[', "[dashed, ", 1) };
+        }
+        if !a.text.is_empty() || !details.is_empty() {
+            line.push(':');
+            if !a.text.is_empty() {
+                line.push(' ');
+                // Quotes are only needed here where the words could be read as an arrow or as details.
+                let words = quote(&a.text);
+                line.push_str(if split_outside(&a.text, find_arrow).is_none() && !a.text.contains(['"', '\\', '\n']) && !a.text.ends_with(']') && a.text.trim() == a.text { &a.text } else { &words });
+            }
+            line.push_str(&details);
+        }
+    }
+
+    /// Arrows as lines, joined where one goes on from the other without words in between.
+    fn arrows(&mut self, list: Vec<&'a Item>, indent: &str) {
+        let mut left = list;
+        while !left.is_empty() {
+            let first = left.remove(0);
+            let from = first.from.as_deref().unwrap_or("");
+            let mut line = String::new();
+            let mut chain = vec![first];
+            while chain.last().unwrap().text.is_empty() {
+                let end = chain.last().unwrap().to.as_deref();
+                let row = &chain.last().unwrap().to_row;
+                let on = left.iter().position(|a| a.from.as_deref() == end && a.from_row == *row && !chain.iter().any(|c| c.from == a.to || c.to == a.to));
+                let Some(on) = on else { break };
+                chain.push(left.remove(on));
+            }
+            // A sign is only read at the start of a line, and a name that a box around has too would mean that one.
+            for (k, id) in [from].into_iter().chain(chain.iter().map(|a| a.to.as_deref().unwrap_or(""))).enumerate() {
+                let i = &self.board.items[id];
+                let new = !self.introduced.contains(id) && i.inside.as_deref() == self.at;
+                if new && (k > 0 && sign_of(i).is_some() || self.at.is_some() && self.names.around_has(i)) {
+                    let alone = self.mention(id);
+                    self.out.push_str(&format!("{indent}{alone}\n"));
+                }
+            }
+            line.push_str(&self.mention(from));
+            line.push_str(&at_row(&first.from_row));
+            for a in chain {
+                self.arrow(&mut line, a);
+            }
+            self.out.push_str(&format!("{indent}{line}\n"));
+        }
+    }
+
+    /// The line across the board above something.
+    fn rule(&mut self, id: &str, depth: usize) {
+        let line = self.board.get(&format!("line-{}", crate::change::shorter(id)));
+        if depth == 0 && line.is_some_and(|l| l.kind == Kind::Arrow && l.from.is_none() && l.to.is_none()) {
+            self.out.push_str("---\n");
+        }
+    }
+    /// One level, and under each box on it what is inside, if that is shown.
+    fn box_level(&mut self, box_: Option<&'a str>, items: &[&'a Item], arrows: &mut Vec<&'a Item>, depth: usize) {
+        self.at = box_;
+        let here: Vec<&Item> = items.iter().copied().filter(|i| i.inside.as_deref() == box_).collect();
+        // A box that is only pointed at from another level is introduced on its own.
+        self.level(None, &here, arrows, depth);
+        for b in std::mem::take(&mut self.boxes) {
+            if items.iter().any(|i| i.inside.as_deref() == Some(b)) {
+                let way = self.names.head(b, box_);
+                self.out.push_str(&format!("{}inside {way}:\n", "  ".repeat(depth)));
+                self.box_level(Some(b), items, arrows, depth + 1);
+                self.at = box_;
+            }
+        }
+    }
+
+    fn level(&mut self, home: Option<&'a str>, items: &[&'a Item], arrows: &mut Vec<&'a Item>, depth: usize) {
+        let indent = "  ".repeat(depth);
+        let here: Vec<&Item> = items.iter().copied().filter(|i| self.home[i.id.as_str()] == home).collect();
+        let is_here = |id: &Option<String>| id.as_ref().is_some_and(|id| here.iter().any(|i| i.id == *id && i.kind != Kind::Section));
+        let (inner, rest): (Vec<&Item>, Vec<&Item>) = arrows.iter().copied().partition(|a| is_here(&a.from) && is_here(&a.to));
+        *arrows = rest;
+        // Tables first: arrows may lead to their rows.
+        for t in here.iter().filter(|i| i.kind == Kind::Table) {
+            self.rule(&t.id, depth);
+            let mut words = format!("{indent}{}{}:\n", quote(called(t)), details_of(t, false, self.names.twice(t) && !called(t).is_empty(), self.show.places, None));
+            t.text.split('\n').skip(1).for_each(|r| words.push_str(&format!("{indent}  | {r} |\n")));
+            self.out.push_str(&words);
+            self.introduced.insert(&t.id);
+        }
+        self.arrows(inner, &indent);
+        for i in here.iter().filter(|i| i.kind != Kind::Section) {
+            if !self.introduced.contains(i.id.as_str()) {
+                self.rule(&i.id, depth);
+                let line = self.mention(&i.id);
+                self.out.push_str(&format!("{indent}{line}\n"));
+            }
+        }
+        for s in here.iter().filter(|i| i.kind == Kind::Section) {
+            self.rule(&s.id, depth);
+            let words = format!("{indent}{}{}:\n", quote(&s.text), details_of(s, false, self.names.twice(s) && !s.text.is_empty(), self.show.places, None));
+            self.out.push_str(&words);
+            self.introduced.insert(&s.id);
+            if depth < 20 {
+                self.level(Some(&s.id), items, arrows, depth + 1);
+            }
+        }
+    }
+}
+
+pub fn write(board: &Board, show: &Show) -> String {
+    written(board, show).0
+}
+
+/// The lines, and in words what goes on below the levels that are shown.
+pub fn written(board: &Board, show: &Show) -> (String, Option<String>) {
+    let names = Names::new(board);
+    let top = show.inside.map(|s| &board.items[s]);
+    // In a box everything is on the level of that box, in a section on the level of the section.
+    let (start, section) = match top {
+        // Something that is copied starts where it is.
+        None if show.only.is_some() => {
+            let first = show.only.iter().flat_map(|o| o.iter()).filter_map(|i| board.get(i)).min_by_key(|i| (names.tree.depth(&i.id), &i.id));
+            (first.and_then(|i| i.inside.as_deref()), None)
+        }
+        Some(i) if i.kind == Kind::Section => (i.inside.as_deref(), Some(i)),
+        i => (i.map(|i| i.id.as_str()), None),
+    };
+    let within: Option<HashSet<String>> = section.map(|s| board.contents(&s.id).into_iter().chain([s.id.clone()]).collect());
+    let deep = |i: &Item| match start {
+        None => names.tree.depth(&i.id) < show.level.max(1),
+        Some(b) => names.tree.around(&i.id).take(show.level.max(1)).any(|u| u == b),
+    };
+    let items: Vec<&Item> = board
+        .in_order()
+        .into_iter()
+        .filter(|i| i.is_solid() && i.kind != Kind::Pen)
+        .filter(|i| match show.only {
+            Some(o) => o.contains(&i.id),
+            // Everything that is open, wherever it is.
+            None if show.only_open && show.inside.is_none() => true,
+            None => deep(i) && within.as_ref().is_none_or(|w| w.contains(&i.id) || i.inside.as_deref() != start && names.tree.around(&i.id).any(|b| w.contains(b))),
+        })
+        .filter(|i| !show.only_open || i.is_open())
+        .collect();
+    let shown: HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+    let has = |id: &Option<String>| id.as_deref().is_some_and(|i| shown.contains(i));
+    let all: Vec<&Item> = board
+        .in_order()
+        .into_iter()
+        .filter(|a| a.kind == Kind::Arrow && a.from.is_some() && a.to.is_some())
+        .filter(|a| [&a.from, &a.to].into_iter().flatten().all(|e| board.get(e).is_some()))
+        .collect();
+    let mut arrows: Vec<&Item> =
+        all.iter().copied().filter(|a| if show.only.is_some() { has(&a.from) && has(&a.to) } else { has(&a.from) || has(&a.to) }).collect();
+    // An arrow into a closed box is said in full while there are few. Otherwise only how many go where.
+    let closed = |e: &Option<String>| e.as_deref().is_some_and(|e| !shown.contains(e) && board.items[e].inside.is_some() && !names.tree.around(e).any(|b| Some(b) == start && show.inside.is_some()));
+    let below: Vec<&Item> = if show.only.is_some() || show.only_open { vec![] } else { all.into_iter().filter(|a| closed(&a.from) || closed(&a.to)).collect() };
+    let summary = (below.len() > MOST_BELOW).then(|| {
+        let ids: HashSet<&str> = below.iter().map(|a| a.id.as_str()).collect();
+        arrows.retain(|a| !ids.contains(a.id.as_str()));
+        below_in_words(&names, &below, start)
+    });
+    if summary.as_ref().is_none_or(Option::is_none) {
+        let there: HashSet<&str> = arrows.iter().map(|a| a.id.as_str()).collect();
+        // Between two closed boxes: nothing of them is shown, but one sees the boxes.
+        let more: Vec<&Item> = below.into_iter().filter(|a| !there.contains(a.id.as_str()) && names.seen(a, start).is_some()).collect();
+        arrows.extend(more);
+    }
+    let home = items.iter().map(|i| (i.id.as_str(), board.parent(&i.id).map(|p| p.id.as_str()).filter(|p| shown.contains(p)))).collect();
+    let counts = if show.only.is_some() { HashMap::new() } else { board.counts(&names.tree) };
+    let mut w = Writer { board, show, names, home, counts, at: start, introduced: HashSet::new(), boxes: vec![], out: String::new() };
+    if let Some(t) = show.title {
+        w.out.push_str(&format!("# {}\n", if t.trim() == t && !t.contains(['"', '\n']) { t.to_string() } else { quote(t) }));
+    }
+    let mut depth = 0;
+    if let Some(b) = start.filter(|_| show.only.is_none() || show.inside.is_some()) {
+        let way = w.names.head(b, None);
+        w.out.push_str(&format!("inside {way}:\n"));
+        depth = 1;
+    }
+    w.box_level(start, &items, &mut arrows, depth);
+    // What is open in a box that is not, and other levels that nobody led to.
+    let mut rest: Vec<&str> = items.iter().filter(|i| !w.introduced.contains(i.id.as_str())).filter_map(|i| i.inside.as_deref()).collect();
+    rest.sort();
+    rest.dedup();
+    for b in rest {
+        let left: Vec<&Item> = items.iter().copied().filter(|i| i.inside.as_deref() == Some(b)).collect();
+        let way = w.names.head(b, None);
+        w.out.push_str(&format!("inside {way}:\n"));
+        w.box_level(Some(b), &left, &mut arrows, 1);
+    }
+    // Arrows between sections or levels come last, when everything has a home.
+    w.at = None;
+    w.arrows(arrows, "");
+    if let Some(l) = board.get(LEGEND).filter(|_| show.only.is_none() && show.inside.is_none()) {
+        l.text.split('\n').filter_map(|l| l.split_once(": ")).for_each(|(c, t)| w.out.push_str(&format!("[{c}] means {t}\n")));
+    }
+    (w.out, summary.flatten())
+}
+
+/// So many arrows into closed boxes are said one by one.
+const MOST_BELOW: usize = 12;
+
+/// "Checkout -> Bank (12), Search -> Bank (3)"
+fn below_in_words(names: &Names, below: &[&Item], level: Option<&str>) -> Option<String> {
+    let mut count: Vec<((String, String), usize)> = vec![];
+    for a in below {
+        let Some(pair) = names.seen(a, level) else { continue };
+        match count.iter_mut().find(|(p, _)| *p == pair) {
+            Some(c) => c.1 += 1,
+            None => count.push((pair, 1)),
+        }
+    }
+    count.sort_by_key(|c| std::cmp::Reverse(c.1));
+    let words: Vec<String> = count.iter().take(20).map(|((a, b), n)| format!("{} -> {} ({n})", names.of(a, level), names.of(b, level))).collect();
+    (!words.is_empty()).then(|| words.join(", "))
+}
+impl Names<'_> {
+    /// The two things on a level that an arrow joins for somebody who looks at it.
+    fn seen(&self, a: &Item, level: Option<&str>) -> Option<(String, String)> {
+        let pair = (self.tree.seen_on(a.from.as_deref()?, level)?, self.tree.seen_on(a.to.as_deref()?, level)?);
+        (pair.0 != pair.1).then_some(pair)
+    }
+}

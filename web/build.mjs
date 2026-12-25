@@ -1,0 +1,21 @@
+// Builds the page into assets/page, from where the program serves it.
+import { build } from "esbuild";
+import { copyFile, readFile, writeFile } from "node:fs/promises";
+
+const out = new URL("../assets/page/", import.meta.url).pathname;
+const src = new URL("./src/", import.meta.url).pathname;
+await build({
+  entryPoints: [`${src}main.ts`],
+  bundle: true,
+  minify: true,
+  format: "esm",
+  target: ["safari17", "chrome120", "firefox121"],
+  outfile: `${out}app.js`,
+  legalComments: "none",
+});
+await build({ entryPoints: [`${src}app.css`], minify: true, outfile: `${out}app.css` });
+const name = (await readFile(`${src}name.ts`, "utf8")).match(/NAME = "(.+)"/)[1];
+await writeFile(`${out}index.html`, (await readFile(`${src}index.html`, "utf8")).replaceAll("%NAME%", name));
+await copyFile(`${src}icon.svg`, `${out}icon.svg`);
+await copyFile(`${src}voice-tap.js`, `${out}voice-tap.js`);
+console.log("built", out);

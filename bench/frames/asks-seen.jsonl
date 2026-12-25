@@ -1,0 +1,120 @@
+{"key": "statement-of-work", "ask": "I'm hiring a freelance designer for my bakery site, need a doc listing deliverables, deadlines and payment terms"}
+{"key": "statement-of-work", "ask": "Write up what the contractor will deliver, when, and how much we pay, for our ward software install"}
+{"key": "statement-of-work", "ask": "need an agreement spelling out scope, milestones and fees for the vendor building our reporting dashboard"}
+{"key": "statement-of-work", "ask": "my cofounder and I are outsourcing our app build, can you draft what's included, timeline, cost and what's not covered"}
+{"key": "raci", "ask": "who's responsible, who approves, who gets informed for each step of our bakery's wedding cake orders?"}
+{"key": "raci", "ask": "make a table showing who does what and who signs off for the new shift handover process on our unit"}
+{"key": "raci", "ask": "I need a grid of roles per task so nobody argues over ownership in our ERP rollout"}
+{"key": "raci", "ask": "our pipeline migration has too many cooks, can you map each task to who owns it, who helps, who's kept in the loop"}
+{"key": "project-charter", "ask": "I want a one-pager to get sign-off to start our new bakery cafe: goals, sponsor, budget, boundaries"}
+{"key": "project-charter", "ask": "write a doc that authorizes our hospital falls prevention project, with purpose, team, budget and success measures"}
+{"key": "project-charter", "ask": "need something to kick off our regional office consolidation formally, with sponsor, objectives, scope and high level risks"}
+{"key": "project-charter", "ask": "starting a capstone group project, help me write the founding document with aims, members, scope and timeline"}
+{"key": "roadmap", "ask": "show what we're working on now, what's coming soon, and what's maybe later for our startup's product"}
+{"key": "roadmap", "ask": "can you lay out our data team's priorities as current, upcoming and someday columns without exact dates"}
+{"key": "roadmap", "ask": "need a simple plan for my bakery: what we do this month, next, and eventually"}
+{"key": "roadmap", "ask": "make a loose three-stage plan of initiatives for my department to share with leadership, no hard deadlines"}
+{"key": "raid-log", "ask": "I need one place to track our project's risks, assumptions, open issues and dependencies, we're in a big rollout"}
+{"key": "raid-log", "ask": "set up a running list of things that could go wrong, things we're assuming, problems now, and what we're waiting on"}
+{"key": "raid-log", "ask": "my pipeline project has blockers and unknowns everywhere, help me log risks, issues, assumpions and dependnecies"}
+{"key": "raid-log", "ask": "make a tracker for the stuff that might derail our nurse scheduling system launch"}
+{"key": "decision-record", "ask": "help me write down why we chose Postgres over Mongo so future engineers understand the reasoning"}
+{"key": "decision-record", "ask": "I want a short note capturing what we decided about switching flour suppliers, and why, and what we gave up"}
+{"key": "decision-record", "ask": "document the choice our team made on the new ward bed-tracking tool, with context and consequences"}
+{"key": "decision-record", "ask": "we picked a vendor last week, write up the reasoning so nobody relitigates it in six months"}
+{"key": "options-compared", "ask": "compare three ovens I could buy for my bakery on price, capacity, and running costs, then recommend one"}
+{"key": "options-compared", "ask": "I have 3 laptops to pick from for school, lay out pros and cons side by side"}
+{"key": "options-compared", "ask": "weigh up build vs buy vs partner for our new analytics tool against criteria and tell me which wins"}
+{"key": "options-compared", "ask": "need a side-by-side of airflow, dagster and prefect for our team with a pick at the end"}
+{"key": "swot", "ask": "what are my bakery's strengths, weaknesses, opportunities and threats compared to the chain store opening nearby?"}
+{"key": "swot", "ask": "do an internal strengths and weaknesses plus external opportunities and threats review for my startup"}
+{"key": "swot", "ask": "I need to assess our department's position for the annual planning, strengths, weakneses, whats out there"}
+{"key": "swot", "ask": "help me analyze my nursing unit's internal pluses and minuses and outside opportunities and threats for a school assignment"}
+{"key": "product-brief", "ask": "write a short doc on what we're building, for whom, why now, and how we'll know it worked"}
+{"key": "product-brief", "ask": "I have an idea for an app for nurses to swap shifts, need a brief for the dev team"}
+{"key": "product-brief", "ask": "summarise the problem, target users, key features and success metrics for our new onboarding feature"}
+{"key": "product-brief", "ask": "need a concise write-up pitching a new feature to my leadership: problem, audience, scope, goals"}
+{"key": "user-journey", "ask": "map out every step a customer goes through from finding my bakery online to picking up their order, with feelings"}
+{"key": "user-journey", "ask": "show what a patient experiences from arriving at our clinic to going home, and where it frustrates them"}
+{"key": "user-journey", "ask": "I need to illustrate how a new user goes from signing up to their first success, with pain points"}
+{"key": "user-journey", "ask": "chart the stages our employees go through when onboarding, what they do, think and feel at each"}
+{"key": "story-map", "ask": "lay out our app's features as a flow of user activities across the top with detail underneath, split into releases"}
+{"key": "story-map", "ask": "help me organise a backlog by the user's journey so we can slice out a first release"}
+{"key": "story-map", "ask": "I've got a pile of requirements for my online bakery shop, arrange them by customer steps and priority"}
+{"key": "story-map", "ask": "arrange our user tasks left to right with the smaller to-dos below, and mark the minimum first version"}
+{"key": "business-idea", "ask": "put my idea for a mobile cake delivery van on one page: customers, offer, costs, revenue, channels"}
+{"key": "business-idea", "ask": "I want a single-page summary of how my startup makes money, who it serves, and what it needs"}
+{"key": "business-idea", "ask": "quick one page overview of my business concept for a class: value, customers, partners, cost and income"}
+{"key": "business-idea", "ask": "sketch how my tutoring side business would work on one sheet, who pays, what they get, what it costs"}
+{"key": "c4-context", "ask": "draw our payments system in the middle with the users and outside systems it talks to"}
+{"key": "c4-context", "ask": "I need a big-picture diagram showing our app, who uses it and which other systems it connects to"}
+{"key": "c4-context", "ask": "show the hospital bed management system and everything around it, people and other systems, no internals"}
+{"key": "c4-context", "ask": "for my thesis, diagram my project's system as one box with its users and neighbouring systmes"}
+{"key": "c4-container", "ask": "break our platform into its web apps, APIs, services and databases and show how they connect"}
+{"key": "c4-container", "ask": "diagram what's inside our system: the frontend, backend services, queues and data stores, and the tech for each"}
+{"key": "c4-container", "ask": "I need to show the separate deployable pieces of my startup's product and how they talk"}
+{"key": "c4-container", "ask": "draw the inner parts of our ordering system, like the mobile app, API, and database, with arrows between them"}
+{"key": "deployment-view", "ask": "show where each part of our app runs: which servers, cloud regions, clusters and networks"}
+{"key": "deployment-view", "ask": "diagram how our software is installed across production, staging and the cloud accounts"}
+{"key": "deployment-view", "ask": "I need a picture of which containers run on which nodes and how traffic gets in"}
+{"key": "deployment-view", "ask": "map our infrastructure for the audit: machines, kubernetes, load balancers, where each service lives"}
+{"key": "data-platform", "ask": "design our data lake with raw, cleaned and business-ready layers and show how data flows between them"}
+{"key": "data-platform", "ask": "diagram bronze silver gold for our warehouse, with sources, ingestion and consumers"}
+{"key": "data-platform", "ask": "I need to explain to leadership how data moves from our source systems to dashboards through stages"}
+{"key": "data-platform", "ask": "sketch the architecture for a lakehouse for my startup, ingest to reporting, with each layer's purpose"}
+{"key": "data-model", "ask": "design the tables for my bakery orders, customers and products and show how they relate"}
+{"key": "data-model", "ask": "draw the entities and relationships for our patient appointment database"}
+{"key": "data-model", "ask": "I need a schema diagram with keys and columns for our sales warehouse"}
+{"key": "data-model", "ask": "for my databse class, map out the tables, fields and links for a library system"}
+{"key": "data-contract", "ask": "write down what the orders feed promises to deliver: fields, types, freshness, quality checks and who owns it"}
+{"key": "data-contract", "ask": "I need an agreement between our producing team and consumers on schema, SLAs and breaking changes for a dataset"}
+{"key": "data-contract", "ask": "define the expectations for the customer table other teams rely on, columns, update timing, owner, what happens when it breaks"}
+{"key": "data-contract", "ask": "stop upstream teams surprising us, make a formal spec for what this data set guarantees"}
+{"key": "data-governance", "ask": "set out who owns our company data, the rules for using it, quality standards and who can access what"}
+{"key": "data-governance", "ask": "we have no data policies, help me draft roles, responsibilities and rules for handling our data"}
+{"key": "data-governance", "ask": "I need a framework describing stewardship, access controls, retention and quality for our enterprise data"}
+{"key": "data-governance", "ask": "my startup is growing fast and customer data is everywhere, help me put sensible rules and owners around it"}
+{"key": "ai-risk", "ask": "what could go wrong if we deploy a chatbot for patients, and who decides when to switch it off?"}
+{"key": "ai-risk", "ask": "list the harms our AI hiring screener could cause, how likely, and who's accountable for each"}
+{"key": "ai-risk", "ask": "I need to assess the risks of the AI tool our team wants to adopt, with owners and controls"}
+{"key": "ai-risk", "ask": "for my ethics class, analyse failure modes of a facial recognition system and who should have final say"}
+{"key": "ai-system-card", "ask": "write an honest description of our classifier: what it's for, training data, performance, limits, known biases"}
+{"key": "ai-system-card", "ask": "I need a transparent summary of our AI model for users, including what it shouldn't be used for"}
+{"key": "ai-system-card", "ask": "document our recommendation model's intended use, evaluation results and weaknesses without sugarcoating"}
+{"key": "ai-system-card", "ask": "describe the model I built for my project, how it was trained, how well it works and where it fails"}
+{"key": "privacy-impact", "ask": "we're collecting customer phone numbers and allergy info, assess the privacy risks and how to reduce them"}
+{"key": "privacy-impact", "ask": "review how our new patient app handles personal data, what's collected, why, who sees it, and the risks"}
+{"key": "privacy-impact", "ask": "I need to check the personal data impact of a new HR system before launch, for GDPR"}
+{"key": "privacy-impact", "ask": "map the personal data our pipeline moves, the legal basis, risks to individuals and mitigations"}
+{"key": "threat-model", "ask": "how could an attacker break into our web app, and what should we do about each way in?"}
+{"key": "threat-model", "ask": "walk through our system's data flows and list what could be spoofed, tampered with or leaked"}
+{"key": "threat-model", "ask": "I need to figure out the attack paths against my startup's API and the defences for each"}
+{"key": "threat-model", "ask": "for my security course, identify threats against an online ordering app and propose mitigations"}
+{"key": "cybersecurity", "ask": "how well protected is our company against hackers overall, and where are the biggest gaps?"}
+{"key": "cybersecurity", "ask": "I need to rate our organisation's security posture across areas like access, backups, monitoring and training"}
+{"key": "cybersecurity", "ask": "is my small bakery's IT safe enough? check things like passwords, payments, wifi and backups"}
+{"key": "cybersecurity", "ask": "give leadership a maturity scorecard of our security controls against a standard framework with priorities"}
+{"key": "five-whys", "ask": "our bread keeps coming out dense, keep asking why until we find the real cause"}
+{"key": "five-whys", "ask": "a patient got the wrong dose last week, help me dig down through the reasons to the root"}
+{"key": "five-whys", "ask": "our nightly pipeline failed again, walk me through asking why repeatedly until we hit the underlying cause"}
+{"key": "five-whys", "ask": "we missed our launch date, help me trace back cause after cause to the real reason"}
+{"key": "fishbone", "ask": "sort the possible causes of late deliveries into groups like people, process, equipment and environment"}
+{"key": "fishbone", "ask": "draw a cause and effect diagram for why our customer complaints went up"}
+{"key": "fishbone", "ask": "I need to brainstorm every reason patients wait so long in the ER, organised by category"}
+{"key": "fishbone", "ask": "my data quality keeps dropping, lay out likely causes branching off the main problem by category"}
+{"key": "retrospective", "ask": "help me run a team meeting on what went well, what didn't and what to change after our sprint"}
+{"key": "retrospective", "ask": "we just finished the big project, structure a look-back on lessons and next steps"}
+{"key": "retrospective", "ask": "after the holiday rush at the bakery, I want to review what worked, what flopped and what we'll do differently"}
+{"key": "retrospective", "ask": "our ward had a rough month, make a format for reflecting honestly and picking actions to improve"}
+{"key": "swimlanes", "ask": "draw the order process showing which person or team does each step, in rows by role"}
+{"key": "swimlanes", "ask": "map patient discharge with lanes for nurse, doctor, pharmacy and admin so handoffs are clear"}
+{"key": "swimlanes", "ask": "I need a flowchart of our approval process split by department so we can see who does what and when"}
+{"key": "swimlanes", "ask": "show how a refund request moves between customer, support, finance and the system, step by step"}
+{"key": "runbook", "ask": "write step by step instructions the on-call person follows when the database runs out of disk space"}
+{"key": "runbook", "ask": "I need an opening and closing checklist for the bakery that a new hire can follow without asking me"}
+{"key": "runbook", "ask": "document exactly how to restart our ETL job, check it worked, and who to call if it doesn't"}
+{"key": "runbook", "ask": "make a how-to for the night nurse on what to do when the medication cabinet system goes down"}
+{"key": "incident-review", "ask": "write up what happened in last night's outage: timeline, impact, cause, and what we'll fix, without blaming anyone"}
+{"key": "incident-review", "ask": "our oven broke mid-order and we lost a wedding cake, document what went wrong and how to prevent it"}
+{"key": "incident-review", "ask": "a medication error occurred on our unit, help me write a blameless account with the timeline and follow-ups"}
+{"key": "incident-review", "ask": "pipeline corrupted the sales table yesterday, I need a post-incident write-up for the data team and execs"}

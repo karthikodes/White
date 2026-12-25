@@ -1,0 +1,8 @@
+/target
+node_modules
+.DS_Store
+/web/test-results
+*.tmp-*
+bench/out/
+/bench/frames/out/
+/bench/frames/results.jsonl

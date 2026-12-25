@@ -1,0 +1,6 @@
+{"name":"v1-claude-haiku-shop","code":0,"secs":23.1,"tokensOut":4441,"tokensIn":19266,"cost":0.00462892,"items":17,"arrows":9,"calls":["change:1657"]}
+{"name":"v1-claude-sonnet-shop","code":0,"secs":6,"tokensOut":787,"tokensIn":14627,"cost":0.0399358,"items":17,"arrows":9,"calls":["change:1538"]}
+{"name":"v1-claude-haiku-edit","code":0,"secs":10.9,"tokensOut":1546,"tokensIn":34126,"cost":0.00170018,"items":18,"arrows":10,"calls":["look:2","change:346","change:79"]}
+{"name":"v1-claude-opus-edit","code":0,"secs":13.3,"tokensOut":955,"tokensIn":29832,"cost":0.08840939999999999,"items":18,"arrows":10,"calls":["look:2","change:315","change:312"]}
+{"name":"v1-claude-opus-shop","code":0,"secs":14.3,"tokensOut":1127,"tokensIn":29995,"cost":0.09217059999999999,"items":17,"arrows":9,"calls":["look:2","change:1639","say:134"]}
+{"name":"v1-codex-default-shop","code":0,"secs":20.8,"tokensOut":505,"tokensIn":67584,"items":17,"arrows":9,"calls":["change:1657"]}

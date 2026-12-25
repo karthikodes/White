@@ -1,0 +1,2 @@
+Use the whiteboard tools on the board that is already there, then stop. Do not wait for the person and do not check with a picture.
+Rename "Order queue" to "Orders queue". Mark the decision about databases as done. Add a box "Fraud check" in the Backend section between Worker and Payments, and route the arrow from Worker to Payments through it. Colour "Card provider" red.

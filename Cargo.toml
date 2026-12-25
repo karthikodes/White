@@ -1,0 +1,30 @@
+[package]
+name = "white"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.89"
+description = "A whiteboard a person and an AI agent use at the same time"
+license = "MIT"
+repository = "https://github.com/karthikodes/White"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json", "query"] }
+base64 = "0.22"
+getrandom = "0.4"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+ignore = "0.4"
+resvg = "0.51"
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time", "signal"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+
+# Drawing pictures is slow without optimisation, so optimise the libraries even in a debug build.
+[profile.dev.package."*"]
+opt-level = 2

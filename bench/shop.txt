@@ -1,0 +1,4 @@
+Use the whiteboard tools. Draw this web shop on the empty board, then stop. Do not wait for the person and do not check with a picture.
+Title: "Web shop". Boxes: Customer, Storefront. A section "Backend" with: API, Order queue, Worker, Payments. Databases: Orders, Products. Outside on the right: Card provider, Email service.
+Arrows: Customer to Storefront; Storefront to API (HTTPS); API to Orders; API to Products; API to Order queue (new order); Order queue to Worker; Worker to Payments; Payments to Card provider (charge); Worker to Email service (receipt).
+Below it, a section "Still open" with: pain "Checkout is slow at noon", pain "Double charges on retry", question "Do we need stock per city?", decision "One database or two?".

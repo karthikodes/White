@@ -1,0 +1,244 @@
+// The controls around the board: name, undo, export, menu, zoom, and everything that can be found by its name.
+import { isOpen } from "./look.ts";
+import { overlay } from "./draw.ts";
+import { LOOKS, full, paint, setPaint } from "./paint.ts";
+import { $, CMD, close, h, icon, keep, kept, mac, narrow, pop, row } from "./dom.ts";
+import { LINES } from "./icons.ts";
+import { api } from "./key.ts";
+import { LANGUAGE, NAME } from "./name.ts";
+import { drawBar } from "./bar.ts";
+import { chat, connectHelp, letGo } from "./chat.ts";
+import { drawDock, stops, words } from "./dock.ts";
+import { things } from "./insert.ts";
+import { copyLines, keepTidy, putBack, tidy, tidying } from "./more.ts";
+import { actions, openPalette } from "./palette.ts";
+import { duplicate, extraKeys, onPress, pick, redo, removeChosen, toggleDone, undo, type Tool } from "./input.ts";
+import { overview, takeView, zoomAt } from "./motion.ts";
+import { app, hooks, items, me, on, selection, send, tell, view } from "./state.ts";
+import { note } from "./dom.ts";
+import "./start.ts";
+
+onPress(() => {
+  close();
+  letGo();
+});
+hooks.note = (t) => note(t, 9000);
+
+// Top right
+
+$("#undo").append(icon(LINES.undo));
+$("#redo").append(icon(LINES.redo));
+$("#menu").append(icon(LINES.menu));
+$("#undo").onclick = undo;
+$("#redo").onclick = redo;
+$("#undo").title = `Undo (${CMD}Z)`;
+$("#redo").title = `Redo (${mac ? "⇧⌘Z" : "Ctrl Y"})`;
+const zoomBy = (k: number) => {
+  takeView();
+  zoomAt(innerWidth / 2, innerHeight / 2, view.zoom * k, true);
+};
+$("#all").onclick = () => overview();
+$("#less").append(icon("M4.5 10h11"));
+$("#less").onclick = () => zoomBy(1 / 1.3);
+$("#more").append(icon("M10 4.5v11M4.5 10h11"));
+$("#more").onclick = () => zoomBy(1.3);
+const openButton = $("#open");
+openButton.onclick = () => {
+  app.onlyOpen = !app.onlyOpen;
+  counts();
+  tell("paint");
+};
+function counts(): void {
+  const n = [...items.values()].filter(isOpen).length;
+  openButton.hidden = n === 0 && !app.onlyOpen;
+  if (n === 0) app.onlyOpen = false;
+  openButton.replaceChildren(`${n}`, h("span", {}, "open"));
+  openButton.setAttribute("aria-pressed", String(app.onlyOpen));
+}
+
+async function download(kind: "svg" | "png"): Promise<void> {
+  const r = await api(`/export.${kind}`, {}, { look: paint.key }).catch(() => null);
+  if (!r?.ok) return note("The picture could not be made.");
+  const url = URL.createObjectURL(await r.blob());
+  const name = r.headers.get("content-disposition")?.match(/filename="(.+)"/)?.[1] ?? `board.${kind}`;
+  (h("a", { href: url, download: name }) as HTMLAnchorElement).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+// How it looks: Glass by day or by night, or Notebook. Only here: agents say `red` and never hear of looks.
+
+const night = matchMedia("(prefers-color-scheme: dark)");
+const wish = {
+  look: kept("look") === "notebook" ? "notebook" : "glass",
+  light: ({ light: "day", day: "day", dark: "night", night: "night" }[kept("theme") ?? ""] ?? "auto") as "auto" | "day" | "night",
+};
+const isNight = () => (wish.light === "auto" ? night.matches : wish.light === "night");
+export function dress(to: Partial<typeof wish> = {}): void {
+  Object.assign(wish, to);
+  if (to.look) keep("look", to.look);
+  if (to.light) keep("theme", to.light);
+  setPaint(LOOKS[wish.look === "notebook" ? "notebook" : isNight() ? "night" : "day"]);
+  const root = document.documentElement, p = paint, u = p.ui;
+  root.classList.toggle("dark", p.dark);
+  root.classList.toggle("drawn", p.drawn);
+  // The buttons are made of the same glass or paper as the board.
+  const all: Record<string, string> = {
+    board: p.board, text: p.text, soft: p.second, coral: p.coral, hurts: p.hurts.edge, me: p.me, line: p.line, patch: p.patch, mark: full("yellow"), badge: p.badge.back, "accent-flat": p.accent.top.slice(0, 7),
+    ...Object.fromEntries(Object.entries(u).map(([k, v]) => [k.replace("_", "-"), v])), font: `"${u.font}", sans-serif`, title: `"${u.title}", sans-serif`,
+  };
+  for (const [name, value] of Object.entries(all)) root.style.setProperty(`--${name}`, value);
+  // The ground lies behind the canvas, so it costs nothing while things move.
+  const clouds = p.clouds.map(([x, y, w, h, end, c]) => `radial-gradient(${+w! * 100}% ${+h! * 100}% at ${+x! * 100}% ${+y! * 100}%, ${c} 0, ${c}00 ${+end! * 100}%)`);
+  $("#board").style.background = [...(p.grain ? [`url(${grain()})`] : []), ...clouds, p.fade.length ? `linear-gradient(${p.fade[0]}, ${p.fade[1]} 80%, ${p.fade[2]})` : `linear-gradient(${p.board}, ${p.board})`].join();
+  document.querySelectorAll("meta[name=theme-color]").forEach((m) => m.setAttribute("content", p.board));
+  send({ t: "look", look: p.key });
+  drawBar(true);
+  drawDock();
+  tell("paint");
+}
+/** A small piece of paper, a little uneven. The same as in src/draw.rs. */
+let paper = "";
+function grain(): string {
+  if (paper) return paper;
+  const c = h("canvas", { width: 128, height: 128 }) as HTMLCanvasElement, x = c.getContext("2d")!, d = x.createImageData(128, 128);
+  for (let k = 0, n = 7; k < d.data.length; k += 4) {
+    n = (Math.imul(n, 1664525) + 1013904223) >>> 0;
+    d.data.set([115, 92, 56, Math.floor((n >>> 24) * 0.075)], k);
+  }
+  x.putImageData(d, 0, 0);
+  return (paper = c.toDataURL());
+}
+night.addEventListener("change", () => dress());
+on("link", () => app.linked && send({ t: "look", look: paint.key }));
+
+function looks(): void {
+  const choice = (label: string, list: [string, string][], now: () => string, act: (v: string) => void) =>
+    h("div", { class: "ways", role: "group", "aria-label": label }, ...list.map(([v, name]) => h("button", { "data-v": v, "aria-pressed": now() === v, on: () => { act(v); looks(); } }, name)));
+  pop(narrow() ? $("#menu") : $("#look"), [
+    choice("Look", [["glass", "Glass"], ["notebook", "Notebook"]], () => wish.look, (look) => dress({ look })),
+    ...(wish.look === "glass" ? [choice("Light", [["auto", "Auto"], ["day", "Day"], ["night", "Night"]], () => wish.light, (light) => dress({ light: light as "auto" }))] : []),
+  ], "below", true);
+}
+$("#look").append(icon(LINES.look));
+$("#look").onclick = () => looks();
+
+$("#menu").onclick = () => {
+  const name = h("input", { type: "text", value: me.name, maxLength: 30, "aria-label": "Your name" }) as HTMLInputElement;
+  name.addEventListener("change", () => {
+    me.name = name.value.trim() || "Person";
+    keep("name", me.name);
+    send({ t: "name", name: me.name });
+  });
+  name.addEventListener("keydown", (e) => e.key === "Enter" && (name.blur(), close()));
+  pop($("#menu"), [
+    row("Find or do something", openPalette, `${CMD}K`), row("Show everything", () => overview(), "1"),
+    ...(narrow() && app.redo ? [row("Redo", redo)] : []),
+    h("hr"),
+    row("Look: glass or notebook, day or night", looks),
+    h("button", { class: "row", "aria-pressed": words.on, on: () => { close(); words.on = !words.on; } }, "Words under the buttons"),
+    h("label", { class: "row" }, "Your name", name),
+    row("Connect an agent", connectHelp), h("button", { class: "row keys", on: () => { close(); shortcuts(); } }, "Shortcuts", h("kbd", {}, "?")),
+    h("p", { class: "small" }, `Saved in ${app.file}`),
+  ]);
+};
+
+function shortcuts(): void {
+  const list: [string, string][] = [
+    ["Write", "double click, or Enter"], ["Insert a table, a file and more", "I"], ["Next item, item beside it", "Tab, Enter"], ["Find or do something", `${CMD}K`],
+    ["Show the agent something", "hold K and circle it"], ["Move the board", "Space and drag, or two fingers"], ["Zoom", "pinch, or mouse wheel"],
+    ["Show everything", "1"], ["Zoom to the selection", "2"], ["Actual size", "0"],
+    ["Select more", "Shift and click"], ["Copy while dragging", "Alt and drag"], ["No snapping", `${mac ? "⌘" : "Ctrl"} and drag`],
+    ["Join two items", "drag a dot next to an item"], ["Done, not done", "X"], ["Front, back", "]  ["],
+    ["Duplicate", `${CMD}D`], ["Undo, redo", mac ? "⌘Z  ⇧⌘Z" : "Ctrl Z  Ctrl Y"], ["Write to the agent", "/"], ["Talk to the agent", "hold M"],
+    ["Paste", "pictures, lists, Mermaid"],
+  ];
+  const keys = $<HTMLDialogElement>("#keys");
+  if (keys.open) return keys.close();
+  keys.replaceChildren(h("h2", {}, "Shortcuts"), h("dl", {}, ...list.map(([a, b]) => h("div", {}, h("dt", {}, a), h("dd", {}, b)))));
+  // A click beside it closes it, and so does its own key.
+  keys.onclick = (e) => e.target === keys && keys.close();
+  keys.onkeydown = (e) => { if (e.key === "?") e.preventDefault(), e.stopPropagation(), keys.close(); };
+  keys.showModal();
+}
+extraKeys["?"] = shortcuts;
+extraKeys["i"] = () => $('#dock [aria-label="Insert"]').click();
+
+// Tidying waits for a yes
+const trial = $("#trial");
+tidying.changed = () => {
+  const t = tidying.trial;
+  trial.hidden = !t;
+  overlay.quiet = !!t;
+  document.body.classList.toggle("trying", !!t);
+  if (!t) return;
+  const ways: [string, string][] = [["flow", "Flow"], ["tree", "Tree"], ["grid", "Grid"], ["columns", "Columns"]];
+  trial.replaceChildren(
+    h("span", {}, t.to.size ? "Like this?" : "Already tidy"),
+    ...ways.map(([how, name]) => h("button", { "aria-pressed": t.how === how, on: () => void tidy(t.ids, how) }, name)),
+    h("hr"), ...(t.to.size ? [h("button", { on: putBack }, "Put back"), h("button", { class: "yes", on: keepTidy }, "Keep")] : [h("button", { on: putBack }, "Close")]),
+  );
+};
+
+// Title and state
+
+function drawState(): void {
+  const s = $("#state");
+  s.className = app.trouble || !app.linked ? "bad" : "";
+  const lost = {
+    away: `${NAME} is not running. Start it again, your changes wait here.`,
+    locked: `${NAME} was started again. Open it once more, and this page goes on with everything you did.`,
+    gone: "This board is not there any more. It may be in the trash.",
+  }[app.why];
+  s.textContent = app.trouble ?? (app.linked || !app.ready ? "" : lost);
+}
+
+let lost = 0;
+on("link", () => {
+  // A short break is nobody's business.
+  clearTimeout(lost);
+  lost = window.setTimeout(drawState, app.linked ? 0 : 900);
+});
+on("undo", () => {
+  ($("#undo") as HTMLButtonElement).disabled = !app.undo;
+  ($("#redo") as HTMLButtonElement).disabled = !app.redo;
+});
+on(["items", "link"], counts);
+on("view", () => ($("#all").textContent = `${Math.round(view.zoom * 100)}%`));
+
+// Export
+
+$("#export").append(icon(LINES.export), h("span", {}, "Export"));
+const saved = (name: string, about: string, act: () => void) => h("button", { class: "row", on: () => { close(); act(); } }, h("span", {}, name, h("small", {}, about)));
+$("#export").onclick = () => pop($("#export"), [
+  saved("Picture (PNG)", "for chats, slides and mail", () => void download("png")),
+  saved("Drawing (SVG)", "sharp at any size", () => void download("svg")),
+  saved("Copy as text", `lines of ${LANGUAGE}, for notes and agents`, () => void copyLines(null)),
+]);
+
+// Everything that can be found by its name
+
+const chose = () => selection.size > 0;
+actions.push(
+  { name: "Write to the agent", key: "/", also: "chat say ask", run: () => chat.open(true) },
+  { name: "Show the agent something", key: "K", also: "point circle laser", run: () => pick("point") },
+  { name: "Tidy the selection", also: "arrange clean layout align", when: () => selection.size > 1, run: () => void tidy() },
+  { name: "Tidy the board", also: "arrange clean layout align", run: () => void tidy([]) },
+  { name: "Show everything", key: "1", also: "fit zoom overview", run: () => overview() },
+  { name: "Show what is open", also: "pain question task todo filter", when: () => !openButton.hidden, run: () => openButton.click() },
+  ...things.map((t) => ({ name: `Insert: ${t.name.toLowerCase()}`, also: `new add ${t.also}`, run: t.act })),
+  { name: `Copy the board as text (${LANGUAGE})`, also: "export mermaid lines", run: () => void copyLines(null) },
+  { name: "Undo", key: `${CMD}Z`, when: () => app.undo, run: undo },
+  { name: "Redo", key: mac ? "⇧⌘Z" : "Ctrl Y", when: () => app.redo, run: redo },
+  ...stops.map(({ id, name, key }) => ({ name: id === "select" ? "Select" : `New ${name.toLowerCase()}`, key, also: "tool draw", run: () => pick(id as Tool) })),
+  { name: "Duplicate", key: `${CMD}D`, when: chose, run: duplicate },
+  { name: "Done, not done", key: "X", when: chose, run: toggleDone },
+  { name: "Delete", key: "Delete", also: "remove", when: chose, run: removeChosen },
+  { name: "Save as picture (PNG)", also: "export image", run: () => void download("png") },
+  { name: "Save as drawing (SVG)", also: "export vector", run: () => void download("svg") },
+  { name: "Words under the buttons", also: "labels dock names", run: () => (words.on = !words.on) },
+  { name: "Look", also: "theme colours background style", run: looks },
+  { name: "Night", also: "theme dark colours", when: () => paint.key !== "night", run: () => dress({ look: "glass", light: "night" }) },
+  { name: "Day", also: "theme light colours", when: () => paint.key !== "day", run: () => dress({ look: "glass", light: "day" }) },
+  { name: "Notebook", also: "theme paper ink sketch", when: () => paint.key !== "notebook", run: () => dress({ look: "notebook" }) },
+  { name: "Connect an agent", also: "mcp claude codex", run: connectHelp },
+  { name: "Shortcuts", key: "?", also: "help keys", run: shortcuts },
+);

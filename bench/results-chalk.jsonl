@@ -1,0 +1,12 @@
+{"name":"v2-claude-sonnet-shop","code":0,"secs":4.3,"tokensOut":330,"tokensIn":9567,"cost":0.0234835,"items":16,"arrows":9,"calls":["draw:551"]}
+{"name":"v2-claude-haiku-shop","code":0,"secs":11.2,"tokensOut":2031,"tokensIn":12842,"cost":0.0025462900000000005,"items":16,"arrows":9,"calls":["draw:509"]}
+{"name":"v2-claude-opus-shop","code":0,"secs":8.8,"tokensOut":567,"tokensIn":9788,"cost":0.052913400000000006,"items":16,"arrows":9,"calls":["draw:622"]}
+{"name":"v2-codex-default-shop","code":0,"secs":14.8,"tokensOut":240,"tokensIn":47828,"items":16,"arrows":9,"calls":["draw:565"]}
+{"name":"v2-claude-sonnet-edit","code":0,"secs":5.7,"tokensOut":358,"tokensIn":14042,"cost":0.0109509,"items":20,"arrows":10,"calls":["look:2","draw:194"]}
+{"name":"v2-claude-opus-edit","code":0,"secs":17,"tokensOut":578,"tokensIn":30261,"cost":0.034006600000000005,"items":17,"arrows":10,"calls":["look:2","draw:185","look:2","draw:67","look:16"]}
+{"name":"v2-claude-haiku-edit","code":0,"secs":19.5,"tokensOut":3534,"tokensIn":33738,"cost":0.00308473,"items":17,"arrows":10,"calls":["look:2","draw:171","look:2","draw:242","look:2"]}
+{"name":"v2-codex-default-edit","code":0,"secs":18.8,"tokensOut":222,"tokensIn":80811,"items":17,"arrows":10,"calls":["look:15","draw:190"]}
+{"name":"v2b-claude-sonnet-edit","code":0,"secs":5.6,"tokensOut":366,"tokensIn":14414,"cost":0.0247142,"items":17,"arrows":10,"calls":["look:2","draw:177"]}
+{"name":"v2b-claude-haiku-edit","code":0,"secs":10.1,"tokensOut":1599,"tokensIn":25302,"cost":0.00240851,"items":17,"arrows":10,"calls":["look:2","draw:188","say:155"]}
+{"name":"v2b-claude-opus-edit","code":0,"secs":9.1,"tokensOut":435,"tokensIn":19920,"cost":0.0540856,"items":17,"arrows":10,"calls":["look:2","draw:181","look:2"]}
+{"name":"v2b-claude-sonnet-shop","code":0,"secs":4.7,"tokensOut":372,"tokensIn":9765,"cost":0.011279499999999998,"items":16,"arrows":9,"calls":["draw:551"]}
