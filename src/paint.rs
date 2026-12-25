@@ -150,6 +150,33 @@ pub fn paint(look: &str) -> &'static Paint {
     &all[if has("notebook") { "notebook" } else if has("night") || has("dark") { "night" } else { "day" }]
 }
 
+/// For documents: the day look on white paper, with thin edges in place of shadows and glass.
+pub fn paper() -> &'static Paint {
+    static PAPER: OnceLock<Paint> = OnceLock::new();
+    PAPER.get_or_init(|| {
+        let mut all: serde_json::Value = serde_json::from_str(include_str!("../shared/looks.json")).expect("shared/looks.json");
+        let day = &mut all["day"];
+        let line = "#C2C8E8";
+        day["board"] = "#FFFFFF".into();
+        day["patch"] = "#FFFFFF".into();
+        day["dots"] = "".into();
+        day["clouds"] = serde_json::json!([]);
+        day["section"]["fill"] = "".into();
+        for (body, color) in [("box", "#FFFFFF"), ("accent", "#474E83"), ("later", "")] {
+            (day[body]["top"], day[body]["low"], day[body]["light"], day[body]["shadow"]) = (color.into(), color.into(), "".into(), serde_json::json!([]));
+        }
+        (day["box"]["edge"], day["box"]["width"], day["accent"]["edge"]) = (line.into(), 1.2.into(), "#474E83".into());
+        day["full"]["edge"] = line.into();
+        day["hurts"]["shadow"] = serde_json::json!([]);
+        for badge in ["badge", "badge_hurts", "badge_later"] {
+            day[badge]["shadow"] = serde_json::json!([0, 0, 0, ""]);
+        }
+        (day["badge"]["ring"], day["badge_later"]["ring"]) = (line.into(), line.into());
+        day["chips"]["works"] = serde_json::json!(["#FFFFFF", line, ""]);
+        serde_json::from_value(day.take()).expect("the paper look")
+    })
+}
+
 impl Paint {
     /// The quiet version of a colour of the palette, or of somebody's own `#hex`.
     pub fn tone(&self, color: &str) -> String {

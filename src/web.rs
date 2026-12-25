@@ -33,7 +33,7 @@ pub const LINES: &str = "board-lines";
 /// What live connections speak. A browser cannot send the key in a header there, so it names it as a second protocol,
 /// which stays out of addresses and logs.
 pub const PROTOCOL: &str = "white";
-/// The largest picture that can be put on a board.
+/// The largest thing an agent or a script can send at once.
 const LARGEST: usize = 25 << 20;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -86,15 +86,20 @@ pub fn router(house: Arc<House>) -> Router {
     let agents = house.clone();
     let mcp = StreamableHttpService::new(move || Ok(Tools { house: agents.clone() }), Arc::new(sessions), StreamableHttpServerConfig::default());
     let closed = Router::new()
-        .route("/hello", get(|| async { axum::Json(json!({ "name": NAME, "version": env!("CARGO_PKG_VERSION") })) }))
+        .route("/hello", get(|State(h): State<Arc<House>>| async move { axum::Json(json!({ "name": NAME, "version": env!("CARGO_PKG_VERSION"), "boards": h.open_boards() })) }))
         .route("/ws", get(live))
         .route("/list", get(list))
         .route("/open", post(open))
         .route("/new", post(new))
+        .route("/trash/empty", post(empty_trash))
         .route("/trash", get(|State(h): State<Arc<House>>| async move { axum::Json(json!(home::trash(&h.home))) }).post(trash))
         .route("/restore", post(restore))
         .route("/versions", get(versions))
         .route("/version", get(version))
+        .route("/ask", get(|State(h): State<Arc<House>>, Page(p): Page| async move { axum::Json(crate::ask::state(&h, &p.id).await) }))
+        .route("/ask/again", post(|State(h): State<Arc<House>>, Page(p): Page| async move { crate::ask::call(&h, &p) }))
+        .route("/ask/with", post(ask_with))
+        .route("/ask/stop", post(|State(h): State<Arc<House>>, Page(p): Page| async move { axum::Json(json!({ "stopped": h.asks.stop(&p.id) })) }))
         .route("/bring", post(bring))
         .route("/ticket", post(|State(h): State<Arc<House>>| async move { h.ticket() }))
         .route("/stop", post(stop))
@@ -104,8 +109,12 @@ pub fn router(house: Arc<House>) -> Router {
         .route("/lines", get(lines))
         .route("/look", get(look))
         .route("/chalk", post(chalk))
-        .route("/files", post(keep_file).layer(DefaultBodyLimit::max(LARGEST)))
+        .route("/files", post(keep_file).layer(DefaultBodyLimit::max(crate::files::LARGEST)))
+        .route("/files/open", post(open_file))
+        .route("/files/from", post(files_from))
+        .route("/files/words", get(file_words))
         .route("/files/{name}", get(give_file))
+        .route("/export", post(export))
         .route("/export.svg", get(export_svg))
         .route("/export.png", get(export_png))
         .merge(crate::voice::routes())
@@ -113,7 +122,9 @@ pub fn router(house: Arc<House>) -> Router {
         .with_state(house.clone())
         .nest_service("/mcp", mcp)
         .layer(middleware::from_fn_with_state(house.clone(), with_key));
-    plain().with_state(house).merge(closed).layer(middleware::from_fn(from_here))
+    // Who asks there has a ticket for it, and the pretended model says nothing about anybody.
+    let probe = Router::new().route("/probe/{ticket}/{*rest}", axum::routing::any(crate::ask::probe_route)).with_state(house.clone());
+    plain().with_state(house).merge(closed).merge(probe).layer(middleware::from_fn(from_here))
 }
 
 // Who gets in
@@ -210,6 +221,11 @@ async fn new(State(house): State<Arc<House>>, axum::Json(ask): axum::Json<Value>
 async fn trash(State(house): State<Arc<House>>, Page(hub): Page) -> Response {
     house.trash(&hub.id).map_or_else(refused, |(name, next)| axum::Json(json!({ "name": name, "next": next.id })).into_response())
 }
+/// `{names}`: exactly what the person was shown when they said yes.
+async fn empty_trash(State(house): State<Arc<House>>, axum::Json(ask): axum::Json<Value>) -> Response {
+    let names: Vec<String> = ask["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect();
+    house.empty_trash(&names).map_or_else(refused, |gone| axum::Json(json!({ "gone": gone })).into_response())
+}
 async fn restore(State(house): State<Arc<House>>, axum::Json(ask): axum::Json<Value>) -> Response {
     house.from_trash(ask["name"].as_str().unwrap_or("")).map_or_else(refused, |h| axum::Json(json!({ "page": h.id })).into_response())
 }
@@ -224,6 +240,17 @@ async fn version(State(house): State<Arc<House>>, Page(hub): Page, Query(q): Ask
     let old = home::version(&house.home.page(&hub.id), at).and_then(|t| crate::store::read(&t).ok());
     let Some(old) = old else { return (StatusCode::NOT_FOUND, "That version is not there any more.").into_response() };
     axum::Json(json!({ "title": old.title, "items": old.board.in_order().iter().map(|i| i.fields()).collect::<Vec<_>>() })).into_response()
+}
+
+/// `{with, model, url}`: who is called from now on. What was written meanwhile and nobody read goes there at once.
+async fn ask_with(State(house): State<Arc<House>>, Page(hub): Page, axum::Json(ask): axum::Json<Value>) -> Response {
+    if let Err(e) = crate::ask::choose(&house, &hub.id, &ask).await {
+        return refused(e);
+    }
+    if hub.waits_for_answer() {
+        crate::ask::call(&house, &hub);
+    }
+    axum::Json(crate::ask::state(&house, &hub.id).await).into_response()
 }
 
 /// The person takes an agent to a page.
@@ -277,6 +304,7 @@ pub fn picture_type(name: &str) -> Option<&'static str> {
         "jpg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        "svg" => "image/svg+xml",
         _ => return None,
     })
 }
@@ -298,21 +326,73 @@ async fn icon(size: f64) -> Response {
     }
 }
 
-async fn keep_file(Page(hub): Page, bytes: axum::body::Bytes) -> Response {
-    let kept = tokio::task::spawn_blocking(move || crate::store::keep_picture(&hub.files(), &bytes)).await;
-    match kept.unwrap_or_else(|_| Err("The picture could not be saved.".into())) {
-        Ok(name) => axum::Json(json!({ "src": name })).into_response(),
+/// Something the person dropped, pasted or chose. The answer says what it turned out to be.
+async fn keep_file(Page(hub): Page, Query(q): Query<HashMap<String, String>>, bytes: axum::body::Bytes) -> Response {
+    let name = crate::change::short(q.get("name").map_or("file", String::as_str), 200);
+    let kept = tokio::task::spawn_blocking(move || {
+        let size = bytes.len();
+        crate::files::keep(&hub.files(), &bytes, &name).map(|k| (k, size, crate::files::weight(&hub.files())))
+    });
+    match kept.await.unwrap_or_else(|_| Err("The file could not be saved.".into())) {
+        Ok((k, size, all)) => axum::Json(json!({ "src": k.src, "kind": k.kind, "pages": k.pages, "size": size, "heavy": (all > crate::files::HEAVY).then_some(all) })).into_response(),
         Err(e) => (StatusCode::UNSUPPORTED_MEDIA_TYPE, e).into_response(),
     }
 }
-async fn give_file(Page(hub): Page, Part(name): Part<String>) -> Response {
-    let Some(kind) = picture_type(&name).filter(|_| is_file_name(&name)) else { return StatusCode::NOT_FOUND.into_response() };
-    let path = hub.files().join(&name);
-    match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
+/// A picture, or with `page` one page of a PDF, `wide` points wide.
+async fn give_file(Page(hub): Page, Part(name): Part<String>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let pdf = crate::files::is_pdf(&name);
+    let Some(kind) = picture_type(&name).or(pdf.then_some("image/png")).filter(|_| is_file_name(&name)) else { return StatusCode::NOT_FOUND.into_response() };
+    let read = tokio::task::spawn_blocking(move || {
+        let wide = q.get("wide").and_then(|w| w.parse().ok()).unwrap_or(1024.0f32).clamp(32.0, 8000.0);
+        let src = if pdf { format!("{name}#{}", q.get("sheet").map_or("1", String::as_str)) } else { name };
+        crate::files::picture(&hub.files(), &src, wide)
+    });
+    match read.await {
         // The name comes from what is in it, so it never changes.
-        Ok(Ok(bytes)) => ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "max-age=31536000, immutable")], bytes).into_response(),
+        Ok(Some(bytes)) => ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "max-age=31536000, immutable")], bytes).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
+}
+/// What is written on each page of a PDF, and how large the pages are.
+async fn file_words(Page(hub): Page, Query(q): Query<HashMap<String, String>>) -> Response {
+    let name = q.get("name").cloned().unwrap_or_default();
+    if !is_file_name(&name) || !crate::files::is_pdf(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let read = tokio::task::spawn_blocking(move || crate::files::again(&hub.files(), &name).map(|k| {
+        let words: Vec<String> = (1..=k.pages.len()).map(|n| crate::files::words(&hub.files(), &format!("{}#{n}", k.src)).unwrap_or_default()).collect();
+        json!({ "pages": k.pages, "words": words })
+    }));
+    read.await.ok().flatten().map_or(StatusCode::NOT_FOUND.into_response(), |v| axum::Json(v).into_response())
+}
+/// Opening files and bringing them over from another board is only for a person who has this board open and clicked.
+/// No tool leads here, and a script or an agent with the key has no live page to name.
+fn by_hand(headers: &HeaderMap, hub: &Hub, ask: &Value) -> Result<(), Response> {
+    let same = headers.get("sec-fetch-site").is_some_and(|s| s == "same-origin");
+    let page = ask["conn"].as_u64().is_some_and(|c| hub.has_page(c));
+    if same && page { Ok(()) } else { Err((StatusCode::FORBIDDEN, "Only the page itself can do this.").into_response()) }
+}
+/// Opens the file behind a box with what this computer has for it.
+async fn open_file(Page(hub): Page, headers: HeaderMap, axum::Json(ask): axum::Json<Value>) -> Response {
+    if let Err(no) = by_hand(&headers, &hub, &ask) {
+        return no;
+    }
+    crate::files::open(&hub.files(), ask["src"].as_str().unwrap_or("")).map_or_else(refused, |opened| axum::Json(json!({ "opened": opened })).into_response())
+}
+/// Items that were copied on another board bring their files along.
+async fn files_from(State(house): State<Arc<House>>, Page(hub): Page, headers: HeaderMap, axum::Json(ask): axum::Json<Value>) -> Response {
+    if let Err(no) = by_hand(&headers, &hub, &ask) {
+        return no;
+    }
+    let from = match house.page(ask["from"].as_str().unwrap_or("")) {
+        Ok(h) => h.files(),
+        Err(e) => return refused(e),
+    };
+    let done = tokio::task::spawn_blocking(move || {
+        let names: Vec<&str> = ask["names"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        crate::files::bring(&from, &hub.files(), &names)
+    });
+    done.await.unwrap_or_else(|_| Err("The files could not be brought along.".into())).map_or_else(refused, |()| StatusCode::OK.into_response())
 }
 
 /// The board, or some items of it, as lines.
@@ -376,6 +456,7 @@ fn tidy_name(name: &str) -> String {
 async fn page(house: Arc<House>, hub: Arc<Hub>, mut socket: WebSocket, key: String, name: String) {
     let conn = NEXT.fetch_add(1, Ordering::Relaxed);
     let mut feed = hub.join(conn, &key, &name, house.elsewhere());
+    hub.tell_one(conn, &crate::ask::now(&house, &hub.id));
     let mut beat = tokio::time::interval(Duration::from_secs(20));
     loop {
         tokio::select! {
@@ -430,6 +511,7 @@ fn hear(house: &Arc<House>, hub: &Arc<Hub>, conn: u64, v: &Value) {
             if !text.is_empty() {
                 hub.person_says(conn, &text, &ids().collect::<Vec<_>>(), spot());
                 house.call_over(hub);
+                crate::ask::heard(house, hub, conn);
             }
         }
         "view" => {
@@ -482,6 +564,58 @@ async fn export_png(Page(hub): Page, Query(q): Query<HashMap<String, String>>) -
     match tokio::task::spawn_blocking(move || draw::png(&draw::svg(&board, None, look, false, &files), 2.0, 8000.0)).await {
         Ok(Ok(png)) => download(&hub, "image/png", "png", png),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "Could not draw the picture.").into_response(),
+    }
+}
+
+/// What the Export window asks for: `kind` png, pdf or svg, `ids` for some items only, `all` for every page of the project,
+/// `sharp` for how many points one of ours becomes, `most` for a small preview, `ground` false for nothing behind it.
+async fn export(State(house): State<Arc<House>>, Page(hub): Page, axum::Json(ask): axum::Json<Value>) -> Response {
+    // The title in a statement of its own: in one with the rest, its page would still be held when it is asked for again.
+    let title = |h: &Hub| -> String { h.state().title.clone() };
+    let (name, board) = (title(&hub), shown(&hub, &HashMap::new()));
+    let mut pages = vec![(name, board, hub.files())];
+    if ask["all"] == json!(true) {
+        pages.clear();
+        for id in house.pages_of(&hub) {
+            let Ok(h) = house.page(&id) else { continue };
+            let board = shown(&h, &HashMap::new());
+            if board.solids().next().is_some() {
+                pages.push((title(&h), board, h.files()));
+            }
+        }
+    }
+    let ids: Option<std::collections::HashSet<String>> = ask["ids"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect());
+    if let (Some(ids), [one]) = (ids, pages.as_mut_slice()) {
+        one.1.items.retain(|id, _| ids.contains(id));
+    }
+    let kind = ask["kind"].as_str().unwrap_or("png").to_string();
+    let title = if pages.len() == 1 { pages[0].0.clone() } else { house.project_of(&hub).name() };
+    let made = tokio::task::spawn_blocking(move || -> Result<(&'static str, &'static str, (f64, f64), Vec<u8>), String> {
+        let sharp = ask["sharp"].as_f64().unwrap_or(2.0).clamp(0.1, 8.0);
+        let behind = match (ask["ground"] == json!(false) || kind == "pdf", sharp > 2.0) {
+            (true, _) => draw::Ground::Nothing,
+            (_, true) => draw::Ground::Smooth,
+            _ => draw::Ground::Whole,
+        };
+        let look = if kind == "pdf" || ask["paper"] == json!(true) { crate::paint::paper() } else { paint(ask["look"].as_str().unwrap_or("")) };
+        let all: Vec<draw::Picture> = pages.iter().map(|(_, b, files)| draw::svg_on(b, None, look, kind == "svg", files, behind)).collect();
+        let one = all.first().ok_or("There is nothing on it yet.")?;
+        let size = (one.area.w, one.area.h);
+        Ok(match kind.as_str() {
+            "pdf" => ("application/pdf", "pdf", size, crate::pdf::write(&all, &title)?),
+            "svg" => ("image/svg+xml", "svg", size, one.svg.clone().into_bytes()),
+            _ => ("image/png", "png", size, draw::png(one, sharp, ask["most"].as_f64().unwrap_or(16_000.0).clamp(16.0, 16_000.0))?),
+        })
+    });
+    match made.await.unwrap_or_else(|_| Err("Could not draw it.".into())) {
+        Ok((kind, end, (w, h), bytes)) => {
+            let mut r = download(&hub, kind, end, bytes);
+            if let Ok(v) = format!("{w:.0} {h:.0}").parse() {
+                r.headers_mut().insert("x-size", v);
+            }
+            r
+        }
+        Err(e) => refused(e),
     }
 }
 
@@ -540,17 +674,7 @@ where
                 break;
             }
             let _ = write.flush().await;
-            all.items += d.items;
-            all.arrows += d.arrows;
-            all.step = all.step.max(d.step);
-            all.problems.extend(d.problems);
-            for id in d.report.edited {
-                if !made.contains(&id) && !all.report.edited.contains(&id) {
-                    all.report.edited.push(id);
-                }
-            }
-            all.report.removed.extend(d.report.removed);
-            all.report.refused.extend(d.report.refused);
+            all.add(d, &made);
         }
         if got == 0 {
             break;

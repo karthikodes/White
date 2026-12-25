@@ -7,8 +7,8 @@ import { adding, hit, pick } from "./input.ts";
 import { arrive, reveal, slideFrom } from "./motion.ts";
 import { copyText, note } from "./dom.ts";
 import { LANGUAGE } from "./name.ts";
-import { api, now } from "./key.ts";
-import { app, around, ask, boundsOf, commit, hooks, items, newId, select, selection, send, tell, touched, touches, toWorld, type Change, type Op } from "./state.ts";
+import { now } from "./key.ts";
+import { app, around, ask, boundsOf, commit, hooks, items, newId, selection, send, tell, touched, touches, type Change, type Op } from "./state.ts";
 
 // Branches: Tab grows a new item from the chosen one, Enter one beside it
 
@@ -217,60 +217,14 @@ hooks.others = (ops: Op[]) => {
   }
 };
 
-// Pictures: kept as files next to the board, not in it
-
-export async function addPictures(files: File[], at: Point): Promise<void> {
-  const made: Item[] = [];
-  let x = at[0];
-  for (const f of files) {
-    try {
-      const size = await createImageBitmap(f);
-      const r = await api("/files", { method: "POST", body: f });
-      if (!r.ok) throw new Error(r.status === 413 ? "This picture is too large. 25 MB is the most." : await r.text());
-      const k = Math.min(1, 480 / Math.max(size.width, size.height));
-      const i = { ...blank(newId("i"), "image"), src: (await r.json()).src, w: Math.max(24, Math.round(size.width * k)), h: Math.max(24, Math.round(size.height * k)) } as Item;
-      // Its name helps to find it, for people and for agents. A pasted one has none.
-      i.text = /^image\.\w+$/.test(f.name) ? "" : f.name.replace(/\.\w+$/, "").slice(0, 200);
-      [i.x, i.y] = [Math.round(made.length ? x : x - i.w / 2), Math.round(at[1] - i.h / 2)];
-      x = i.x + i.w + 24;
-      made.push(i);
-    } catch (e) {
-      hooks.note(e instanceof Error && !(e instanceof DOMException) && !(e instanceof TypeError) ? e.message : "This picture could not be read.");
-    }
-  }
-  if (!made.length) return;
-  commit(made.map((i) => ({ add: Object.fromEntries(Object.entries(i).filter(([, v]) => v !== null && v !== "")) })));
-  pick("select");
-  select(made.map((i) => i.id));
-}
-const PICTURES = /^image\/(png|jpeg|gif|webp)$/;
-/** Everything that is dropped, pasted or chosen comes in here. What cannot be shown says why. */
-export async function bring(files: File[], at: Point): Promise<void> {
-  const shown = files.filter((f) => PICTURES.test(f.type)), rest = files.filter((f) => !shown.includes(f));
-  for (const f of rest) hooks.note(`"${f.name}" cannot be shown yet. Pictures can: PNG, JPEG, GIF and WebP.`);
-  if (shown.length) await addPictures(shown, at);
-}
-export function chooseFiles(): void {
-  const f = Object.assign(document.createElement("input"), { type: "file", multiple: true });
-  f.onchange = () => void bring([...f.files!], toWorld(innerWidth / 2, innerHeight / 2));
-  f.click();
-}
-addEventListener("dragover", (e) => e.preventDefault());
-addEventListener("drop", (e) => {
-  e.preventDefault();
-  const d = e.dataTransfer, files = [...(d?.files ?? [])], at = toWorld(e.clientX, e.clientY);
-  if (files.length) return void bring(files, at);
-  const words = d?.getData("text/plain").trim();
-  if (words) hooks.words(words, at);
-  else hooks.note("There was nothing in it that a board can hold.");
-});
+// Room for something new
 
 /** The nearest free place for something this large around a spot, on the grid of the board. */
-export function freeRoom(w: number, h: number, x: number, y: number): Point {
+export function freeRoom(w: number, h: number, x: number, y: number, but: Set<string> = new Set()): Point {
   const x0 = onGrid(x - w / 2), y0 = onGrid(y - h / 2);
   // A section it lies in is no obstacle, everything else is.
-  const walls = [...items.values()].filter((i) => i.kind !== "arrow" && i.kind !== "legend" && !(i.kind === "section" && x > i.x && y > i.y && x < i.x + i.w && y < i.y + i.h)).map(outer);
-  const free = (x: number, y: number) => !walls.some((b) => touches(b, { x: x - 11, y: y - 11, w: w + 22, h: h + 22 }));
+  const walls = [...items.values()].filter((i) => i.kind !== "arrow" && i.kind !== "legend" && !but.has(i.id) && !(i.kind === "section" && x > i.x && y > i.y && x < i.x + i.w && y < i.y + i.h)).map(outer);
+  const free = (x: number, y: number) => !walls.some((b) => touches(b, { x: x - 23, y: y - 23, w: w + 46, h: h + 46 }));
   for (let ring = 0; ring < 60; ring++) {
     let best: Point | null = null, far = Infinity;
     for (let a = -ring; a <= ring; a++) {

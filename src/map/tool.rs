@@ -22,8 +22,8 @@ pub fn tool() -> Tool {
     });
     Tool::new(
         "map",
-        "Draw a codebase in a second, before you read any file: its main parts and who uses whom. Answers with the size, main \
-         files and links of each part, enough to explain it.",
+        "For code only: draws which files use which, in a second. To show or explain a project, call `look` with framework \
+         \"project map\": people want to see what it does, not its folders.",
         std::sync::Arc::new(schema.as_object().cloned().unwrap_or_default()),
     )
     .with_annotations(ToolAnnotations::new().read_only(false).destructive(false))

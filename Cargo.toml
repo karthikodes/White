@@ -2,7 +2,7 @@
 name = "white"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.92"
 description = "A whiteboard a person and an AI agent use at the same time"
 license = "MIT"
 repository = "https://github.com/karthikodes/White"
@@ -12,9 +12,13 @@ publish = false
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json", "query"] }
 base64 = "0.22"
 getrandom = "0.4"
+hayro = "0.10"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 ignore = "0.4"
+# These two are in the program anyway, for resvg.
+miniz_oxide = "0.9"
+png = "0.18"
 resvg = "0.51"
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }
@@ -23,8 +27,38 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 
 [profile.release]
 strip = true
-lto = "thin"
+# Slower to build, but a quarter smaller, together with the crates below: 15.8 instead of 21.2 MB.
+lto = "fat"
+codegen-units = 1
 
 # Drawing pictures is slow without optimisation, so optimise the libraries even in a debug build.
 [profile.dev.package."*"]
 opt-level = 2
+
+# What reads PDFs is built small. A page takes 28 ms that way instead of 17, and nobody sees that.
+[profile.release.package.hayro]
+opt-level = "z"
+[profile.release.package.hayro-interpret]
+opt-level = "z"
+[profile.release.package.hayro-font]
+opt-level = "z"
+[profile.release.package.hayro-syntax]
+opt-level = "z"
+[profile.release.package.hayro-cmap]
+opt-level = "z"
+[profile.release.package.hayro-jpeg2000]
+opt-level = "z"
+[profile.release.package.hayro-jbig2]
+opt-level = "z"
+[profile.release.package.hayro-ccitt]
+opt-level = "z"
+[profile.release.package.hayro-postscript]
+opt-level = "z"
+[profile.release.package.vello_cpu]
+opt-level = "z"
+[profile.release.package.vello_common]
+opt-level = "z"
+[profile.release.package.pic-scale]
+opt-level = "z"
+[profile.release.package.moxcms]
+opt-level = "z"

@@ -43,6 +43,10 @@ pin,map-pin,location place map
 house,,home
 briefcase,,work business
 file,file-text,document doc page
+sheet,file-spreadsheet,spreadsheet excel csv
+slides,presentation,powerpoint keynote deck
+music,,audio sound song
+archive,file-archive,zip
 folder
 image,,picture photo
 camera

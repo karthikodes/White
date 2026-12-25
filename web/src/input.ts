@@ -1,14 +1,16 @@
 // Mouse, touch, pen and keyboard on the board.
-import { blank, onGrid, up, title as titleOf, heightFor, type Item, type Font, type Kind, type Point, type Rect, type Shape, type Size } from "./look.ts";
+import { blank, onGrid, title as titleOf, heightFor, type Item, type Font, type Kind, type Point, type Rect, type Shape, type Size } from "./look.ts";
 import { DOTS, HANDLES, canvas, corners, dotsOf, dotted, drawnWays, labelBox, overlay, plusAt, wordsUnder } from "./draw.ts";
 import { fitted, follow, startEditing, stopEditing, tick } from "./edit.ts";
+import { pageId } from "./key.ts";
 import { safe } from "./rich.ts";
 import { addColumn, addRow, enter, pullBorder } from "./cells.ts";
 import { cellAt, grid, tint, cells as cellsOf } from "./table.ts";
-import { arrive, fit, goTo, hasArrived, overview, reveal, stopTrip, takeView, zoomAt } from "./motion.ts";
-import { branch, bring, forget, freeRoom, keepTidy, linesNow, pointAt, pointed, putBack, quick, tidying } from "./more.ts";
+import { arrive, fit, goTo, hasArrived, overview, stopTrip, takeView, zoomAt } from "./motion.ts";
+import { bring, fetchFrom, openFile, takeWords, titleIn } from "./files.ts";
+import { branch, forget, keepTidy, linesNow, pointAt, pointed, putBack, quick, tidying } from "./more.ts";
 import {
-  app, around, ask, bottom, boundsOf, commit, contents, has, hold, hooks, inOrder, items, newId, right, select, selection, send, tell, toWorld, touched, touches, view,
+  app, around, bottom, boundsOf, commit, contents, has, hold, hooks, inOrder, items, newId, right, select, selection, send, tell, toWorld, touched, touches, view,
   type Op,
 } from "./state.ts";
 
@@ -298,6 +300,8 @@ function carried(ids: Iterable<string>): Item[] {
   }
   return [...all];
 }
+/** These items, what is in them, and the arrows between them. */
+export const withAll = (ids: Iterable<string>): Item[] => withArrows(carried(ids));
 function withArrows(list: Item[]): Item[] {
   const ids = new Set(list.map((i) => i.id));
   return [...new Set([...list, ...[...items.values()].filter((i) => i.kind === "arrow" && ids.has(i.from ?? "") && ids.has(i.to ?? ""))])];
@@ -656,7 +660,7 @@ function press1(id: string, x0: number, y0: number, e: PointerEvent, twice: bool
     },
     end(x, y, e) {
       if (moving) moving.end(x, y, e);
-      else if (twice) startEditing(id);
+      else if (twice) items.get(id)?.kind === "box" && items.get(id)!.src ? void openFile(items.get(id)!) : startEditing(id);
       else if (!add && act(id, x, y, was)) return;
       else if (was && !add && selection.size > 1) select([id]);
     },
@@ -876,7 +880,7 @@ function copy(e: ClipboardEvent, cut: boolean): void {
   // Other programs, and agents, get lines they can read. This page takes the exact items.
   const plain = () => list.map((i) => i.text).filter(Boolean).join("\n");
   e.clipboardData!.setData("text/plain", (app.linked && linesNow(list.map((i) => i.id))) || plain() || " ");
-  e.clipboardData!.setData("text/html", `<meta name="${MARK}" content="${encodeURIComponent(JSON.stringify(list))}">`);
+  e.clipboardData!.setData("text/html", `<meta name="${MARK}" content="${encodeURIComponent(JSON.stringify({ page: pageId, list }))}">`);
   if (cut) removeChosen();
 }
 const writing = () => document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
@@ -891,7 +895,10 @@ document.addEventListener("paste", async (e) => {
   const found = data.getData("text/html").match(new RegExp(`${MARK}" content="([^"]+)"`));
   if (found) {
     try {
-      const old = (JSON.parse(decodeURIComponent(found[1]!)) as Item[]).map((i) => ({ ...blank(i.id, i.kind), ...i }));
+      const said = JSON.parse(decodeURIComponent(found[1]!)) as { page: string; list: Item[] };
+      // From another board: the files behind the items come along, or nothing does.
+      if (said.page !== pageId && !(await fetchFrom(said.page, said.list))) return;
+      const old = said.list.map((i) => ({ ...blank(i.id, i.kind), ...i }));
       const r = around(old.filter((i) => i.kind !== "arrow"));
       let [dx, dy] = r ? [onGrid(x - r.x - r.w / 2), onGrid(y - r.y - r.h / 2)] : [24, 24];
       // Not on top of what is there: a copy of something lies a step to the side of it, and the next one a step further.
@@ -913,26 +920,8 @@ document.addEventListener("paste", async (e) => {
     const linked = { ...one, text: `[${one.text}](${text})` };
     return commit([{ set: one.id, to: { text: linked.text, ...fitted(linked, false) } }]);
   }
-  await putWords(text, x, y);
+  await takeWords(text, [x, y], titleIn(data.getData("text/html"), text));
 });
-async function putWords(text: string, x: number, y: number): Promise<void> {
-  if (app.linked) {
-    const a = await ask({ t: "paste", text, x, y });
-    if (!a.words) {
-      if (a.problems) hooks.note(a.problems === 1 ? "One line could not be read." : `${a.problems} lines could not be read.`);
-      select(a.made);
-      return reveal(a.made);
-    }
-  }
-  const i = { ...blank(newId("n"), "note"), text: text.trim().slice(0, 4000), w: text.length > 160 ? 288 : 192 } as Item;
-  i.h = Math.max(72, up(heightFor(i), 24));
-  [i.x, i.y] = freeRoom(i.w, i.h, x, y);
-  commit(adding([i]));
-  arrive([i.id]);
-  select([i.id]);
-  reveal([i.id]);
-}
-hooks.words = (text, [x, y]) => void putWords(text, x, y);
 let mouse: Point = [innerWidth / 2, innerHeight / 2];
 addEventListener("pointermove", (e) => (mouse = [e.clientX, e.clientY]), { passive: true });
 

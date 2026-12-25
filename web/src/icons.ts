@@ -11,6 +11,8 @@ export const SHAPE_ICONS: Record<Shape, string> = {
   cylinder: `<path d="M4 5.6c0-1.6 2.7-2.6 6-2.6s6 1 6 2.6v8.8c0 1.6-2.7 2.6-6 2.6s-6-1-6-2.6zM4 5.6c0 1.6 2.7 2.6 6 2.6s6-1 6-2.6"/>`,
 };
 export const LINES = {
+  open: "M8.5 4.5H4.5v11h11v-4M11 3.5h5.5V9M16.5 3.5 9.5 10.5",
+  pages: "M3 5h4v7H3zM8.5 5h4v7h-4zM14 5h3v7h-3M3 15.5h14",
   note: "M3.5 3.5h9l4 4v9h-13zM12.5 3.5v4h4",
   text: "M4.5 6V4.2h11V6M10 4.2v11.6M7.8 15.8h4.4",
   tidy: `<rect x="2.6" y="7.4" width="5" height="5.2" rx="1.2"/><rect x="12.4" y="2.8" width="5" height="5.2" rx="1.2"/><rect x="12.4" y="12" width="5" height="5.2" rx="1.2"/><path d="M7.6 10h2.4V5.4h2.4M10 10v4.6h2.4"/>`,

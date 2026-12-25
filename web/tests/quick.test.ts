@@ -213,7 +213,7 @@ test("a pasted or dropped picture is a file next to the board, and in the export
   });
   await until(1);
   const i = (await all())[0];
-  assert.deepEqual([i.kind, i.w, i.h, i.text], ["image", 480, 320, "Red sign"]);
+  assert.deepEqual([i.kind, i.w, i.h, i.text], ["image", 480, 320, "Red sign.png"]);
   const folder = join(dirname(s.file), readdirSync(dirname(s.file)).find((f) => f.endsWith(".files"))!);
   assert.deepEqual(readdirSync(folder), [i.src]);
   await pause(600);
@@ -225,14 +225,16 @@ test("a pasted or dropped picture is a file next to the board, and in the export
   assert.deepEqual(red.slice(0, 3), [200, 50, 43]);
   const svg = await (await s.ask("/export.svg")).text();
   assert.match(svg, /<image [^>]*data:image\/png;base64,/);
-  assert.match((await claude.call("look")).text, /Red sign \[image\]/);
-  // Not a picture: said, and nothing appears.
+  assert.match((await claude.call("look")).text, /Red sign\.png \[image\]/);
+  // Not a picture, whatever it is called: it comes in as a file.
   await p.evaluate(() => {
     const d = new DataTransfer();
     d.items.add(new File(["<svg/>"], "x.png", { type: "image/png" }));
     window.dispatchEvent(new DragEvent("drop", { dataTransfer: d, clientX: 700, clientY: 400, cancelable: true, bubbles: true }));
   });
-  await p.getByText("This picture could not be read.").waitFor();
+  await until(2);
+  const card = (await all()).find((c) => c.kind === "box");
+  assert.match(card.text, /^x\.png\nPicture, 6 bytes$/);
   assert.ok(existsSync(join(folder, i.src)));
 });
 

@@ -85,7 +85,20 @@ function tidy(points: Point[]): [Point[], number] {
   return [out, back];
 }
 
-function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend: Bend, blocks: Rect[], beat: number): Path | null {
+/** An opened box nearby, and how often the arrow has to go through its wall. */
+type Wall = [Rect, 0 | 1];
+/** How often a way goes through a wall. */
+function crossings(points: Point[], r: Rect): number {
+  const inside = (p: Point) => p[0] > r.x && p[0] < r.x + r.w && p[1] > r.y && p[1] < r.y + r.h;
+  let count = 0;
+  for (let k = 1; k < points.length; k++) {
+    const a = inside(points[k - 1]!), b = inside(points[k]!);
+    count += a !== b ? 1 : !a && crosses(points[k - 1]!, points[k]!, r) ? 2 : 0;
+  }
+  return count;
+}
+
+function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend: Bend, blocks: Rect[], walls: Wall[], beat: number): Path | null {
   const da = DIRS[sa]!, db = DIRS[sb]!;
   const p = pa;
   const q: Point = [pb[0] + db[0] * TIP, pb[1] + db[1] * TIP];
@@ -113,6 +126,10 @@ function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend
     [[p1[0], bottom], [q1[0], bottom]],
     [[p1[0], top], [q1[0], top]],
   ];
+  for (const [r] of walls) {
+    for (const x of [r.x - LANE, r.x + LANE, r.x + r.w - LANE, r.x + r.w + LANE]) shapes.push([[x, p1[1]], [x, q1[1]]]);
+    for (const y of [r.y - LANE, r.y + LANE, r.y + r.h - LANE, r.y + r.h + LANE]) shapes.push([[p1[0], y], [q1[0], y]]);
+  }
   const ownA = grow(a.r, -1), ownB = grow(b.r, -1);
   let found: Path | null = null;
   for (const s of shapes) {
@@ -135,6 +152,7 @@ function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend
         }
       }
     }
+    for (const [r, free] of walls) cost += 900 * Math.max(crossings(points, r) - free, 0);
     if (cost < limit) found = { points, cost };
   }
   return found;
@@ -166,6 +184,7 @@ interface Plan {
   count: [number, number];
   back: boolean;
   blocks: Rect[];
+  walls: Wall[];
 }
 
 /** Sides chosen before, kept while nothing near the arrow has changed. */
@@ -179,7 +198,8 @@ const SHAPE_NUMBER: Record<string, number> = { rounded: 1, rectangle: 2, ellipse
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Map()): Map<string, Route> {
+/** `open`: boxes that are open in this view. An arrow crosses their walls as seldom as it can. */
+export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Map(), open: ReadonlySet<string> = new Set()): Map<string, Route> {
   const out = new Map<string, Route>();
   const plans: Plan[] = [];
   const walls: Item[] = [], arrows: Item[] = [];
@@ -216,6 +236,15 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
         around.push(r.x, r.y, r.w, r.h);
       }
     }
+    const passes: Wall[] = [];
+    for (const id of [...open].sort()) {
+      const r = items.get(id);
+      if (!r || id === w.from || id === w.to || !(r.x < right && x < r.x + r.w && r.y < bottom && y < r.y + r.h)) continue;
+      const within = (e: End) => { const cx = e.r.x + e.r.w / 2, cy = e.r.y + e.r.h / 2; return cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h; };
+      const free = within(a) !== within(b) ? 1 : 0;
+      passes.push([{ x: r.x, y: r.y, w: r.w, h: r.h }, free]);
+      around.push(r.x, r.y, r.w, r.h, free);
+    }
     const kept = memory.get(w.id);
     const there = between.get(`${from}>${to}`), back = between.get(`${to}>${from}`);
     let sides: [number, number] = [0, 0];
@@ -227,7 +256,7 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
       let cost = Infinity;
       for (const sa of sidesOf(a)) {
         for (const sb of sidesOf(b)) {
-          const path = best(a, sa, at(a, sa, 0), b, sb, at(b, sb, 0), PLAIN, blocks, cost);
+          const path = best(a, sa, at(a, sa, 0), b, sb, at(b, sb, 0), PLAIN, blocks, passes, cost);
           if (path) {
             cost = path.cost;
             sides = [sa, sb];
@@ -237,7 +266,7 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
       memory.set(w.id, { around, sides });
     }
     between.set(`${from}>${to}`, sides);
-    plans.push({ id: w.id, from, to, a, b, sides, off: [0, 0], nth: [0, 0], count: [1, 1], back: false, blocks });
+    plans.push({ id: w.id, from, to, a, b, sides, off: [0, 0], nth: [0, 0], count: [1, 1], back: false, blocks, walls: passes });
   }
 
   const shared = new Map<string, [number, number, 0 | 1][]>();
@@ -299,7 +328,7 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
     const ahead = sa % 2 === 0 ? pb[1] - pa[1] : pb[0] - pa[0];
     const way = ahead > 0.5 ? 1 : ahead < -0.5 ? -1 : 0;
     const most = (p.count[0] + p.count[1]) / 2 - 1, lane = (p.nth[0] + p.nth[1]) * way;
-    const path = best(p.a, sa, pa, p.b, sb, pb, { atStart: p.back, by: LANE * (p.back ? most - lane : most + lane) }, p.blocks, Infinity);
+    const path = best(p.a, sa, pa, p.b, sb, pb, { atStart: p.back, by: LANE * (p.back ? most - lane : most + lane) }, p.blocks, p.walls, Infinity);
     if (path) out.set(p.id, { points: path.points, label: labelAt(path.points) });
   }
   placeLabels(items, walls, out);

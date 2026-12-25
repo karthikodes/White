@@ -19,11 +19,21 @@ const has = (p: Page, text: string) => p.waitForFunction((t) => [...(window as a
 const linked = (p: Page) => p.waitForFunction(() => (window as any).whiteboard?.app.linked);
 const read = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 const write = async (p: Page, x: number, y: number, text: string) => {
-  // Beside the starts on an empty board.
+  // Beside the starts on an empty board, which come with the next picture.
+  await p.waitForFunction(() => (window as any).whiteboard.app.ready && new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
   await p.mouse.dblclick((await p.locator("#empty").isVisible()) ? 130 : x, y);
   await p.keyboard.type(text);
   await p.keyboard.press("Escape");
   await p.keyboard.press("Escape");
+};
+/** The words of what is in a file, once they are what they should be, or after four seconds whatever they are then. */
+const saved = async (file: string, text: string) => {
+  let now: string[] = [];
+  for (let k = 0; k < 40 && now.join() !== text; k++) {
+    if (k) await pause(100);
+    now = existsSync(file) ? read(file).items.map((i: any) => i.text) : [];
+  }
+  return now;
 };
 const list = async (p: Page) => {
   await p.locator("#title").click();
@@ -73,7 +83,7 @@ test("a page from somewhere else can neither read nor draw, whatever it tries", 
 test("somebody else on this computer, without the key, gets nothing, and an address opens the board once", async () => {
   const s = await start();
   const id = s.address.split("/p/")[1]!;
-  for (const [path, method] of [["/ws", "GET"], ["/list", "GET"], ["/look", "GET"], ["/chalk", "POST"], ["/open", "POST"], ["/ticket", "POST"], ["/stop", "POST"], ["/agent", "POST"], ["/mcp", "POST"], ["/files/a.png", "GET"], ["/export.svg", "GET"], ["/version", "GET"], ["/trash", "POST"], ["/voice", "GET"], ["/lines", "GET"], ["/agent/here", "GET"], ["/frameworks", "GET"], ["/frameworks/board", "GET"], ["/frameworks/start", "POST"], ["/frameworks/save", "POST"]] as const) {
+  for (const [path, method] of [["/ws", "GET"], ["/list", "GET"], ["/look", "GET"], ["/chalk", "POST"], ["/open", "POST"], ["/ticket", "POST"], ["/stop", "POST"], ["/agent", "POST"], ["/mcp", "POST"], ["/files/a.png", "GET"], ["/export.svg", "GET"], ["/version", "GET"], ["/trash", "POST"], ["/voice", "GET"], ["/lines", "GET"], ["/agent/here", "GET"], ["/trash/empty", "POST"], ["/frameworks", "GET"], ["/frameworks/board", "GET"], ["/frameworks/start", "POST"], ["/frameworks/save", "POST"]] as const) {
     for (const key of ["", "0".repeat(48)]) {
       const r = await fetch(`${s.base}${path}?page=${id}`, { method, headers: { "x-key": key } });
       assert.equal(r.status, 401, `${method} ${path}`);
@@ -351,7 +361,7 @@ test("a new board is one click, gets its file from its name, and the list finds 
   const file = join(env.WHITE_HOME!, "Holiday summer autumn", "Holiday summer autumn.board.json");
   for (let k = 0; k < 30 && !existsSync(file); k++) await pause(100);
   assert.deepEqual(readdirSync(env.WHITE_HOME!), ["Holiday summer autumn"]);
-  assert.equal(read(file).items[0].text, "Beach or mountains");
+  assert.deepEqual(await saved(file, "Beach or mountains"), ["Beach or mountains"]);
   await list(p);
   await p.getByPlaceholder("Search all boards").fill("noon");
   await p.getByRole("button", { name: /Slow at noon/ }).click();
@@ -382,12 +392,41 @@ test("two new boards after each other are two boards, also when the first has go
     await pause(400);
   }
   for (const name of ["Holiday", "Water"]) {
-    const file = join(env.WHITE_HOME!, name, `${name}.board.json`);
-    // The folder gets the name of the board a moment after the words are safe.
-    for (let k = 0; k < 40 && !existsSync(file); k++) await pause(100);
-    assert.deepEqual(read(file).items.map((i: any) => i.text), [`${name} idea`]);
+    // The folder follows the name a moment later.
+    assert.deepEqual(await saved(join(env.WHITE_HOME!, name, `${name}.board.json`), `${name} idea`), [`${name} idea`]);
   }
   assert.equal(existsSync(join(env.WHITE_HOME!, "New board")), false);
+});
+
+test("emptying the trash says how much it is, asks once, and takes only what was shown", async () => {
+  const env = ownFolders(), s = await start(newFile("stay.board.json"), undefined, [], env), p = await open(b, s.address);
+  for (const name of ["Old one", "Older one", "Late one"]) {
+    mkdirSync(join(env.WHITE_HOME!, name), { recursive: true });
+    assert.equal((await run(["draw", join(env.WHITE_HOME!, name, `${name}.board.json`)], [`# ${name}`, "Something"], 0, env)).code, 0);
+  }
+  const throwAway = async (name: string) => {
+    const { page } = await (await s.ask("/open", { body: { path: join(env.WHITE_HOME!, name, `${name}.board.json`) }, page: null })).json() as { page: string };
+    assert.equal((await s.ask("/trash", { method: "POST", page })).status, 200);
+  };
+  await throwAway("Old one");
+  await throwAway("Older one");
+  const show = async () => {
+    await list(p);
+    await p.getByRole("button", { name: /^Trash \(/ }).click();
+    await p.getByRole("heading", { name: "Trash" }).waitFor();
+  };
+  await show();
+  assert.match(await p.locator("#pop").textContent() ?? "", /Empty trash2 boards, \d+ (bytes|KB)/);
+  await p.getByRole("button", { name: /^Empty trash/ }).click();
+  assert.match(await p.getByRole("alert").textContent() ?? "", /^Delete 2 boards for good\? This cannot be undone\.$/);
+  // Enter right after that is the harmless one.
+  await p.keyboard.press("Enter");
+  assert.equal((await (await s.ask("/trash")).json()).length, 2);
+  await p.getByRole("button", { name: /^Empty trash/ }).click();
+  await throwAway("Late one");
+  await p.getByRole("button", { name: "Delete", exact: true }).click();
+  await p.getByText(/^2 boards deleted, \d+ (bytes|KB) freed\.$/).waitFor();
+  assert.deepEqual((await (await s.ask("/trash")).json()).map((t: any) => t.title), ["Late one"]);
 });
 
 test("the trash gives a board back, and an earlier version can be looked at and gone back to", async () => {
@@ -529,6 +568,83 @@ test("looking at a file, or asking for the forms, leaves nothing behind on the c
   assert.equal((await run(["frameworks", "swot"], [], 0, env)).code, 0);
   assert.match((await run(["stop"], [], 0, env)).out, /not running/);
   assert.ok(!existsSync(env.WHITE_DATA!) && !existsSync(env.WHITE_HOME!));
+});
+
+test("White opens the board one had, and a tab from before goes on by itself", async () => {
+  const env = ownFolders(), s = await start(newFile("last.board.json"), undefined, [], env), p = await open(b, s.address);
+  await write(p, 500, 400, "Before");
+  await pause(500);
+  const port = new URL(s.base).port;
+  await run(["stop"], [], 0, env);
+  await p.waitForFunction(() => !(window as any).whiteboard.app.linked);
+  await write(p, 700, 300, "While it was away");
+  const again = await run(["--no-open", "--port", port], [], 0, env);
+  const address = again.out.match(/http\S+/)![0];
+  assert.ok(address.startsWith(s.address), again.out);
+  // Whatever tab opens that address brings the key for all of them.
+  const q = await p.context().newPage();
+  await enter(q, address);
+  await linked(p);
+  await has(q, "While it was away");
+  assert.deepEqual(await words(p), ["Before", "While it was away"]);
+});
+
+test("a board that nobody has open is let go of and comes back as it was", async () => {
+  const env = { ...ownFolders(), WHITE_REST: "1" };
+  const s = await start(newFile("rest.board.json"), undefined, [], env), p = await open(b, s.address);
+  await write(p, 500, 400, "One");
+  await write(p, 700, 500, "Two");
+  const other = (await (await s.ask("/new", { body: {} })).json()).page;
+  const run1 = await p.evaluate(() => (window as any).whiteboard.items.size);
+  await pause(2500);
+  // A tab keeps it open, however quiet it is.
+  await write(p, 300, 500, "Three");
+  await p.goto(`${s.base}/p/${other}`);
+  await linked(p);
+  const kept = async () => (await (await s.ask("/hello")).json()).boards as number;
+  assert.equal(await kept(), 2);
+  // Nobody is there now. It is changed by another program, which White only sees when it reads the file again.
+  for (let k = 0; k < 60 && await kept() > 1; k++) await pause(100);
+  assert.equal(await kept(), 1);
+  const file = read(s.file);
+  file.items.find((i: { text: string }) => i.text === "One").text = "Uno";
+  writeFileSync(s.file, JSON.stringify(file));
+  await p.goto(s.address);
+  await linked(p);
+  assert.deepEqual([run1, await words(p)], [2, ["Three", "Two", "Uno"]]);
+  await p.goto(`${s.base}/p/${other}`);
+  await linked(p);
+  await pause(3500);
+  await p.goto(s.address);
+  await linked(p);
+  // What was done can still be undone. (The change from outside was not one of theirs.)
+  assert.deepEqual(await words(p), ["Three", "Two", "Uno"]);
+  // An agent that works on it keeps it open as well.
+  const a = await overStdio(s.file, "claude-code", env);
+  await a.call("look");
+  await p.goto(`${s.base}/p/${other}`);
+  await pause(2500);
+  assert.match((await a.call("draw", { lines: "Four" })).text, /1 new item/);
+});
+
+test("the trash says how big it is and is emptied only of what one was shown", async () => {
+  const env = ownFolders(), folder = join(env.WHITE_HOME!, "Plans");
+  mkdirSync(folder, { recursive: true });
+  for (const t of ["First", "Second", "Third"]) writeFileSync(join(folder, `${t}.board.json`), JSON.stringify({ format: "board 1", title: t, items: [{ id: "a", kind: "box", text: `${t} thought` }], chat: [] }));
+  const s = await start(join(folder, "Third.board.json"), undefined, [], env);
+  const pages = (await (await s.ask("/list")).json()).projects[0].pages as { id: string; title: string }[];
+  const ids = ["First", "Second"].map((t) => pages.find((p) => p.title === t)!.id);
+  await s.ask("/trash", { page: ids[0]!, body: {} });
+  const shown = await (await s.ask("/trash")).json() as { name: string; title: string; size: number }[];
+  assert.ok(shown.length === 1 && shown[0]!.size > 150, JSON.stringify(shown));
+  assert.equal((await (await s.ask("/list")).json()).trashSize, shown[0]!.size);
+  // Something else goes into the trash while the question is on the screen.
+  await s.ask("/trash", { page: ids[1]!, body: {} });
+  assert.deepEqual(await (await s.ask("/trash/empty", { body: { names: [...shown.map((t) => t.name), "../pages", "..", "."] } })).json(), { gone: 1 });
+  const left = await (await s.ask("/trash")).json() as { title: string; name: string }[];
+  assert.deepEqual(left.map((t) => t.title), ["Second"]);
+  assert.ok(existsSync(env.WHITE_DATA!) && !existsSync(join(env.WHITE_DATA!, "pages", ids[0]!)));
+  assert.equal((await s.ask("/restore", { body: { name: left[0]!.name } })).status, 200);
 });
 
 // Frameworks

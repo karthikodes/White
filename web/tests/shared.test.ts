@@ -12,6 +12,7 @@ interface Case {
   items: Fields[];
   routes: Record<string, [number, number][]>;
   heights: Record<string, number>;
+  open: string[];
 }
 const { cases, paints, rich } = JSON.parse(readFileSync(new URL("./shared-cases.json", import.meta.url), "utf8")) as { cases: Case[]; rich: { item: Fields; room: number; rows: [number, number, number, number, string, [string, number, number, string | null][]][] }[]; paints: { items: Fields[]; looks: Record<LookName, { inks: Record<string, string[]>; worn: unknown[][] }> } };
 const n = (v: number) => (Math.sign(v) * Math.round(Math.abs(v) * 100)) / 100;
@@ -31,7 +32,7 @@ test("arrows take the same way, and carry their words at the same place, in the 
   let count = 0;
   for (const [k, c] of cases.entries()) {
     const items = new Map(c.items.map((f) => [f.id!, { ...blank(f.id!, f.kind!), ...f } as Item]));
-    const found = routes(items);
+    const found = routes(items, new Map(), new Set(c.open));
     assert.equal(found.size, Object.keys(c.routes).length, `case ${k}`);
     for (const [id, points] of Object.entries(c.routes)) {
       const r = found.get(id)!;
@@ -39,7 +40,7 @@ test("arrows take the same way, and carry their words at the same place, in the 
       count++;
     }
   }
-  assert.ok(count > 300);
+  assert.ok(count > 500);
 });
 
 test("words break into lines at the same places", () => {

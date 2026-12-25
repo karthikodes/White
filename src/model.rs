@@ -78,7 +78,7 @@ pub struct Item {
     pub to_row: String,
     /// Which ends of an arrow have a head.
     pub heads: Heads,
-    /// For a picture: the name of its file, in the folder next to the board.
+    /// The name of a file in the folder next to the board: of a picture, of a page as in "plan.pdf#3", or behind a box.
     pub src: String,
     pub z: i64,
     pub by: String,
@@ -254,7 +254,7 @@ impl Item {
             "cols" => self.kind == Kind::Table,
             "points" => self.kind == Kind::Pen,
             "heads" => self.kind == Kind::Arrow && self.heads != Heads::End,
-            "src" => self.kind == Kind::Image,
+            "src" => matches!(self.kind, Kind::Image | Kind::Box),
             "font" => self.font != Font::Plain,
             "color" | "style" | "size" => self.kind != Kind::Legend,
             _ => true,
@@ -372,8 +372,9 @@ impl Item {
             "heads" => self.heads = read_word(field, v, Heads::read, Heads::ALL)?,
             "src" => {
                 let name = v.as_str().unwrap_or("");
-                if !is_file_name(name) {
-                    return Err("`src` must be the name of a picture next to the board".into());
+                let (file, page) = name.split_once('#').unwrap_or((name, "1"));
+                if !is_file_name(file) || page.parse::<u32>().is_err() {
+                    return Err("`src` must be the name of a file next to the board".into());
                 }
                 self.src = name.into();
             }
@@ -445,6 +446,8 @@ pub struct Board {
     pub items: BTreeMap<String, Item>,
     /// The framework this board follows, by the name of its file. Empty for none.
     pub form: String,
+    /// Boxes that are open in this view of a board. Only `unfold` makes such boards, and nothing of it is kept.
+    pub walls: std::collections::BTreeSet<String>,
 }
 
 impl Board {

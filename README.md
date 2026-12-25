@@ -16,7 +16,7 @@ This is an early version. It works, I use it on a Mac, and it changes every day.
 
 ## Start
 
-You need [Rust](https://www.rust-lang.org/tools/install) 1.89 or newer.
+You need [Rust](https://www.rust-lang.org/tools/install) 1.92 or newer. The first build takes about two and a half minutes.
 
 ```
 git clone https://github.com/karthikodes/White
@@ -29,22 +29,16 @@ White opens in your browser. Draw, and it is saved.
 
 ## Bring your AI
 
-Claude Code, once for all your boards:
-
 ```
-claude mcp add -s user white -- /full/path/to/White/target/release/white mcp
+target/release/white connect
 ```
 
-Codex, in `~/.codex/config.toml`:
+It finds Claude Code and Codex on your computer, shows what it would change, and does nothing before you say yes. Other programs that speak MCP start `white mcp` ([how](GUIDE.md#connect-by-hand)).
 
-```toml
-[mcp_servers.white]
-command = "/full/path/to/White/target/release/white"
-args = ["mcp", "--wait", "3500"]
-tool_timeout_sec = 3600
-```
+Then it works from both sides:
 
-Then say in any chat: *Draw how our checkout works on the whiteboard, then wait for me there.* From then on you can also write to it from the board.
+- **From your AI:** say *Draw how our checkout works on the whiteboard, then wait for me there.*
+- **From the board:** press **Ask AI** and write. White starts the Claude Code or Codex you already have, on your own plan, and gives it the drawing tools only. It cannot open your files or run anything.
 
 ## What the AI writes
 
@@ -66,8 +60,11 @@ The board answers in the same lines, so an AI reads a board as easily as it draw
 
 ## Also in it
 
-- **Your code as a picture:** `white map ~/code/my-project` reads who uses whom and draws 10 to 20 boxes. No AI needed.
-- **Thirty standard forms:** ask for a statement of work, a decision record or a risk check, and the board tells you what is still missing.
+- **A whole project from one sentence:** tell your AI *map this project on the whiteboard*. White knows what such a map needs: what it does, how it works, where it stands, what is open.
+- **Thirty more forms like that:** a statement of work, a decision record, a risk check. The board tells you what is still missing.
+- **Drop anything on it:** PDF pages, pictures, tables from CSV, notes from text. Any other file becomes a card that opens it.
+- **Take it out again:** PNG up to 16,000 pixels, PDF with text you can select, SVG.
+- **Your code as a picture:** `white map ~/code/my-project` draws which files use which. No AI needed.
 - **Talk to it:** hold a button and speak. The words are made on your computer by whisper.cpp.
 - **Many boards:** pages, search over all of them, earlier versions and a trash.
 
@@ -77,8 +74,9 @@ More in the [guide](GUIDE.md).
 
 ## Not there yet
 
-- Boxes you can open, with a board inside. I am building that now.
-- PDFs and other files on the board, and a sharper picture export.
+- Boxes you can open, with a board inside. An AI can already fill them, the page cannot open them yet.
+- A calmer layout for big boards. Sections do not always line up.
+- Your own notes with your own code in them.
 - A Mac app. For now it opens in the browser, or in its own window with `white --app`.
 - Windows and Linux: it should build there, but nobody has tried.
 
@@ -86,4 +84,4 @@ Ideas and bugs are welcome as [issues](https://github.com/karthikodes/White/issu
 
 ## Licence
 
-[MIT](LICENSE). The fonts come under the SIL Open Font License ([assets/fonts/OFL.txt](assets/fonts/OFL.txt)), the icons are from [Lucide](https://lucide.dev) ([assets/LUCIDE.txt](assets/LUCIDE.txt)). Built with Claude Code.
+[MIT](LICENSE). The fonts come under the SIL Open Font License ([assets/fonts/OFL.txt](assets/fonts/OFL.txt)), the icons are from [Lucide](https://lucide.dev) ([assets/LUCIDE.txt](assets/LUCIDE.txt)), and PDFs are read by [hayro](https://github.com/LaurenzV/hayro) ([assets/PDF.txt](assets/PDF.txt)). Built with Claude Code.

@@ -193,7 +193,7 @@ for (const [look, w, h] of [["day", 1280, 800], ["night", 1280, 800], ["notebook
     });
     await does("the picture is sharp", async () => {
       await p.click("#export");
-      const [d] = await Promise.all([p.waitForEvent("download"), p.click('#pop .row:has-text("PNG")')]), png = readFileSync((await d.path())!);
+      const [d] = await Promise.all([p.waitForEvent("download"), p.click("#pop .yes")]), png = readFileSync((await d.path())!);
       const wide = await p.evaluate(() => { const l = [...(window as any).whiteboard.items.values()].filter((i: any) => i.kind !== "arrow"); return Math.max(...l.map((i: any) => i.x + i.w)) - Math.min(...l.map((i: any) => i.x)); });
       assert.ok(png.readUInt32BE(16) >= wide * 2, `${png.readUInt32BE(16)} points for ${wide}`);
     });

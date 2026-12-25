@@ -22,7 +22,7 @@ pub fn hub(name: &str) -> Arc<Hub> {
     std::mem::forget(hub.join(1, "k", "Sam", json!([])));
     hub
 }
-fn claude() -> Who {
+pub fn claude() -> Who {
     Who { key: "pipe:1".into(), name: "Claude".into(), agent: true }
 }
 fn fields(v: Value) -> Fields {
@@ -637,7 +637,7 @@ fn the_page_and_the_program_agree() {
     };
     let n = |v: f64| (v * 100.0).round() / 100.0;
     let mut cases = vec![];
-    for _ in 0..40 {
+    for case in 0..60 {
         let mut b = Board::default();
         for k in 0..9 {
             let mut i = Item::new(&format!("i{k}"), if k == 8 { Kind::Section } else { Kind::Box });
@@ -672,13 +672,22 @@ fn the_page_and_the_program_agree() {
             }
             b.items.insert(a.id.clone(), a);
         }
+        // The last ones are views with two boxes opened, of which one may stand in the other.
+        if case >= 40 {
+            for (id, r) in [("i5", Rect::new(100.0, 100.0, 700.0, 500.0)), ("i6", Rect::new(300.0 + random(500) as f64, 200.0, 420.0, 330.0))] {
+                let i = b.items.get_mut(id).unwrap();
+                i.kind = Kind::Section;
+                (i.x, i.y, i.w, i.h) = (r.x, r.y, r.w, r.h);
+                b.walls.insert(id.into());
+            }
+        }
         let routes: serde_json::Map<String, Value> = crate::route::routes(&b)
             .into_iter()
             .map(|(id, r)| (id, json!(r.points.iter().chain([&r.label]).map(|p| [n(p.0), n(p.1)]).collect::<Vec<_>>())))
             .collect();
         let heights: serde_json::Map<String, Value> =
             b.solids().filter(|i| matches!(i.kind, Kind::Box | Kind::Table)).map(|i| (i.id.clone(), json!(crate::look::height_for(i)))).collect();
-        cases.push(json!({ "items": b.in_order().iter().map(|i| i.fields()).collect::<Vec<_>>(), "routes": routes, "heights": heights }));
+        cases.push(json!({ "items": b.in_order().iter().map(|i| i.fields()).collect::<Vec<_>>(), "routes": routes, "heights": heights, "open": b.walls }));
     }
     // Words with Markdown in them: every row, and where each piece of it stands.
     let pieces = [
@@ -744,4 +753,43 @@ fn asking_for_the_place_and_for_idleness_never_wait_for_each_other() {
     for _ in 0..4 {
         done.recv_timeout(Duration::from_secs(20)).expect("two locks are taken in different orders");
     }
+}
+
+/// Large pictures are drawn in strips. Where two of them meet, nobody may see it, not even in a soft shadow.
+#[test]
+fn a_picture_in_strips_is_the_same_as_in_one_piece() {
+    let h = hub("strips");
+    h.person_change(1, 1, &[json!({ "add": { "id": "a", "kind": "box", "text": "Across the edge", "x": 0, "y": 0, "w": 400, "h": 900 } })], None);
+    let s = h.state();
+    let p = crate::draw::svg_on(&s.board, None, crate::paint::paint("night"), false, Path::new(""), crate::draw::Ground::Nothing);
+    let tree = crate::draw::tree_of(&p).unwrap();
+    let mut whole = resvg::tiny_skia::Pixmap::new(p.area.w as u32, p.area.h as u32).unwrap();
+    resvg::render(&tree, Default::default(), &mut whole.as_mut());
+    let strips = resvg::tiny_skia::Pixmap::decode_png(&crate::draw::png(&p, 1.0, 16_000.0).unwrap()).unwrap();
+    assert_eq!((strips.width(), strips.height()), (whole.width(), whole.height()));
+    let far = strips.data().iter().zip(whole.data()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(far <= 3, "{far}");
+}
+
+/// Every font of ours goes into a PDF once, words can be read back, and letters of other fonts are at least drawn.
+#[test]
+fn a_pdf_of_a_board_can_be_read_again() {
+    let h = hub("pdf");
+    let long = "Words with a much longer line under them";
+    h.person_change(1, 1, &[
+        json!({ "add": { "id": "a", "kind": "box", "text": format!("Caf\u{e9}\n{long}"), "x": 0, "y": 0, "w": 400, "h": 72 } }),
+        json!({ "add": { "id": "b", "kind": "box", "text": "\u{5317}\u{4eac}", "x": 0, "y": 200, "w": 200, "h": 72 } }),
+        json!({ "add": { "id": "c", "kind": "arrow", "from": "a", "to": "b", "text": "then" } }),
+    ], None);
+    let s = h.state();
+    let p = crate::draw::svg_on(&s.board, None, crate::paint::paper(), false, Path::new(""), crate::draw::Ground::Nothing);
+    let pdf = crate::pdf::write(&[p.clone(), p], "Two pages \u{2713}").unwrap();
+    let d = folder("pdf-out");
+    let kept = crate::files::keep(&d, &pdf, "out.pdf").unwrap();
+    assert_eq!((kept.kind, kept.pages.len()), ("pdf", 2));
+    let words = crate::files::words(&d, &format!("{}#2", kept.src)).unwrap();
+    assert!(words.contains("Caf\u{e9}") && words.contains(long) && words.contains("then"), "{words}");
+    // The name, the line under it and the words at the arrow: three weights, each there once for both pages.
+    assert_eq!(pdf.windows(10).filter(|w| w == b"/FontFile2").count(), 3);
+    assert!(crate::files::picture(&d, &kept.src, 800.0).unwrap().len() > 4000);
 }

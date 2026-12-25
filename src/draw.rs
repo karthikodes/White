@@ -513,8 +513,8 @@ fn thing(out: &mut String, item: &Item, paint: &Paint, files: &Path) {
         }
         Kind::Image => {
             let (x, y, w, h) = (n(r.x), n(r.y), n(r.w), n(r.h));
-            match std::fs::read(files.join(&item.src)) {
-                Ok(bytes) if !item.src.is_empty() => {
+            match crate::files::picture(files, &item.src, (r.w * 3.0) as f32) {
+                Some(bytes) if !item.src.is_empty() => {
                     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                     let kind = crate::web::picture_type(&item.src).unwrap_or("image/png");
                     let _ = write!(out, "<image x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" preserveAspectRatio=\"none\" href=\"data:{kind};base64,{data}\"/>");
@@ -727,13 +727,16 @@ fn arrow(out: &mut String, item: &Item, route: &Route, paint: &Paint) {
     out.push_str("</g>");
 }
 
+#[derive(Clone)]
 pub struct Picture {
     pub svg: String,
     pub area: Rect,
+    /// Nothing shows through anywhere.
+    pub solid: bool,
 }
 
 /// The ground: one colour or a soft fall of light, clouds, dots, the grain of paper.
-fn ground(out: &mut String, area: &Rect, words: &[Rect], paint: &Paint) {
+fn ground(out: &mut String, area: &Rect, words: &[Rect], paint: &Paint, grained: bool) {
     let (x, y, w, h) = (n(area.x - 1.0), n(area.y - 1.0), n(area.w + 2.0), n(area.h + 2.0));
     let mut fill = |color: &str| {
         let _ = write!(out, "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"{color}\"/>");
@@ -751,6 +754,9 @@ fn ground(out: &mut String, area: &Rect, words: &[Rect], paint: &Paint) {
              <rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"url(#cloud-{k})\"/>"
         );
     }
+    if paint.dots.is_empty() {
+        return;
+    }
     // None behind words that stand on the ground itself.
     let holes: String = words.iter().map(|r| format!("M{} {}h{}v{}h-{}z", n(r.x), n(r.y), n(r.w), n(r.h), n(r.w))).collect();
     // Dots 24 apart, every fourth a little stronger. On a very wide picture they stand further apart, or they would be a grey veil.
@@ -764,7 +770,7 @@ fn ground(out: &mut String, area: &Rect, words: &[Rect], paint: &Paint) {
         "<pattern id=\"dots\" x=\"{4}\" y=\"{4}\" width=\"{5}\" height=\"{5}\" patternUnits=\"userSpaceOnUse\"><path d=\"{d}\" fill=\"{0}\"/><path d=\"M{6} {6}h1.8v1.8h-1.8z\" fill=\"{0}\"/></pattern><path d=\"M{x} {y}h{1}v{2}h-{1}z{3}\" fill-rule=\"evenodd\" fill=\"url(#dots)\"/>",
         paint.dots, w, h, holes, n(-step / 2.0), n(step * 4.0), n(step / 2.0 - 0.9)
     );
-    if paint.grain {
+    if paint.grain && grained {
         let _ = write!(
             out,
             "<pattern id=\"grain\" width=\"128\" height=\"128\" patternUnits=\"userSpaceOnUse\"><image width=\"128\" height=\"128\" href=\"{}\"/></pattern><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"url(#grain)\"/>",
@@ -790,6 +796,18 @@ fn grain() -> &'static str {
 /// `area: None` means everything on the board. `fonts` puts the letters into the file, for export.
 /// `files` is the folder with the board's pictures.
 pub fn svg(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, files: &Path) -> Picture {
+    svg_on(board, area, paint, fonts, files, Ground::Whole)
+}
+/// What lies behind everything.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Ground {
+    Nothing,
+    /// Without the grain of the paper, which nobody sees in a very large picture, and which makes it ten times heavier.
+    Smooth,
+    Whole,
+}
+/// The same, on another ground.
+pub fn svg_on(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, files: &Path, behind: Ground) -> Picture {
     let routes = routes(board);
     let explain = legends(board);
     let area = area.unwrap_or_else(|| {
@@ -811,7 +829,9 @@ pub fn svg(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, files:
     // Two holes that overlap would cancel each other out.
     let mut apart: Vec<Rect> = vec![];
     free.into_iter().for_each(|r| if !apart.iter().any(|o| o.touches(&r)) { apart.push(r) });
-    ground(&mut out, &area, &apart, paint);
+    if behind != Ground::Nothing {
+        ground(&mut out, &area, &apart, paint, behind == Ground::Whole);
+    }
     let near = area.grow(60.0);
     let mut sections: Vec<&Item> = board.solids().filter(|i| i.kind == Kind::Section && i.rect().touches(&near)).collect();
     sections.sort_by(|a, b| (b.w * b.h).total_cmp(&(a.w * a.h)).then_with(|| a.id.cmp(&b.id)));
@@ -852,7 +872,7 @@ pub fn svg(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, files:
     }
     out.insert_str(0, &top);
     out.push_str("</svg>");
-    Picture { svg: out, area }
+    Picture { svg: out, area, solid: behind != Ground::Nothing }
 }
 
 fn fonts() -> &'static FontdbResolver {
@@ -862,6 +882,9 @@ fn fonts() -> &'static FontdbResolver {
             FONTS.iter().for_each(|f| db.load_font_data(f.1.to_vec()));
             // The computer's own fonts are only for letters ours does not have, such as Chinese or emoji.
             db.load_system_fonts();
+            // One of the Mac says it knows every letter and draws them all as question marks.
+            let blind: Vec<fontdb::ID> = db.faces().filter(|f| f.post_script_name.contains("LastResort")).map(|f| f.id).collect();
+            blind.into_iter().for_each(|f| db.remove_face(f));
             db.set_sans_serif_family("White Glass");
             db
         })
@@ -869,16 +892,54 @@ fn fonts() -> &'static FontdbResolver {
     &LETTERS
 }
 
-/// Draws the picture `scale` times its size, but never more than `most` pixels on a side.
-pub fn png(picture: &Picture, scale: f64, most: f64) -> Result<Vec<u8>, String> {
+/// The drawing as the library reads it, with our letters.
+pub fn tree_of(picture: &Picture) -> Result<usvg::Tree, String> {
     let options = usvg::Options { font_family: "White Glass".into(), ..Default::default() };
-    let resolvers = usvg::Resolvers { font: fonts(), ..Default::default() };
-    let tree = usvg::Tree::from_str(&picture.svg, &options, &resolvers).map_err(|e| e.to_string())?;
+    // A picture may name others. Those in it are fine, those elsewhere on this computer are nobody's business.
+    let image_href = usvg::ImageHrefResolver { resolve_string: Box::new(|_, _, _| None), ..Default::default() };
+    let resolvers = usvg::Resolvers { font: fonts(), image_href };
+    usvg::Tree::from_str(&picture.svg, &options, &resolvers).map_err(|e| e.to_string())
+}
+
+/// So many rows of points are drawn at once.
+const STRIP: u32 = 512;
+/// Draws the picture `scale` times its size, but never more than `most` points on a side. In strips, each on a core of
+/// its own: a large one would need more memory than some computers have.
+pub fn png(picture: &Picture, scale: f64, most: f64) -> Result<Vec<u8>, String> {
+    let tree = tree_of(picture)?;
     let scale = scale.min(most / picture.area.w.max(picture.area.h).max(1.0));
     let side = |v: f64| ((v * scale).round() as u32).max(1);
-    let mut map = tiny_skia::Pixmap::new(side(picture.area.w), side(picture.area.h)).ok_or("the picture is too big")?;
-    resvg::render(&tree, tiny_skia::Transform::from_scale(scale as f32, scale as f32), &mut map.as_mut());
-    map.encode_png().map_err(|e| e.to_string())
+    let (w, h) = (side(picture.area.w), side(picture.area.h));
+    let strip = |k: u32| -> Result<Vec<u8>, String> {
+        let mut map = tiny_skia::Pixmap::new(w, STRIP.min(h - k * STRIP)).ok_or("the picture is too big")?;
+        resvg::render(&tree, tiny_skia::Transform::from_translate(0.0, -((k * STRIP) as f32)).pre_scale(scale as f32, scale as f32), &mut map.as_mut());
+        if picture.solid {
+            return Ok(map.data().chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect());
+        }
+        Ok(map.pixels().iter().flat_map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect())
+    };
+    let mut out = vec![];
+    let mut head = png::Encoder::new(&mut out, w, h);
+    head.set_color(if picture.solid { png::ColorType::Rgb } else { png::ColorType::Rgba });
+    head.set_depth(png::BitDepth::Eight);
+    // For very large ones time matters more than the last tenth of the size.
+    head.set_compression(if w as u64 * h as u64 > 20_000_000 { png::Compression::Fast } else { png::Compression::Balanced });
+    let mut body = head.write_header().map_err(|e| e.to_string())?;
+    let mut to = body.stream_writer().map_err(|e| e.to_string())?;
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32).clamp(1, 12);
+    let all: Vec<u32> = (0..h.div_ceil(STRIP)).collect();
+    for some in all.chunks(cores as usize) {
+        let strips: Vec<Result<Vec<u8>, String>> = std::thread::scope(|s| {
+            let work: Vec<_> = some.iter().map(|k| s.spawn(|| strip(*k))).collect();
+            work.into_iter().map(|w| w.join().unwrap_or_else(|_| Err("the picture could not be drawn".into()))).collect()
+        });
+        for s in strips {
+            std::io::Write::write_all(&mut to, &s?).map_err(|e| e.to_string())?;
+        }
+    }
+    to.finish().map_err(|e| e.to_string())?;
+    body.finish().map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
 /// The program's icon as a picture of `size` pixels.

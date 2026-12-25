@@ -4,12 +4,12 @@ import { overlay } from "./draw.ts";
 import { LOOKS, full, paint, setPaint } from "./paint.ts";
 import { $, CMD, close, h, icon, keep, kept, mac, narrow, pop, row } from "./dom.ts";
 import { LINES } from "./icons.ts";
-import { api } from "./key.ts";
 import { LANGUAGE, NAME } from "./name.ts";
 import { drawBar } from "./bar.ts";
 import { chat, connectHelp, letGo } from "./chat.ts";
 import { drawDock, stops, words } from "./dock.ts";
 import { things } from "./insert.ts";
+import { openExport, takeOut } from "./takeout.ts";
 import { copyLines, keepTidy, putBack, tidy, tidying } from "./more.ts";
 import { actions, openPalette } from "./palette.ts";
 import { duplicate, extraKeys, onPress, pick, redo, removeChosen, toggleDone, undo, type Tool } from "./input.ts";
@@ -56,14 +56,6 @@ function counts(): void {
   openButton.setAttribute("aria-pressed", String(app.onlyOpen));
 }
 
-async function download(kind: "svg" | "png"): Promise<void> {
-  const r = await api(`/export.${kind}`, {}, { look: paint.key }).catch(() => null);
-  if (!r?.ok) return note("The picture could not be made.");
-  const url = URL.createObjectURL(await r.blob());
-  const name = r.headers.get("content-disposition")?.match(/filename="(.+)"/)?.[1] ?? `board.${kind}`;
-  (h("a", { href: url, download: name }) as HTMLAnchorElement).click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 // How it looks: Glass by day or by night, or Notebook. Only here: agents say `red` and never hear of looks.
 
 const night = matchMedia("(prefers-color-scheme: dark)");
@@ -185,7 +177,7 @@ function drawState(): void {
   s.className = app.trouble || !app.linked ? "bad" : "";
   const lost = {
     away: `${NAME} is not running. Start it again, your changes wait here.`,
-    locked: `${NAME} was started again. Open it once more, and this page goes on with everything you did.`,
+    locked: `${NAME} was started again. Open ${NAME} once, and this page goes on by itself. Nothing is lost.`,
     gone: "This board is not there any more. It may be in the trash.",
   }[app.why];
   s.textContent = app.trouble ?? (app.linked || !app.ready ? "" : lost);
@@ -203,16 +195,6 @@ on("undo", () => {
 });
 on(["items", "link"], counts);
 on("view", () => ($("#all").textContent = `${Math.round(view.zoom * 100)}%`));
-
-// Export
-
-$("#export").append(icon(LINES.export), h("span", {}, "Export"));
-const saved = (name: string, about: string, act: () => void) => h("button", { class: "row", on: () => { close(); act(); } }, h("span", {}, name, h("small", {}, about)));
-$("#export").onclick = () => pop($("#export"), [
-  saved("Picture (PNG)", "for chats, slides and mail", () => void download("png")),
-  saved("Drawing (SVG)", "sharp at any size", () => void download("svg")),
-  saved("Copy as text", `lines of ${LANGUAGE}, for notes and agents`, () => void copyLines(null)),
-]);
 
 // Everything that can be found by its name
 
@@ -232,8 +214,10 @@ actions.push(
   { name: "Duplicate", key: `${CMD}D`, when: chose, run: duplicate },
   { name: "Done, not done", key: "X", when: chose, run: toggleDone },
   { name: "Delete", key: "Delete", also: "remove", when: chose, run: removeChosen },
-  { name: "Save as picture (PNG)", also: "export image", run: () => void download("png") },
-  { name: "Save as drawing (SVG)", also: "export vector", run: () => void download("svg") },
+  { name: "Export", also: "save share print download", run: () => void openExport() },
+  { name: "Save as picture (PNG)", also: "export image", run: () => void takeOut("png") },
+  { name: "Save as PDF", also: "export print paper document", run: () => void takeOut("pdf") },
+  { name: "Save as drawing (SVG)", also: "export vector", run: () => void takeOut("svg") },
   { name: "Words under the buttons", also: "labels dock names", run: () => (words.on = !words.on) },
   { name: "Look", also: "theme colours background style", run: looks },
   { name: "Night", also: "theme dark colours", when: () => paint.key !== "night", run: () => dress({ look: "glass", light: "night" }) },

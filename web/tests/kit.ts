@@ -5,6 +5,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type Page, chromium } from "playwright-core";
@@ -35,12 +36,12 @@ export interface Running {
 }
 const all: Running[] = [];
 
-/** Folders of their own for a White, so that no test ever touches the boards of whoever runs it. */
+/** Folders of their own for a White, so that no test ever touches the boards of whoever runs it, or calls an AI they have. */
 export function ownFolders(): NodeJS.ProcessEnv {
   const place = mkdtempSync(join(tmpdir(), "white-test-"));
-  const env = { ...process.env, WHITE_DATA: join(place, "data"), WHITE_HOME: join(place, "boards"), BROWSER: "/usr/bin/true" };
+  const env = { ...process.env, WHITE_DATA: join(place, "data"), WHITE_HOME: join(place, "boards"), BROWSER: "/usr/bin/true", WHITE_ONLY_PATH: "" };
   // Whatever a test started there, also when it failed half way.
-  started.push(() => spawnSync(program, ["stop"], { env }));
+  started.push(() => spawnSync(program, ["stop"], { env, timeout: 10_000 }));
   return env;
 }
 export const newFile = (name = "web-shop.json") => join(realpathSync(mkdtempSync(join(tmpdir(), "whiteboard-"))), name);
@@ -48,7 +49,18 @@ export const note = (env: NodeJS.ProcessEnv) => JSON.parse(readFileSync(join(env
 
 /** Far away from each other, because tests run side by side and some start again at the same port. */
 const anyPort = () => 20_000 + Math.floor(Math.random() * 28_000);
-export async function start(file = newFile(), port = anyPort(), more: string[] = [], env = ownFolders()): Promise<Running> {
+/** A port that nobody listens on now. */
+async function freePort(): Promise<number> {
+  for (;;) {
+    const port = anyPort();
+    const free = await new Promise<boolean>((done) => {
+      const s = createServer().once("error", () => done(false)).listen(port, "127.0.0.1", () => s.close(() => done(true)));
+    });
+    if (free) return port;
+  }
+}
+export async function start(file = newFile(), port?: number, more: string[] = [], env = ownFolders()): Promise<Running> {
+  port ??= await freePort();
   const child = spawn(program, ["serve", "--port", String(port), ...more], { stdio: ["ignore", "pipe", "inherit"], env });
   let out = "";
   const base = await new Promise<string>((done, fail) => {
@@ -62,6 +74,8 @@ export async function start(file = newFile(), port = anyPort(), more: string[] =
   const stop = () => new Promise<void>((done) => {
     if (child.exitCode !== null || child.signalCode !== null) return done();
     child.on("exit", () => done());
+    // A test that failed half way may have left it paused.
+    child.kill("SIGCONT");
     child.kill("SIGTERM");
   });
   started.push(stop);
@@ -194,3 +208,16 @@ export const SHOP = {
   ],
   arrows: ["shop -> api: HTTPS", "api -> queue: jobs", "queue -> worker", "worker -> db: result", "api -> db: orders", "twice -> worker"],
 };
+
+/** A small PDF with one line of words on each page. */
+export function pdf(pages: string[], [w, h] = [600, 800]): string {
+  const objects = ["<</Type/Catalog/Pages 2 0 R>>", `<</Type/Pages/Kids[${pages.map((_, k) => `${4 + k * 2} 0 R`).join(" ")}]/Count ${pages.length}>>`, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"];
+  pages.forEach((words, k) => {
+    const draw = `0.2 0.4 0.9 rg 0 0 ${w} 60 re f 0 g BT /F1 40 Tf 40 ${h - 100} Td (${words}) Tj ET`;
+    objects.push(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${w} ${h}]/Resources<</Font<</F1 3 0 R>>>>/Contents ${5 + k * 2} 0 R>>`, `<</Length ${draw.length}>>stream\n${draw}\nendstream`);
+  });
+  let out = "%PDF-1.4\n";
+  const at = objects.map((o, k) => ((out += `${k + 1} 0 obj${o}endobj\n`), out.length - `${k + 1} 0 obj${o}endobj\n`.length));
+  const xref = out.length;
+  return `${out}xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer<</Size ${at.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
+}

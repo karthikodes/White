@@ -184,11 +184,24 @@ pub fn trash(home: &Home) -> Vec<Value> {
         .filter_map(|e| {
             let mut v: Value = serde_json::from_str(&std::fs::read_to_string(e.path().join("info.json")).ok()?).ok()?;
             v["name"] = json!(e.file_name().to_str()?);
+            v["size"] = json!(size(&e.path()));
             e.path().join("page.board.json").is_file().then_some(v)
         })
         .collect();
     all.sort_by_key(|v| std::cmp::Reverse(v["at"].as_u64()));
     all
+}
+
+/// How many bytes are in a folder. Links are not followed.
+fn size(folder: &Path) -> u64 {
+    let all = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    all.filter_map(|e| Some((e.metadata().ok()?, e.path()))).map(|(m, p)| if m.is_dir() { size(&p) } else { m.len() }).sum()
+}
+
+/// One thing that `trash` listed, gone for good.
+pub fn remove_for_good(home: &Home, listed: &Value) -> Result<(), String> {
+    let name = listed["name"].as_str().filter(|n| !n.is_empty() && !n.contains(['/', '\\']) && !n.starts_with('.')).ok_or("That is not in the trash.")?;
+    std::fs::remove_dir_all(home.data.join("trash").join(name)).map_err(|e| format!("The trash could not be emptied: {e}"))
 }
 
 /// Puts a page back where it was, or beside something that took its place. Returns its file.

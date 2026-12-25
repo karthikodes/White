@@ -3,12 +3,15 @@
 
 mod agent;
 mod arrange;
+mod ask;
 mod chalk;
 mod check;
+mod connect;
 mod change;
 mod desk;
 mod door;
 mod draw;
+mod files;
 mod frame;
 mod home;
 mod house;
@@ -22,6 +25,7 @@ mod model;
 mod name;
 mod paint;
 mod paste;
+mod pdf;
 mod rich;
 mod route;
 mod start;
@@ -61,6 +65,7 @@ fn help() -> String {
   {PROGRAM} stop            save and stop. It also stops by itself half an hour after the last tab is closed
 
 For agents and scripts:
+  {PROGRAM} connect         make {NAME} a tool of Claude Code and Codex. It asks before it changes anything
   {PROGRAM} mcp             what an agent program starts, once for all boards (MCP over stdin and stdout)
   {PROGRAM} draw [file]     draw the lines of {LANGUAGE} that come in, as they come in
   {PROGRAM} look [file]     print the board in {LANGUAGE}
@@ -75,7 +80,8 @@ For agents and scripts:
   --new                 with draw and --page: make that page
   --as <name>           with draw and look: who is asking, so the person knows
   --wait <seconds>      with mcp: how long this agent lets one call take
-  --places, --open, --in <section>   with look: with positions, only what is open, only one section
+  --places, --open, --in <section>   with look: with positions, only what is open, only one section or the inside of a box
+  --level <number>      with look: 2 also says what is inside each box, 3 goes deeper
   --framework <words>   with look: the standard form for what you want to make
   --version, --help
 
@@ -90,6 +96,7 @@ enum Do {
     Draw,
     Look,
     Stop,
+    Connect,
     /// The running White itself. Started by the others.
     Serve,
 }
@@ -103,6 +110,8 @@ struct Asked {
     here: bool,
     wait: Option<f64>,
     project: Option<String>,
+    /// With `mcp`, from White itself: who this agent is and which page it was called to.
+    called: Option<String>,
     /// For `look` and `draw`: the same words as in the tools.
     look: Vec<(&'static str, String)>,
     /// Passed on to the running White when it is started.
@@ -110,7 +119,7 @@ struct Asked {
 }
 
 fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, String> {
-    let mut asked = Asked { what: Do::Open, file: None, port: None, app: false, show: true, here: false, wait: None, project: None, look: vec![], more: vec![] };
+    let mut asked = Asked { what: Do::Open, file: None, port: None, app: false, show: true, here: false, wait: None, project: None, called: None, look: vec![], more: vec![] };
     let mut words = vec![];
     while let Some(a) = args.next() {
         let mut next = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
@@ -131,11 +140,13 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
             }
             "--wait" => asked.wait = Some(next("seconds")?.parse().map_err(|_| "--wait needs a number of seconds")?),
             "--project" => asked.project = Some(next("a name or a folder")?),
+            "--ask" => asked.called = Some(next("a page")?),
             "--page" => asked.look.push(("page", next("a name")?)),
             "--new" => asked.look.push(("new", "true".into())),
             "--as" => asked.look.push(("as", next("a name")?)),
             "--in" => asked.look.push(("in", next("a section")?)),
             "--framework" => asked.look.push(("framework", next("what you want to make")?)),
+            "--level" => asked.look.push(("level", next("a number, or all")?)),
             "--places" => asked.look.push(("places", "true".into())),
             "--open" => asked.look.push(("open", "true".into())),
             a if a.starts_with("--") => return Err(format!("There is no option {a}. Try --help.")),
@@ -144,6 +155,7 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
     }
     let what = match words.first().map(String::as_str) {
         Some("mcp") => Do::Mcp,
+        Some("connect") => Do::Connect,
         Some("draw") => Do::Draw,
         Some("look") => Do::Look,
         Some("stop") => Do::Stop,
@@ -232,6 +244,7 @@ async fn serve(home: home::Home, port: Option<u16>) -> Result<(), String> {
     let key = old.filter(|o| o.port == port).map_or_else(door::secret, |o| o.key);
     let me = door::Running { port, key: key.clone(), pid: std::process::id(), version, built, left: 0 };
     let house = house::House::new(home.clone(), key);
+    house.listens_on(port);
     door::write_note(&home, &me).map_err(|e| format!("Cannot write into {}: {e}", home.data.display()))?;
     println!("{NAME} is at http://127.0.0.1:{port}");
     let app = web::router(house.clone());
@@ -280,9 +293,10 @@ async fn run(asked: Asked) -> Result<(), String> {
     };
     match asked.what {
         Do::Serve => serve(home, asked.port).await,
+        Do::Connect => connect::connect().await,
         Do::Mcp => {
             let start = house::Start { folder, project: asked.project, file };
-            agent::serve(home, start, asked.wait, asked.more).await
+            agent::serve(home, start, asked.wait, asked.more, asked.called).await
         }
         Do::Stop => match door::running(&home) {
             Some(r) => {

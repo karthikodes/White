@@ -7,6 +7,7 @@ import { showInstead } from "./more.ts";
 import { fit, goTo as glideTo, takeView } from "./motion.ts";
 import { actions } from "./palette.ts";
 import { close as closePop, h, icon, note, pop } from "./dom.ts";
+import { size } from "./files.ts";
 import { app, boundsOf, hooks, items, on, select, send, settled, view } from "./state.ts";
 
 interface Listed {
@@ -207,13 +208,27 @@ if (dropped) {
 }
 
 async function trash(): Promise<void> {
-  const all = (await (await api("/trash")).json()) as { name: string; title: string; at: number }[];
+  const all = (await (await api("/trash")).json()) as { name: string; title: string; at: number; size: number }[];
   const now = Date.now() / 1000;
   closePop();
+  const boards = all.length === 1 ? "1 board" : `${all.length} boards`, weight = size(all.reduce((n, t) => n + t.size, 0));
+  // Asks once, in the same place. Only what is shown here goes, not what somebody throws away meanwhile.
+  const foot = h("div", { class: "empties" }), ask = () => {
+    const keep = h("button", { type: "button", on: () => foot.replaceChildren(empty) }, "Keep");
+    foot.replaceChildren(h("p", { role: "alert" }, `Delete ${boards} for good? This cannot be undone.`), h("div", { class: "choices" },
+      h("button", { type: "button", class: "bad", on: async () => {
+        closePop();
+        await post("/trash/empty", { names: all.map((t) => t.name) }).then(() => note(`${boards} deleted, ${weight} freed.`), (e) => note((e as Error).message));
+      } }, "Delete"), keep));
+    keep.focus();
+  };
+  const empty = h("button", { type: "button", class: "row", on: ask }, "Empty trash", h("kbd", {}, `${boards}, ${weight}`));
+  foot.append(empty);
   pop(title, [
     h("h2", {}, "Trash"),
-    ...all.map((t) => h("button", { class: "row", on: async () => goTo((await post("/restore", { name: t.name })).page) }, t.title || "Without a name", h("kbd", {}, ago(t.at, now)))),
+    ...all.map((t) => h("button", { class: "row", on: async () => goTo((await post("/restore", { name: t.name })).page) }, t.title || "Without a name", h("kbd", {}, `${ago(t.at, now)}, ${size(t.size)}`))),
     h("p", {}, "A click puts a board back where it was. White deletes nothing here by itself."),
+    ...(all.length ? [foot] : []),
   ]);
 }
 

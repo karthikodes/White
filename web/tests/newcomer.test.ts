@@ -95,13 +95,13 @@ test("by mouse: a flow of five boxes, a note that means something, colour, shape
   done("tidy");
 
   await press("#export");
-  const [file] = await Promise.all([p.waitForEvent("download"), press('#pop .row:has-text("PNG")')]);
+  const [file] = await Promise.all([p.waitForEvent("download"), press("#pop .yes")]);
   assert.equal(readFileSync((await file.path())!).subarray(1, 4).toString(), "PNG");
   done("a picture of it");
 
   // Nobody is there yet: one line says so, and a button how to change that.
   await button("Ask AI");
-  assert.match(await p.locator("#ready").textContent() ?? "", /No AI is here yet/);
+  await p.locator("#ready", { hasText: "No AI is here yet" }).waitFor();
   claude = await overHttp(s.address);
   const heard = claude.call("wait_for_person", { seconds: 20 });
   // What is chosen decides what can be asked with one click.
@@ -182,7 +182,7 @@ test("by finger on a small phone", async () => {
   await press("#trial button:last-child");
   done("tidy");
   await press("#export");
-  await Promise.all([p.waitForEvent("download"), press('#pop .row:has-text("PNG")')]);
+  await Promise.all([p.waitForEvent("download"), press("#pop .yes")]);
   done("a picture of it");
   const agent = await overHttp(mine.address);
   const heard = agent.call("wait_for_person", { seconds: 20 });
@@ -348,7 +348,7 @@ test("a look is one click, stays after a reload, and is in the pictures, but no 
   await p.waitForFunction(() => (window as any).whiteboard?.app.ready);
   assert.equal(await board(), "#F8EFDF");
   await p.click("#export");
-  const [file] = await Promise.all([p.waitForEvent("download"), p.click('#pop .row:has-text("SVG")')]);
+  const [file] = await Promise.all([p.waitForEvent("download"), p.click('#pop .ways button:text-is("SVG")').then(() => p.click("#pop .yes"))]);
   const svg = readFileSync((await file.path())!, "utf8");
   assert.ok(svg.includes(`fill="${await board()}"`) && svg.includes("White Title") && !svg.includes("White Glass"));
   assert.equal((await agent.call("look")).text, plain);

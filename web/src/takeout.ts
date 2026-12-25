@@ -1,0 +1,114 @@
+// Export: one small window with a picture of what one gets, what of the board, as what, and how sharp. The last choice
+// is there again the next time, so then it is Export and Enter.
+import { $, close, copyText, h, icon, kept, keep, note, pop } from "./dom.ts";
+import { LINES } from "./icons.ts";
+import { withAll } from "./input.ts";
+import { api } from "./key.ts";
+import { linesNow } from "./more.ts";
+import { paint } from "./paint.ts";
+import { app, items, selection } from "./state.ts";
+
+type What = "page" | "chosen" | "all";
+type How = "png" | "pdf" | "svg" | "copy";
+interface Choice {
+  what: What;
+  how: How;
+  sharp: 2 | 4 | 8;
+  /** Whether the ground of the board is behind it. */
+  ground: boolean;
+  /** Copied as a picture, or as lines that notes and agents can read. */
+  lines: boolean;
+}
+const choice: Choice = { what: "page", how: "png", sharp: 2, ground: true, lines: false, ...JSON.parse(kept("export") ?? "{}") };
+const remember = () => keep("export", JSON.stringify(choice));
+/** No picture is wider or higher than this. */
+const MOST = 16_000;
+
+/** The pages of this project, counted when the window opens. */
+let pages = 1;
+const what = (): What => (choice.what === "chosen" && selection.size ? "chosen" : choice.what === "all" && pages > 1 && choice.how === "pdf" ? "all" : "page");
+const asked = () => ({ look: paint.key, ground: choice.ground, ...(what() === "chosen" ? { ids: withAll(selection).map((i) => i.id) } : {}), ...(what() === "all" ? { all: true } : {}) });
+async function made(ask: object): Promise<Response> {
+  const r = await api("/export", { method: "POST", body: JSON.stringify(ask), headers: { "content-type": "application/json" } }).catch(() => null);
+  if (!r) throw new Error("Not connected to the board program.");
+  if (!r.ok) throw new Error(await r.text());
+  return r;
+}
+
+/** Does what is chosen. Says when something went wrong, and nothing when it worked: the file is there. */
+export async function takeOut(how: How = choice.how): Promise<boolean> {
+  if (!items.size) return note("There is nothing on the board yet."), false;
+  try {
+    if (how === "copy") {
+      if (choice.lines) await copyText(linesNow(what() === "chosen" ? withAll(selection).map((i) => i.id) : null) ?? "");
+      // The picture may still be on its way: the browser waits for it, as long as somebody has just clicked.
+      else await navigator.clipboard.write([new ClipboardItem({ "image/png": made({ kind: "png", sharp: 2, most: 6000, ...asked() }).then((r) => r.blob()) })]);
+      note(choice.lines ? "Copied as lines." : "Copied. Paste it into a chat, a mail or a slide.", 2500);
+      return true;
+    }
+    const r = await made({ kind: how, sharp: choice.sharp, ...asked() }), url = URL.createObjectURL(await r.blob());
+    const name = decodeURIComponent(r.headers.get("content-disposition")?.match(/filename="(.+)"/)?.[1] ?? `board.${how}`);
+    (h("a", { href: url, download: name }) as HTMLAnchorElement).click();
+    setTimeout(() => URL.revokeObjectURL(url), 20_000);
+    return true;
+  } catch (e) {
+    note(how === "copy" && !choice.lines ? "The browser did not take the picture. Save it instead." : (e as Error).message, 7000);
+    return false;
+  }
+}
+
+export async function openExport(first?: What): Promise<void> {
+  if (first) choice.what = first;
+  const shot = h("div", { class: "shot" }), body = h("div", { class: "way" }), img = new Image();
+  img.alt = "What you get";
+  shot.append(img);
+  let size: [number, number] | null = null, turn = 0;
+  const show = async () => {
+    const n = ++turn;
+    shot.classList.toggle("bare", !choice.ground && choice.how !== "pdf");
+    shot.classList.add("waits");
+    const r = await made({ kind: "png", sharp: 1, most: 760, ...asked(), all: false, ...(choice.how === "pdf" ? { paper: true, ground: true } : {}) }).catch(() => null), b = await r?.blob();
+    if (n !== turn) return;
+    shot.classList.remove("waits");
+    shot.hidden = !b;
+    if (!b) return;
+    URL.revokeObjectURL(img.src);
+    img.src = URL.createObjectURL(b);
+    size = r!.headers.get("x-size")!.split(" ").map(Number) as [number, number];
+    draw();
+  };
+  const ways = <T,>(label: string, list: [T, string][], now: T, pick: (v: T) => void) =>
+    h("div", { class: "ways", role: "group", "aria-label": label }, ...list.map(([v, name]) => h("button", { "aria-pressed": String(v === now), on: () => { pick(v); remember(); draw(); void show(); } }, name)));
+  const points = (sharp: number) => {
+    const k = size && Math.min(sharp, MOST / Math.max(...size));
+    return k ? `${Math.round(size![0] * k).toLocaleString("en")} by ${Math.round(size![1] * k).toLocaleString("en")} pixels` : "";
+  };
+  const go = h("button", { class: "yes", on: async () => {
+    const busy = choice.how === "png" && choice.sharp > 2;
+    go.textContent = busy ? "Drawing" : "One moment";
+    (go as HTMLButtonElement).disabled = true;
+    if (await takeOut()) close();
+    else (go as HTMLButtonElement).disabled = false, draw();
+  } }) as HTMLButtonElement;
+  function draw(): void {
+    const whats: [What, string][] = [["page", "This page"], ...(selection.size ? [["chosen", "What is chosen"] as [What, string]] : []), ...(pages > 1 ? [["all", `All ${pages} pages`] as [What, string]] : [])];
+    body.replaceChildren(...[
+      whats.length > 1 && ways("What", whats, what(), (v) => { choice.what = v; if (v === "all") choice.how = "pdf"; }),
+      ways<How>("How", what() === "all" ? [["pdf", "PDF"]] : [["png", "PNG"], ["pdf", "PDF"], ["svg", "SVG"], ["copy", "Copy"]], choice.how, (v) => (choice.how = v)),
+      choice.how === "png" && ways<Choice["sharp"]>("How sharp", [[2, "Normal"], [4, "Large"], [8, "Print"]], choice.sharp, (v) => (choice.sharp = v)),
+      choice.how === "copy" && ways("Copied as", [[false, "A picture"], [true, "Lines"]], choice.lines, (v) => (choice.lines = v)),
+      h("p", { class: "hint" }, choice.how === "png" ? points(choice.sharp) || "for chats, slides and mail" : choice.how === "pdf" ? "on white, sharp in print, words can be selected" : choice.how === "svg" ? "for drawing programs and the web, sharp at any size" : choice.lines ? "what notes and agents can read" : points(2) || "for chats, slides and mail"),
+      (choice.how === "png" || choice.how === "svg" || choice.how === "copy" && !choice.lines) && h("button", { class: "row", "aria-pressed": String(choice.ground), on: () => { choice.ground = !choice.ground; remember(); draw(); void show(); } }, "With the background"),
+    ].filter((e) => e !== false));
+    if (!go.disabled) go.textContent = choice.how === "copy" ? "Copy" : "Save";
+  }
+  draw();
+  pop($("#export"), [h("h2", {}, "Export"), shot, body, h("div", { class: "foot wide" }, go)]);
+  if ($("#pop").hidden) return;
+  go.focus({ preventScroll: true });
+  void show();
+  const r = await api("/list").catch(() => null), all = r?.ok ? await r.json() : null, now = all?.projects.find((p: { here: boolean }) => p.here)?.pages.filter((p: { items: number }) => p.items).length ?? 1;
+  if (now !== pages) pages = now, draw();
+}
+$("#export").append(icon(LINES.export), h("span", {}, "Export"));
+$("#export").onclick = () => (app.linked ? void openExport() : note("Not connected to the board program."));

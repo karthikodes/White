@@ -26,12 +26,24 @@ struct Agent {
     /// How long the client lets a call take, if somebody said so.
     wait: Option<f64>,
     more: Vec<String>,
+    /// White itself called this agent for one message. Then it does not start a White, and has fewer tools.
+    called: Option<Called>,
     page: Arc<Mutex<Option<String>>>,
     here: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
-pub async fn serve(home: Home, start: Start, wait: Option<f64>, more: Vec<String>) -> Result<(), String> {
-    let agent = Agent { home, key: format!("mcp:{}", &door::secret()[..16]), start, wait, more, page: Arc::default(), here: Arc::default() };
+#[derive(Clone, Copy)]
+struct Called {
+    map: bool,
+}
+
+pub async fn serve(home: Home, start: Start, wait: Option<f64>, more: Vec<String>, called: Option<String>) -> Result<(), String> {
+    // "ask-3f2a/page", and "/map" behind it if the board is about a folder.
+    let words: Vec<&str> = called.iter().flat_map(|c| c.split('/')).collect();
+    let key = words.first().map_or_else(|| format!("mcp:{}", &door::secret()[..16]), |k| format!("mcp:{k}"));
+    let page = Arc::new(Mutex::new(words.get(1).map(|p| p.to_string())));
+    let called = called.as_ref().map(|_| Called { map: words.get(2) == Some(&"map") });
+    let agent = Agent { home, key, start, wait, more, called, page, here: Arc::default() };
     let running = agent.clone().serve((tokio::io::stdin(), tokio::io::stdout())).await.map_err(|e| e.to_string())?;
     let _ = running.waiting().await;
     if let Some(r) = door::running(&agent.home) {
@@ -45,7 +57,10 @@ impl Agent {
     /// One call to the running White. If White is not there or goes away in the middle, it is started and asked again.
     async fn pass_on(&self, name: &str, client: &str, tool: &str, args: &Value) -> Result<CallToolResult, String> {
         for round in 0.. {
-            let r = door::reach(&self.home, None, &self.more).await?;
+            let r = match self.called {
+                Some(_) => door::running(&self.home).ok_or(format!("{} was closed.", crate::name::NAME))?,
+                None => door::reach(&self.home, None, &self.more).await?,
+            };
             let body = json!({
                 "key": self.key, "name": name, "client": client, "tool": tool, "args": args, "page": *self.page.lock().unwrap_or_else(|e| e.into_inner()),
                 "folder": self.start.folder, "project": self.start.project, "file": self.start.file,
@@ -88,7 +103,11 @@ impl ServerHandler for Agent {
     }
 
     async fn list_tools(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(tools::list()))
+        let mut all = tools::list();
+        if let Some(c) = self.called {
+            all.retain(|t| t.name != "wait" && (c.map || t.name != "map"));
+        }
+        Ok(ListToolsResult::with_all_items(all))
     }
 
     async fn call_tool(&self, request: CallToolRequestParams, ctx: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {

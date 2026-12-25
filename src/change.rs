@@ -158,6 +158,14 @@ fn find(items: &HashMap<String, String>, name: &str) -> Result<String, String> {
     if let [one] = same[..] {
         return Ok(one.clone());
     }
+    // A file goes by its whole name, and by its name without the end.
+    let bare = |t: &str| t.rsplit_once('.').filter(|(n, e)| !n.is_empty() && e.len() <= 8 && e.chars().all(|c| c.is_ascii_alphanumeric())).map(|(n, _)| n.to_string());
+    if same.is_empty() {
+        let near: Vec<&String> = items.iter().filter(|(_, t)| { let t = t.to_lowercase(); bare(&t).is_some_and(|b| b == low) || bare(&low).is_some_and(|b| b == t) }).map(|i| i.0).collect();
+        if let [one] = near[..] {
+            return Ok(one.clone());
+        }
+    }
     if same.len() > 1 {
         let mut ids: Vec<&str> = same.iter().map(|s| s.as_str()).collect();
         ids.sort();
@@ -174,7 +182,7 @@ fn find(items: &HashMap<String, String>, name: &str) -> Result<String, String> {
 
 /// The same on a board: an id, or the words of one item.
 pub fn find_on(board: &Board, name: &str) -> Result<String, String> {
-    let names = board.items.values().map(|i| (i.id.clone(), if i.is_solid() { i.text.clone() } else { String::new() })).collect();
+    let names = board.items.values().map(|i| (i.id.clone(), if i.is_solid() { crate::chalk::called(i).to_string() } else { String::new() })).collect();
     find(&names, name)
 }
 

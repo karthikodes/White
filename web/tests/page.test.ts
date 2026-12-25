@@ -217,7 +217,7 @@ test("pictures of the board can be saved", async () => {
   for (const part of ["Café &lt;Queue&gt;", "&amp;", "日本", "@font-face"]) assert.ok(svg.includes(part), part);
   const [file] = await Promise.all([
     p.waitForEvent("download"),
-    p.click("#export").then(() => p.click('.row:has-text("PNG")')),
+    p.click("#export").then(() => p.click("#pop .yes")),
   ]);
   const png = readFileSync((await file.path())!);
   assert.equal(png.subarray(1, 4).toString(), "PNG");

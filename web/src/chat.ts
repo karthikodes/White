@@ -1,7 +1,8 @@
 // Writing to the agent, what it answers, and what it is doing. Everything here opens above the dock.
 import { isOpen, type Item } from "./look.ts";
 import { canvas, overlay } from "./draw.ts";
-import { $, copyRow, h, icon, narrow, note, pop } from "./dom.ts";
+import { asking, called, chooseWho, soLong, stopButton } from "./ask.ts";
+import { $, copyRow, h, close, icon, narrow, note, pop } from "./dom.ts";
 import { ART, LINES } from "./icons.ts";
 import { extraKeys, pick, pointing, tool } from "./input.ts";
 import { forget, lastStep as stepBefore, pointed, showBefore } from "./more.ts";
@@ -45,7 +46,7 @@ function connectPop(by: HTMLElement): void {
   const quoted = /^[\w/.:-]+$/.test(app.program) ? app.program : `"${app.program}"`, hello = "Look at the whiteboard, then wait for me there.";
   const then = () => [h("p", {}, h("b", {}, "2. "), "Start it and say:"), copyRow(hello)];
   const ways: Record<string, () => HTMLElement[]> = {
-    "Claude Code": () => [h("p", {}, h("b", {}, "1. "), "Once, in a terminal:"), copyRow(`claude mcp add -s user ${SERVER} -- ${quoted} mcp`), ...then()],
+    "Claude Code": () => [h("p", {}, h("b", {}, "1. "), "Once, in a terminal. It asks before it adds anything:"), copyRow(`${quoted} connect`), ...then()],
     Codex: () => [h("p", {}, h("b", {}, "1. "), "Once, into ~/.codex/config.toml:"), copyRow(`[mcp_servers.${SERVER}]\ncommand = ${JSON.stringify(app.program)}\nargs = ["mcp", "--wait", "3500"]\ntool_timeout_sec = 3600`), ...then()],
     Others: () => [h("p", {}, "One that speaks MCP starts this program:"), copyRow(`${quoted} mcp`), h("p", {}, "One that only has a terminal reads and draws with:"), copyRow(`${quoted} look`), copyRow(`${quoted} draw`)],
   };
@@ -55,7 +56,8 @@ function connectPop(by: HTMLElement): void {
     body.replaceChildren(...ways[name]!());
   };
   show("Claude Code");
-  pop(by, [h("h2", {}, "Connect an agent"), tabs, body], "above");
+  const other = called.name && h("p", { class: "soft" }, `When nobody listens, ${called.name} is called. `, h("button", { type: "button", class: "turn", on: () => (close(), chat.open(true), void chooseWho()) }, "Change"));
+  pop(by, [h("h2", {}, "Connect an agent"), tabs, body, ...(other ? [other] : [])], "above");
 }
 export const connectHelp = () => connectPop($("#ask"));
 
@@ -106,7 +108,7 @@ function questions(): string[] {
   const ids = overlay.pointed.length ? overlay.pointed : [...selection], list = ids.map((id) => items.get(id)).filter((i): i is Item => !!i);
   if (list.length > 1) return ASK.many!;
   if (list[0]) return ASK[list[0].meaning ?? ""] ?? ASK[list[0].kind] ?? ASK.one!;
-  if (isEmpty()) return ASK.empty!;
+  if (isEmpty()) return here() ? ASK.empty! : ASK.empty!.slice(0, 1);
   const open = [...items.values()].filter((i) => isOpen(i) && (i.meaning === "question" || i.meaning === "decision")).length;
   return open > 1 ? ["Which question first?", ...ASK.board!.slice(0, 3)] : ASK.board!;
 }
@@ -114,7 +116,7 @@ let readyKey = "";
 function drawReady(): void {
   const last = app.lines.findLast((l) => !l.step);
   // Answers the agent offers come before questions of ours.
-  const list = !chat.isOpen || input.value || form.dataset.voice || last?.choices.length ? [] : here() ? questions() : ["connect"];
+  const list = !chat.isOpen || input.value || form.dataset.voice || last?.choices.length || asking() || called.since ? [] : here() || called.id ? questions() : ["connect"];
   const key = list.join("|");
   if (key === readyKey) return;
   readyKey = key;
@@ -161,10 +163,10 @@ function drawLines(): void {
   }
   count = app.lines.length;
   const l = newest && newest.until > now && (newest.line.agent || !newest.line.heard) ? newest.line : null;
-  const list = chat.isOpen ? app.lines.slice(-120) : l && !isDrawing() ? [l] : [];
+  const list = asking() ? [] : chat.isOpen ? app.lines.slice(-120) : l && !isDrawing() ? [l] : [];
   lines.hidden = !list.length;
   const last = app.lines.findLast((x) => !x.step);
-  const key = JSON.stringify([list.map((x) => [x.n, x.heard, x.undone]), last?.n, !!here(), stepBefore.step]);
+  const key = JSON.stringify([list.map((x) => [x.n, x.heard, x.undone, x.text]), last?.n, !!here(), stepBefore.step]);
   if (key === linesKey) return agentLine();
   linesKey = key;
   lines.replaceChildren(...list.map((x) => (x.step ? stepRow(x) : sayRow(x, x === last))));
@@ -174,7 +176,7 @@ function drawLines(): void {
 function sayRow(l: Line, last: boolean): HTMLElement {
   const p = h("p", {}, h("b", { class: l.agent ? "a" : "" }, l.who), l.text);
   if (l.shown) p.append(h("small", {}, `about ${l.shown}`));
-  if (!l.agent && !l.heard) p.append(h("small", {}, here() ? "not read yet" : "waits for an agent"));
+  if (!l.agent && !l.heard) p.append(h("small", {}, here() || called.since ? "not read yet" : "waits for an agent"));
   if (last && l.choices.length) {
     return h("div", {}, p, h("div", { class: "choices" }, ...l.choices.map((c) => h("button", { type: "button", on: () => send({ t: "say", text: c }) }, c))));
   }
@@ -208,15 +210,16 @@ export function rememberStep(step: number, ids: string[]): void {
 }
 
 function agentLine(): void {
-  const a = here(), away = a ? undefined : app.elsewhere[0], light = $("#agent");
+  // One that was called comes before others who did something lately.
+  const a = (called.since ? app.agents.find((x) => x.name === called.name) : undefined) ?? here(), away = a || called.id ? undefined : app.elsewhere[0], light = $("#agent");
   light.className = a ? `here ${a.mood}` : "";
   $("#ask").title = a ? `${a.name} is ${a.mood === "listening" ? "listening" : a.mood === "working" ? "working" : "connected"}` : "No agent connected yet";
   $("#send").hidden = !input.value.trim();
-  input.placeholder = a ? `Write to ${a.name}` : away ? (narrow() ? `Write to ${away.name}` : `Write to ${away.name}, and it comes here`) : narrow() ? "Write here" : "Write here. An agent reads it when it comes";
+  input.placeholder = a || called.name ? `Write to ${a?.name ?? called.name}` : away ? (narrow() ? `Write to ${away.name}` : `Write to ${away.name}, and it comes here`) : narrow() ? "Write here" : "Write here. An agent reads it when it comes";
   drawReady();
-  const doing = $("#doing"), now = performance.now(), drawing = isDrawing(now);
+  const doing = $("#doing"), now = performance.now(), drawing = isDrawing(now) && (!called.since || pointer.name === called.name);
   // An agent that said nothing for a while has stopped, or its program was closed.
-  const works = !!a && a.mood === "working" && now - agentNews.at < 120_000;
+  const works = !!a && a.mood === "working" && now - agentNews.at < 120_000 || !!called.since;
   const step = !chat.isOpen && lastStep && lastStep.until > now ? lastStep.line : null;
   doing.hidden = !drawing && !works && !step && !away;
   if (doing.hidden) return;
@@ -230,11 +233,11 @@ function agentLine(): void {
       h("button", { type: "button", class: "turn", on: () => void post("/bring", { agent: away.key }).catch((e) => note(e.message)) }, narrow() ? "Bring here" : "Bring it here"));
   }
   doing.classList.toggle("still", !drawing && !works);
-  const words = drawing ? `${pointer.name}: ${pointer.doing}` : works ? `${a!.name}: ${a!.doing || "Working"}` : `${step!.who}: ${step!.text}`;
-  const key = `${words}|${step?.step}|${step?.undone}|${stepBefore.step}`;
-  if (doing.dataset.key === key) return;
+  const words = drawing ? `${pointer.name}: ${pointer.doing}` : works ? `${a?.name ?? called.name}: ${a?.doing || "Working"}` : `${step!.who}: ${step!.text}`;
+  const key = `${words}|${!!called.since}|${step?.step}|${step?.undone}|${stepBefore.step}`;
+  if (doing.dataset.key !== key) doing.replaceChildren(h("i"), h("span", {}, words), h("em"), ...(called.since ? [stopButton()] : []), ...(step ? [beforeButton(step), turnButton(step)].filter((b) => b !== null) : []));
   doing.dataset.key = key;
-  doing.replaceChildren(h("i"), h("span", {}, words), ...(step ? [beforeButton(step), turnButton(step)].filter((b) => b !== null) : []));
+  doing.querySelector("em")!.textContent = soLong();
 }
 
 // The agent's pointer

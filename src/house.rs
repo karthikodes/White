@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
@@ -25,8 +25,16 @@ const UNNAMED: &str = "New board";
 /// The program ends when nobody has used it for so long.
 fn idle() -> Duration {
     // Shorter for the test that waits for it.
-    let short = std::env::var(format!("{}_IDLE", crate::name::NAME.to_uppercase())).ok().and_then(|s| s.parse().ok());
-    Duration::from_secs(short.unwrap_or(30 * 60))
+    seconds("IDLE", 30 * 60)
+}
+/// A board that nobody has open is let go of after this.
+fn rest() -> Duration {
+    seconds("REST", 10 * 60)
+}
+/// The tests cannot wait that long.
+fn seconds(what: &str, usual: u64) -> Duration {
+    let short = std::env::var(format!("{}_{what}", crate::name::NAME.to_uppercase())).ok().and_then(|s| s.parse().ok());
+    Duration::from_secs(short.unwrap_or(usual))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +124,8 @@ struct Inner {
     tickets: Tickets,
     cards: HashMap<PathBuf, (Option<(SystemTime, u64)>, Card)>,
     elsewhere: Value,
+    /// Boards that nobody has open, since when, and how far they were changed then.
+    alone: HashMap<String, (Instant, u64)>,
 }
 
 pub struct House {
@@ -127,6 +137,9 @@ pub struct House {
     pub for_newer: AtomicBool,
     busy: AtomicUsize,
     used: Mutex<Instant>,
+    /// Agents that White itself calls to a board.
+    pub asks: crate::ask::Asks,
+    port: AtomicU16,
 }
 
 /// Counts as use for as long as it lives.
@@ -176,6 +189,8 @@ impl House {
             for_newer: AtomicBool::new(false),
             busy: AtomicUsize::new(0),
             used: Mutex::new(Instant::now()),
+            asks: Default::default(),
+            port: AtomicU16::new(0),
         })
     }
 
@@ -442,6 +457,10 @@ impl House {
             let project = self.project_of(&near);
             let new = args.get("new").is_some_and(|v| v == &json!(true) || v == &json!("true"));
             match self.named(&project, name) {
+                // Called from one board, it stays among the pages of that project.
+                Ok(h) if crate::ask::is_called(&who.key) && !self.project_of(&h).same_place(&project) => {
+                    return Err(format!("\"{name}\" is in another project. You were called to this one."));
+                }
                 Ok(h) => h,
                 Err(_) if new => self.new_page(&project, name)?,
                 Err(e) => return Err(e),
@@ -541,10 +560,28 @@ impl House {
             return;
         }
         let hubs: Vec<Arc<Hub>> = self.inner().hubs.values().filter(|h| h.id != hub.id && !h.is_retired()).cloned().collect();
-        let near = hubs.iter().filter_map(|h| h.best_agent()).max_by_key(|a| a.1);
+        // One that White called works on what it was called for. And if it can call one, only somebody who listens comes over.
+        let chosen = crate::ask::is_chosen(self);
+        let near = hubs.iter().filter_map(|h| h.best_agent()).filter(|a| !crate::ask::is_called(&a.0) && (a.1.0 || !chosen)).max_by_key(|a| a.1);
         if let Some((key, _)) = near {
             let _ = self.bring(&key, &hub.id);
         }
+    }
+    /// An agent belongs to a page before it has said a word.
+    pub fn binds(&self, key: &str, page: &str) {
+        self.inner().bound.insert(key.into(), page.into());
+    }
+    /// The folder with the work that a board is about, if it is about one.
+    pub fn about(&self, hub: &Hub) -> Option<PathBuf> {
+        let file = hub.file();
+        let own = file.parent().filter(|p| p.file_name().is_some_and(|n| n == INSIDE)).and_then(Path::parent);
+        hub.about.get().cloned().or(own.map(Path::to_path_buf))
+    }
+    pub fn listens_on(&self, port: u16) {
+        self.port.store(port, Ordering::Relaxed);
+    }
+    pub fn port(&self) -> u16 {
+        self.port.load(Ordering::Relaxed)
     }
     pub fn agent_gone(&self, key: &str) {
         let page = self.inner().bound.remove(key);
@@ -587,7 +624,7 @@ impl House {
                 let changed = store::stamp(f).and_then(|s| s.0.duration_since(UNIX_EPOCH).ok()).map_or(now().0, |d| d.as_secs());
                 if let Some(h) = inner.hubs.values().find(|h| h.file() == *f && !h.is_retired()) {
                     let s = h.state();
-                    return Card { changed, ..card(&h.id, &s.title, &s.board) };
+                    return Card { changed, ..card(&h.id, &s.title, &s.board, &store::files_of(f)) };
                 }
                 let stamp = store::stamp(f);
                 if let Some((_, c)) = inner.cards.get(f).filter(|(s, _)| *s == stamp) {
@@ -599,7 +636,7 @@ impl House {
                         let id = Self::identify(inner, f, &id);
                         inner.files.insert(id.clone(), f.clone());
                         let title = if title.is_empty() { crate::hub::title_from(f) } else { title };
-                        Card { changed, ..card(&id, &title, &board) }
+                        Card { changed, ..card(&id, &title, &board, &store::files_of(f)) }
                     }
                     Err(e) => Card { title: crate::hub::title_from(f), trouble: Some(store::why(&text, &e)), changed, ..Default::default() },
                 };
@@ -631,7 +668,7 @@ impl House {
                 for (item, text, what) in &c.words {
                     let low = text.to_lowercase();
                     if found.len() < 40 && words.iter().all(|w| low.contains(w)) {
-                        found.push(json!({ "page": c.id, "title": c.title, "item": item, "text": crate::change::short(text, 140), "what": what }));
+                        found.push(json!({ "page": c.id, "title": c.title, "item": item, "text": near(text, &words), "what": what }));
                     }
                 }
             }
@@ -646,7 +683,13 @@ impl House {
                 .collect();
             projects.push(json!({ "id": p.id(), "name": p.name(), "folder": p.path.display().to_string(), "here": is_here, "pages": pages }));
         }
-        json!({ "page": here.id, "projects": projects, "found": found, "trash": home::trash(&self.home).len(), "now": now().0 })
+        let trash = home::trash(&self.home);
+        json!({ "page": here.id, "projects": projects, "found": found, "trash": trash.len(), "trashSize": trash.iter().filter_map(|t| t["size"].as_u64()).sum::<u64>(), "now": now().0 })
+    }
+    /// The pages beside this one and itself, by name.
+    pub fn pages_of(&self, hub: &Hub) -> Vec<String> {
+        let project = self.project_of(hub);
+        self.cards(&mut self.inner(), &project).into_iter().filter(|c| c.trouble.is_none()).map(|c| c.id).collect()
     }
     pub fn project(&self, id: &str) -> Option<Project> {
         self.projects(&self.inner()).into_iter().find(|p| p.id() == id)
@@ -683,6 +726,22 @@ impl House {
         let next = self.page_of(&project).map_or_else(|| self.last(), Ok)?;
         Ok((name, next))
     }
+    /// Removes these from the trash for good, with their earlier versions. Only those that the person was shown: what came in
+    /// meanwhile stays. Returns how many went.
+    pub fn empty_trash(&self, names: &[String]) -> Result<usize, String> {
+        let mut gone = 0;
+        for t in home::trash(&self.home).iter().filter(|t| names.iter().any(|n| t["name"] == **n)) {
+            home::remove_for_good(&self.home, t)?;
+            gone += 1;
+            // Another copy of the page may still be there, and its versions are the same ones.
+            let id = t["id"].as_str().unwrap_or("");
+            let left = home::trash(&self.home).iter().any(|o| o["id"] == id);
+            if store::is_page_id(id) && !left && !self.inner().files.contains_key(id) {
+                let _ = std::fs::remove_dir_all(self.home.page(id));
+            }
+        }
+        Ok(gone)
+    }
     pub fn from_trash(self: &Arc<Self>, name: &str) -> Result<Arc<Hub>, String> {
         let file = home::from_trash(&self.home, name)?;
         self.open_file(&file)
@@ -706,7 +765,37 @@ impl House {
                 self.name_after_title(h);
             }
         }
+        drop(hubs);
+        self.let_go();
         self.tell_elsewhere();
+    }
+
+    pub fn open_hubs(&self) -> Vec<Arc<Hub>> {
+        self.inner().hubs.values().filter(|h| !h.is_retired()).cloned().collect()
+    }
+    /// How many boards are in memory.
+    pub fn open_boards(&self) -> usize {
+        self.inner().hubs.len()
+    }
+    /// Closes boards that no person and no agent has had open for a while, so that a long day does not fill the memory.
+    fn let_go(&self) {
+        let mut inner = self.inner();
+        let ids: Vec<String> = inner.hubs.keys().cloned().collect();
+        for id in ids {
+            let hub = &inner.hubs[&id];
+            // Whoever is about to do something with it holds on to it as well. One hand is ours, one is its own for saving.
+            let used = Arc::strong_count(hub) > 2 || hub.tabs() > 0 || inner.bound.values().any(|p| *p == id) || !hub.file().is_file();
+            let changes = hub.changes();
+            if used || inner.alone.get(&id).is_some_and(|a| a.1 != changes) {
+                inner.alone.remove(&id);
+                continue;
+            }
+            let since = inner.alone.entry(id.clone()).or_insert((Instant::now(), changes)).0;
+            if since.elapsed() >= rest() && inner.hubs[&id].rest() {
+                inner.hubs.remove(&id);
+                inner.alone.remove(&id);
+            }
+        }
     }
 
     /// Files that White named itself follow the title, so one finds them again. Others keep their names.
@@ -757,6 +846,7 @@ impl House {
 
     /// Saves everything for the end of the program. Returns what could not be saved.
     pub fn close(&self) -> Vec<String> {
+        self.asks.stop_all();
         let hubs: Vec<Arc<Hub>> = self.inner().hubs.values().filter(|h| !h.is_retired()).cloned().collect();
         for h in &hubs {
             h.save();
@@ -767,14 +857,29 @@ impl House {
     }
 }
 
-fn card(id: &str, title: &str, board: &Board) -> Card {
+/// The part of a text where the first of these words stands.
+fn near(text: &str, words: &[String]) -> String {
+    let low: Vec<char> = text.to_lowercase().chars().collect();
+    let first = words.first().map(|w| w.chars().collect::<Vec<_>>()).unwrap_or_default();
+    let at = low.windows(first.len().max(1)).position(|w| w == first.as_slice()).unwrap_or(0);
+    if at < 90 {
+        return crate::change::short(text, 140);
+    }
+    let from = text.char_indices().nth(at - 50).map_or(0, |(k, _)| k);
+    let from = from + text[from..].find(char::is_whitespace).map_or(0, |k| k + 1);
+    format!("...{}", crate::change::short(text[from..].trim(), 140))
+}
+
+fn card(id: &str, title: &str, board: &Board, files: &Path) -> Card {
     let said = |i: &crate::model::Item| i.meaning.map_or(i.kind.word(), |m| m.word()).to_string();
+    // What is written on the pages of a PDF, and in files behind a box.
+    let read = board.solids().filter(|i| !i.src.is_empty()).filter_map(|i| Some((i.id.clone(), crate::files::words(files, &i.src)?, if i.kind == Kind::Image { "PDF page" } else { "file" }.to_string())));
     Card {
         id: id.into(),
         title: title.into(),
         items: board.solids().count(),
         open: board.items.values().filter(|i| i.is_open()).count(),
-        words: board.in_order().iter().filter(|i| !i.text.is_empty()).map(|i| (i.id.clone(), i.text.clone(), said(i))).collect(),
+        words: board.in_order().iter().filter(|i| !i.text.is_empty()).map(|i| (i.id.clone(), i.text.clone(), said(i))).chain(read).collect(),
         mini: mini(board),
         ..Default::default()
     }

@@ -190,6 +190,7 @@ pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, ch
                 let inner = Rect::around(things.clone().map(|t| Thing(&t.id, None)).chain(ends).filter_map(|t| all.places.get(&t))).unwrap();
                 next.push((Some(&i.id), out.x + (out.w - inner.w) / 2.0 - inner.x, out.y + BAND - inner.y));
                 view.open.insert(i.id.clone());
+                view.board.walls.insert(i.id.clone());
             }
             view.board.items.insert(i.id.clone(), out);
         }

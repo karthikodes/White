@@ -1,5 +1,7 @@
 // One key to find an item by its words, or to do something by its name.
 import { SHAPES, type Item, type Rect } from "./look.ts";
+import { about } from "./files.ts";
+import { fileOf, isPdf } from "./sharp.ts";
 import { fit, takeView } from "./motion.ts";
 import { app, boundsOf, items, select } from "./state.ts";
 
@@ -16,7 +18,7 @@ export const actions: Action[] = [];
 
 const dialog = document.querySelector<HTMLDialogElement>("#find")!;
 const field = dialog.querySelector("input")!, list = dialog.querySelector("ul")!;
-let hay: { i: Item; words: string; more: string }[] = [];
+let hay: { i: Item; words: string; more: string; page?: string }[] = [];
 let found: { name: string; hint: string; run: () => void }[] = [];
 let at = 0;
 
@@ -40,11 +42,28 @@ export function search(q: string, most = 9): typeof found {
   if (q) {
     for (const h of hay) {
       const r = rank(h.words, q), m = r < 0 ? rank(h.more, q) : -1;
-      if (r >= 0 || m >= 0) out.push({ r: r >= 0 ? r : 5, long: h.words.length, name: h.i.text.replace(/\s+/g, " "), hint: h.more.split("|")[0]!, run: () => show(h.i) });
+      if (r >= 0 || m >= 0) out.push({ r: r >= 0 ? r : 5, long: h.words.length, name: h.page ? near(h.page, h.words, q) : h.i.text.replace(/\s+/g, " "), hint: h.more.split("|")[0]!, run: () => show(h.i) });
     }
     out.sort((a, b) => a.r - b.r || a.long - b.long);
   }
   return out.slice(0, most);
+}
+/** The part of a page where the words stand. */
+function near(page: string, low: string, q: string): string {
+  const at = Math.max(0, low.indexOf(q.split(/\s+/)[0]!) - 30);
+  return `${at ? "..." : ""}${page.slice(at, at + 110).trim()}`;
+}
+/** What is written on the pages of a PDF is found, too. It is read the first time somebody searches. */
+async function addPages(): Promise<void> {
+  const sheets = [...items.values()].filter((i) => i.kind === "image" && isPdf(i.src));
+  for (const file of new Set(sheets.map((i) => fileOf(i.src)[0]))) {
+    const k = await about(file, true);
+    for (const i of sheets) {
+      const [f, n] = fileOf(i.src), page = f === file ? k?.words?.[n - 1]?.replace(/\s+/g, " ") : "";
+      if (page) hay.push({ i, words: page.toLowerCase(), more: `page ${n} of a PDF|`, page });
+    }
+  }
+  if (sheets.length && dialog.open && field.value) draw();
 }
 function show(i: Item): void {
   const r = boundsOf(i);
@@ -87,6 +106,7 @@ export function openPalette(): void {
     i, words: i.text.toLowerCase().replace(/\s+/g, " "),
     more: `${i.meaning ?? (i.kind === "box" && i.shape !== SHAPES[0] ? (i.shape === "cylinder" ? "database" : i.shape) : i.kind)}${i.done ? ", done" : ""}| ${i.kind}`,
   }));
+  void addPages();
   field.value = "";
   at = 0;
   dialog.showModal();

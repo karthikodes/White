@@ -636,12 +636,12 @@ fn a_new_title_can_be_undone_and_is_told_and_pointing_reaches_the_agent() {
 fn pictures_are_kept_once_by_what_they_are() {
     let folder = std::env::temp_dir().join(format!("board-test-{}-pictures", std::process::id()));
     let png = b"\x89PNG\r\n\x1a\nabc";
-    let a = crate::store::keep_picture(&folder, png).unwrap();
-    assert_eq!(a, crate::store::keep_picture(&folder, png).unwrap());
-    assert!(a.ends_with(".png") && crate::store::keep_picture(&folder, b"<svg onload=x>").is_err());
+    let a = crate::files::keep(&folder, png, "one.png").unwrap().src;
+    assert_eq!(a, crate::files::keep(&folder, png, "two.jpg").unwrap().src);
+    assert!(a.ends_with(".png"));
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
     let mut i = Item::new("p", Kind::Image);
-    for bad in ["../x.png", "a/b.png", ".x.png", ""] {
+    for bad in ["../x.png", "a/b.png", ".x.png", "", "x.pdf#../y", "x.pdf#1#2"] {
         assert!(i.set("src", &json!(bad)).is_err(), "{bad}");
     }
     assert!(i.set("src", &json!(a)).is_ok());
@@ -685,10 +685,10 @@ fn a_box_can_have_a_line_under_its_name_and_goes_by_the_name() {
         assert_eq!(draw(&h, lines).problems, [], "{lines}");
         write(&h.state().board, &Show::default())
     };
-    assert_eq!(draw("API [db]: takes **orders** from the shop\nAPI -> Bank\nLunch at 12:30"), "API: takes **orders** from the shop [db] -> Bank\nLunch at 12:30\n");
-    assert_eq!(draw("API: gives them back"), "API: gives them back [db] -> Bank\nLunch at 12:30\n");
+    assert_eq!(draw("API [db]: takes **orders** from the shop\nAPI -> Bank\nLunch at 12:30"), "API: takes **orders** from the shop [db]\nAPI -> Bank\nLunch at 12:30\n");
+    assert_eq!(draw("API: gives them back"), "API: gives them back [db]\nAPI -> Bank\nLunch at 12:30\n");
     // The line stays when the name changes, and saying nothing about it leaves it alone.
-    assert_eq!(draw("API => Gateway\nGateway -> Shop"), "Gateway: gives them back [db] -> Bank\nGateway -> Shop\nLunch at 12:30\n");
+    assert_eq!(draw("API => Gateway\nGateway -> Shop"), "Gateway: gives them back [db]\nGateway -> Bank\nGateway -> Shop\nLunch at 12:30\n");
     // Prose with a colon in a note is not a name.
     assert!(draw("- Remember: buy milk").contains("- \"Remember: buy milk\""));
     let shown = draw("Shop [heading, hand, left]");
@@ -935,6 +935,19 @@ fn many_arrows_into_closed_boxes_become_one_line() {
 }
 
 #[test]
+fn a_line_under_a_name_comes_back_as_that_also_where_arrows_are() {
+    let h = hub("c-under");
+    draw(&h, "Check stock: before every order [diamond] -> Confirm: Reserve: until noon\nPay\nPay: card or cash\nConfirm -> Pay");
+    let b = h.state().board.clone();
+    assert_eq!((item(&b, "Check stock\nbefore every order").shape, item(&b, "Confirm").text.as_str()), (crate::model::Shape::Diamond, "Confirm"));
+    assert_eq!(text(&b), "Check stock: before every order [diamond]\nCheck stock -> Confirm: Reserve: until noon\nPay: card or cash\nConfirm -> Pay\n");
+    // What `look` says can be sent back, whole or a line of it, and makes nothing new.
+    assert_eq!(draw(&h, &text(&b)).step, 0);
+    assert_eq!(draw(&h, "Check stock -> Confirm: Reserve: until noon").step, 0);
+    assert_eq!(draw(&h, "Check stock: before every order -> Confirm").step, 0);
+}
+
+#[test]
 fn random_boards_with_insides_written_and_read_again_are_the_same() {
     let mut seed = 5u64;
     let mut random = move |n: usize| {
@@ -947,7 +960,8 @@ fn random_boards_with_insides_written_and_read_again_are_the_same() {
         let (mut lines, mut depth) = (String::new(), 0);
         for _ in 0..6 + random(16) {
             let indent = "  ".repeat(depth);
-            match random(6) {
+            match random(7) {
+                6 => lines.push_str(&format!("{indent}{}: {}\n", q(words[random(9)]), ["takes orders", "once a day: at noon", "\"a -> b\""][random(3)])),
                 0 | 1 if depth < 4 => {
                     lines.push_str(&format!("{indent}{}\n{indent}inside {}:\n", q(words[random(9)]), "").replace("inside :", &format!("inside {}:", q(words[random(9)]))));
                     depth += 1;
@@ -1007,4 +1021,30 @@ fn a_person_in_a_box_pastes_branches_and_tidies_there_while_others_are_elsewhere
     let b = h.state().board.clone();
     assert_eq!([lives(&b, "Bank"), lives(&b, "Shop")], ["Shop", "page"], "a box never goes into itself");
     assert!(told(&h).contains("changed \"Shop / Bank\": put it inside Shop"), "{}", told(&h));
+}
+
+#[test]
+fn an_agent_reads_what_a_file_says_and_an_export_shows_its_pages() {
+    let h = hub("files");
+    let files = h.files();
+    let pdf = crate::files::keep(&files, &crate::files::tests::pdf(&["Rent goes up in May", "Signed by both"]), "lease.pdf").unwrap().src;
+    let csv = crate::files::keep(&files, b"What,Price\nApples,3", "prices.csv").unwrap().src;
+    h.person_change(1, 1, &[
+        json!({ "add": { "id": "s", "kind": "section", "text": "lease", "x": 0, "y": 0, "w": 700, "h": 500 } }),
+        json!({ "add": { "id": "p2", "kind": "image", "text": "Page 2", "src": format!("{pdf}#2"), "x": 24, "y": 24, "w": 300, "h": 400 } }),
+        json!({ "add": { "id": "c", "kind": "box", "text": "prices.csv\nTable, 20 bytes", "src": csv, "x": 900, "y": 0, "w": 192, "h": 72 } }),
+    ], None);
+    let hands = crate::tools::Hands { hub: h.clone() };
+    let look = |v: serde_json::Value| hands.look(&crate::tests::claude(), v.as_object().unwrap()).unwrap();
+    let all = look(json!({}));
+    assert!(all.contains("lease:\n  Page 2 [pdf]") && all.contains("prices.csv: Table, 20 bytes [file]"), "{all}");
+    let page = look(json!({ "in": "Page 2" }));
+    assert!(page.contains("Page 2 of the PDF ") && page.contains("Signed by both") && !page.contains("Rent"), "{page}");
+    assert!(look(json!({ "in": "prices.csv" })).contains("Apples,3"));
+    // Sent back as it was read, nothing changes.
+    assert_eq!(draw(&h, "prices.csv: Table, 20 bytes [file]\nlease:\n  Page 2 [pdf]").problems, []);
+    let s = h.state();
+    assert_eq!((s.board.items.len(), s.board.items["c"].kind, s.board.items["p2"].src.ends_with("#2")), (3, Kind::Box, true));
+    let svg = crate::draw::svg(&s.board, None, crate::paint::paint(""), false, &files).svg;
+    assert!(svg.contains("href=\"data:image/png;base64,"));
 }

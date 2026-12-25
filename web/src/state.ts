@@ -83,10 +83,11 @@ export function tell(...names: Events[]): void {
 
 /** Set by agent.ts: hears about an agent's changes, with the items as they were before. */
 export const hooks = {
-  /** Words that were dropped on the board. */
-  words: (_text: string, _at: Point): void => {},
+  toScreen: (at: Point): Point => toScreen(...at),
   agentChange: (_c: Change, _before: Map<string, Item>) => {},
   note: (_text: string) => {},
+  /** News about an AI that is called from the board. */
+  ask: (_m: any): void => {},
   /** Something was just marked as done. */
   done: (_id: string): unknown => 0,
   opened: () => {},
@@ -187,12 +188,11 @@ const stored = (key: string, make: () => string) => {
   }
 };
 export const newId = (start = "") => start + Math.random().toString(36).slice(2, 8).padEnd(6, "0");
-export const me = { key: stored("whiteboard-me", () => newId("p")), name: stored("whiteboard-name", () => "Person") };
+export const me = { conn: 0, key: stored("whiteboard-me", () => newId("p")), name: stored("whiteboard-name", () => "Person") };
 
 /** The run of the program that this tab last heard from. */
 let run = "";
 let socket: WebSocket | null = null;
-let conn = 0;
 let count = 0;
 let waiting: { n: number; ops: Op[]; gesture?: string }[] = [];
 let tries = 0;
@@ -247,7 +247,7 @@ function hear(m: Record<string, any>): void {
       if (m.board !== pageId) return location.reload();
       if (run !== m.run) hooks.newRun();
       run = m.run;
-      conn = m.conn;
+      me.conn = m.conn;
       app.title = m.title;
       app.file = m.file;
       app.program = m.program;
@@ -282,7 +282,7 @@ function hear(m: Record<string, any>): void {
     }
     case "change": {
       const c = m as Change;
-      if (c.origin && c.origin[0] === conn) {
+      if (c.origin && c.origin[0] === me.conn) {
         waiting = waiting.filter((w) => w.n !== c.origin![1]);
         if (!waiting.length) quiet.splice(0).forEach((done) => done());
       }
@@ -290,7 +290,7 @@ function hear(m: Record<string, any>): void {
       for (const w of waiting) {
         for (const op of w.ops) if ("set" in op) for (const k in op.to) busy.add(`${op.set}.${k}`);
       }
-      if (c.origin?.[0] !== conn) hooks.others(c.ops);
+      if (c.origin?.[0] !== me.conn) hooks.others(c.ops);
       const before = new Map<string, Item>();
       if (c.agent || c.turned) {
         for (const op of c.ops) {
@@ -298,7 +298,7 @@ function hear(m: Record<string, any>): void {
           if (i) before.set(id, { ...i });
         }
       }
-      const own = c.origin?.[0] === conn;
+      const own = c.origin?.[0] === me.conn;
       for (const op of c.ops) {
         // The answer to an addition of ours that we have removed again since.
         if (own && "add" in op && !all.has(op.add.id!)) continue;
@@ -315,8 +315,16 @@ function hear(m: Record<string, any>): void {
       tell("items", "select");
       break;
     }
-    case "line":
-      app.lines.push(m.line);
+    case "line": {
+      // What a step says about itself grows with it.
+      const old = app.lines.findLast((l) => l.n === m.line.n);
+      if (old) Object.assign(old, m.line);
+      else app.lines.push(m.line);
+      tell("chat");
+      break;
+    }
+    case "unsaid":
+      app.lines = app.lines.filter((l) => l.step !== m.step);
       tell("chat");
       break;
     case "heard":
@@ -327,6 +335,9 @@ function hear(m: Record<string, any>): void {
       app.agents = m.agents;
       agentNews.at = performance.now();
       tell("agents");
+      break;
+    case "ask":
+      hooks.ask(m);
       break;
     case "elsewhere":
       app.elsewhere = m.agents;

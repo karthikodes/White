@@ -8,7 +8,7 @@ import { BAR, PAD, at as cell, grid, isBars, number, read, rowRect, tint } from 
 import { badgeOf, bodyOf, chipInks, faceOf, full, inLine, inWords, paint, tickInks, wash, type Badge, type Body, type Shadow } from "./paint.ts";
 import { legends } from "./legend.ts";
 import { ARRIVE, GLOW, TICK, arrivals, ease, glows, hasArrived, landing, shownRect, sliding, ticks } from "./motion.ts";
-import { api } from "./key.ts";
+import { isPdf, sharp } from "./sharp.ts";
 import type { Route } from "./route.ts";
 import { allRoutes, app, around, inOrder, items, routesWith, selection, tell, touches, view } from "./state.ts";
 
@@ -476,21 +476,16 @@ function body(kind: Kind, shape: Shape, r: Rect, b: Body, id: string): void {
   c.globalAlpha = alpha;
 }
 
-const pictures = new Map<string, ImageBitmap | null>();
 function picture(i: Item, r: Rect): void {
-  const img = pictures.get(i.src);
-  if (img) return c.drawImage(img, r.x, r.y, r.w, r.h);
-  if (img === undefined) {
-    pictures.set(i.src, null);
-    void api(`/files/${i.src}`).then((a) => (a.ok ? a.blob() : Promise.reject())).then(createImageBitmap).then((b) => {
-      pictures.set(i.src, b);
-      tell("paint");
-    }, () => {});
-  }
-  outline("image", "rounded", r, 1);
-  c.strokeStyle = paint.line;
-  c.lineWidth = 1.5;
-  c.setLineDash([6, 5]);
+  const img = sharp(i.src, r.w * view.zoom * devicePixelRatio), page = isPdf(i.src);
+  if (page) c.fillStyle = "#fff", c.fillRect(r.x, r.y, r.w, r.h);
+  if (img) c.drawImage(img, r.x, r.y, r.w, r.h);
+  if (img && !page) return;
+  // A page is white, so it needs an edge. A picture that is missing shows where it was.
+  outline("image", "rectangle", r, 1);
+  c.strokeStyle = img === false ? paint.line : paint.between;
+  c.lineWidth = img === false ? 1.5 : 1 / view.zoom;
+  if (img === false) c.setLineDash([6, 5]);
   c.stroke();
   c.setLineDash([]);
 }

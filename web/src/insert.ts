@@ -5,7 +5,8 @@ import { ART, LINES } from "./icons.ts";
 import { newTable } from "./cells.ts";
 import { startEditing } from "./edit.ts";
 import { adding, pick, tool } from "./input.ts";
-import { chooseFiles, freeRoom } from "./more.ts";
+import { chooseFiles } from "./files.ts";
+import { freeRoom } from "./more.ts";
 import { arrive } from "./motion.ts";
 import { commit, newId, select, toWorld } from "./state.ts";
 
@@ -31,7 +32,7 @@ function put(i: Item): void {
   startEditing(i.id, { gesture });
 }
 const THINGS: Thing[] = [
-  { name: "File", about: "a picture from this computer", also: "picture image photo pdf document upload", art: ART.picture!, act: () => chooseFiles() },
+  { name: "File", about: "a picture, a PDF, or any other", also: "picture image photo pdf document upload excel word csv", art: ART.picture!, act: () => chooseFiles() },
   { name: "Table", about: "rows and columns, also from a spreadsheet", also: "cells grid spreadsheet excel", art: ART.table!, act: () => sizes() },
   { name: "Section", about: "a frame with a name around things", also: "group frame area", art: ART.section!, act: () => pick("section") },
   { name: "Heading", about: "begins a new part of the board", also: "title words large", art: "M5 4v12M15 4v12M5 10h10", act: () => { pick("text"); tool.size = "l"; tool.changed(); } },

@@ -4,6 +4,8 @@
 //!    short, few corners, not through other items.
 //! 2. Arrows that share a side get their own spot along it and their own lane where they turn, and are
 //!    straightened where possible. Arrows between the same two items run next to each other.
+//!    In a view with opened boxes an arrow crosses the wall of a box it leads out of at one point only, and goes around
+//!    boxes it has nothing to do with, if there is a way.
 //! 3. The words on an arrow go in the middle of its longest part, or where they are clear of everything else.
 
 use crate::look::{lid, title};
@@ -119,9 +121,20 @@ fn tidy(points: &[Point]) -> (Vec<Point>, f64) {
     (out, back)
 }
 
+/// How often a way goes through a wall.
+pub fn crossings(points: &[Point], r: &Rect) -> usize {
+    let inside = |p: Point| p.0 > r.x && p.0 < r.right() && p.1 > r.y && p.1 < r.bottom();
+    let count = points.windows(2).map(|w| match (inside(w[0]), inside(w[1])) {
+        (true, true) => 0,
+        (false, false) => 2 * usize::from(crosses(w[0], w[1], r)),
+        _ => 1,
+    });
+    count.sum()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn best(
-    a: &End, sa: usize, pa: Point, b: &End, sb: usize, pb: Point, bend: Bend, blocks: &[Rect], beat: f64,
+    a: &End, sa: usize, pa: Point, b: &End, sb: usize, pb: Point, bend: Bend, blocks: &[Rect], walls: &[(Rect, usize)], beat: f64,
 ) -> Option<Path> {
     let (da, db) = (DIRS[sa], DIRS[sb]);
     let p = (pa.0, pa.1);
@@ -141,7 +154,7 @@ fn best(
     let (ra, rb) = (&a.rect, &b.rect);
     let (left, right) = (ra.x.min(rb.x) - STUB, ra.right().max(rb.right()) + STUB);
     let (top, bottom) = (ra.y.min(rb.y) - STUB, ra.bottom().max(rb.bottom()) + STUB);
-    let shapes: [[Point; 2]; 9] = [
+    let mut shapes = vec![
         lane,
         [(q1.0, p1.1), (q1.0, p1.1)],
         [(p1.0, q1.1), (p1.0, q1.1)],
@@ -152,6 +165,11 @@ fn best(
         [(p1.0, bottom), (q1.0, bottom)],
         [(p1.0, top), (q1.0, top)],
     ];
+    // Along the wall of an opened box, on either side of it.
+    for (r, _) in walls {
+        shapes.extend([r.x - LANE, r.x + LANE, r.right() - LANE, r.right() + LANE].map(|x| [(x, p1.1), (x, q1.1)]));
+        shapes.extend([r.y - LANE, r.y + LANE, r.bottom() - LANE, r.bottom() + LANE].map(|y| [(p1.0, y), (q1.0, y)]));
+    }
     let own = [ra.grow(-1.0), rb.grow(-1.0)];
     let mut found: Option<Path> = None;
     for s in shapes {
@@ -175,6 +193,9 @@ fn best(
             if points.windows(2).any(|w| crosses(w[0], w[1], r)) {
                 cost += 900.0;
             }
+        }
+        for (r, free) in walls {
+            cost += 900.0 * crossings(&points, r).saturating_sub(*free) as f64;
         }
         if cost < limit {
             found = Some(Path { points, cost });
@@ -221,6 +242,8 @@ struct Plan<'a> {
     /// Runs back along the first arrow between the same sides.
     back: bool,
     blocks: Vec<Rect>,
+    /// Opened boxes nearby, and how often the arrow has to go through the wall.
+    walls: Vec<(Rect, usize)>,
 }
 
 pub fn routes(board: &Board) -> BTreeMap<String, Route> {
@@ -245,6 +268,10 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
             .map(|i| if i.kind == Kind::Section { title(i) } else { i.rect().grow(8.0) })
             .filter(|r| r.touches(&near))
             .collect();
+        let own = |id: &String| Some(id) == arrow.from.as_ref() || Some(id) == arrow.to.as_ref();
+        let within = |r: &Rect, e: &End| r.has(e.rect.cx(), e.rect.cy());
+        let open = board.walls.iter().filter(|id| !own(id)).filter_map(|id| board.get(id)).map(Item::rect).filter(|r| r.touches(&near));
+        let open: Vec<(Rect, usize)> = open.map(|r| (r, usize::from(within(&r, &a) != within(&r, &b)))).collect();
         // A second arrow between the same two items takes the same sides as the first.
         let hangs = |id: &Option<String>, row: &str, e: &End| format!("{}{}", id.as_deref().unwrap_or(""), if e.row { format!("|{}", crate::table::key(row)) } else { String::new() });
         let ends = (hangs(&arrow.from, &arrow.from_row, &a), hangs(&arrow.to, &arrow.to_row, &b));
@@ -258,7 +285,7 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
             let mut cost = f64::INFINITY;
             for &sa in a.sides() {
                 for &sb in b.sides() {
-                    if let Some(path) = best(&a, sa, a.at(sa, 0.0), &b, sb, b.at(sb, 0.0), Bend::default(), &blocks, cost) {
+                    if let Some(path) = best(&a, sa, a.at(sa, 0.0), &b, sb, b.at(sb, 0.0), Bend::default(), &blocks, &open, cost) {
                         cost = path.cost;
                         sides = Some([sa, sb]);
                     }
@@ -267,7 +294,7 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
         }
         let sides = sides.unwrap_or([0, 0]);
         between.insert(ends.clone(), sides);
-        plans.push(Plan { arrow, ends: [ends.0, ends.1], a, b, sides, off: [0.0; 2], nth: [0.0; 2], count: [1.0; 2], back: false, blocks });
+        plans.push(Plan { arrow, ends: [ends.0, ends.1], a, b, sides, off: [0.0; 2], nth: [0.0; 2], count: [1.0; 2], back: false, blocks, walls: open });
     }
 
     // Arrows on the same side of the same item, in the order of where they go.
@@ -353,7 +380,7 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
         let most = (p.count[0] + p.count[1]) / 2.0 - 1.0;
         let lane = (p.nth[0] + p.nth[1]) * way;
         let bend = Bend { at_start: p.back, by: LANE * if p.back { most - lane } else { most + lane } };
-        if let Some(path) = best(&p.a, sa, pa, &p.b, sb, pb, bend, &p.blocks, f64::INFINITY) {
+        if let Some(path) = best(&p.a, sa, pa, &p.b, sb, pb, bend, &p.blocks, &p.walls, f64::INFINITY) {
             out.insert(p.arrow.id.clone(), Route { label: label(&path.points), points: path.points });
         }
     }

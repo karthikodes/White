@@ -8,7 +8,10 @@ import { at as cell } from "./table.ts";
 import { swatch } from "./dock.ts";
 import { listed, mark, restyle, startEditing } from "./edit.ts";
 import { duplicate, isBusy, join, removeChosen, restack, toggleDone, tool } from "./input.ts";
+import { openFile, pagesOf, showAll } from "./files.ts";
 import { copyLines, tidying } from "./more.ts";
+import { isPdf } from "./sharp.ts";
+import { openExport } from "./takeout.ts";
 import { shownRect } from "./motion.ts";
 import { meansNow, sayMeans } from "./legend.ts";
 import { badgeOf, chipInks, faceOf, inLine, paint, tone, wash } from "./paint.ts";
@@ -66,14 +69,17 @@ export function drawBar(anew = false): void {
   const kinds = new Set(list.map((i) => i.kind));
   const shape = common(list, "shape"), color = common(list, "color"), style = common(list, "style"), meaning = common(list, "meaning");
   const heads = common(list, "heads"), done = list.every((i) => i.done);
-  const key = JSON.stringify([[...kinds].sort(), heads, shape, color, style, meaning, common(list, "state"), done, paint.key, list.length === 1 ? list[0]!.id : list.length]);
+  const key = JSON.stringify([[...kinds].sort(), heads, shape, color, style, meaning, common(list, "state"), done, paint.key, list.length === 1 ? list[0]!.id : list.length, pagesOf(list)?.missing]);
   if (key === barKey) return placeBar();
   barKey = key;
   const ids = () => [...selection];
   const side: Side = narrow() ? "above" : "below";
   const dot = h("span", { class: `dot ${style ?? ""}`, style: `--c:${color ? (color === "ink" && only("box") && style === "fill" ? "var(--accent)" : only("arrow", "pen") ? inLine(color) : tone(color)) : `conic-gradient(${["red", "yellow", "green", "blue", "red"].map(tone).join()})`}` });
   const table = list.length === 1 && list[0]!.kind === "table" ? list[0]! : null;
+  const file = list.length === 1 && list[0]!.kind !== "section" ? list[0]!.src && list[0]! : "", pdf = pagesOf(list);
   const parts = [
+    file && (list[0]!.kind === "box" || isPdf(list[0]!.src)) && b("Open", "Open the file (double click)", icon(LINES.open), () => void openFile(file)),
+    pdf && pdf.missing > 0 && b(`All ${pdf.all}`, `Show all ${pdf.all} pages`, icon(LINES.pages), () => void showAll(pdf.section, pdf.file)),
     !only("image") && b("Colour", "Colour and fill", dot, (e) => colorPop(e, side)),
     only("box", "note", "text") && b("Shape", "Shape", icon(kinds.size === 1 && kinds.has("box") && shape ? SHAPE_ICONS[shape] : kinds.has("note") ? LINES.note : LINES.text), (e) => shapePop(e, side)),
     table && b("Row", "This row: colour, more, less", icon(LINES.row), (e) => linePop(e, side, table, "row")),
@@ -227,7 +233,7 @@ function morePop(by: HTMLElement, side: Side): void {
   const one = chosen().length === 1 ? chosen()[0]! : null;
   pop(by, [
     ...(one && one.kind !== "pen" && one.kind !== "image" ? [row(one.kind === "arrow" ? "Write on it" : "Write", () => startEditing(one.id), "Enter")] : []),
-    row("Copy as text", () => void copyLines([...selection]), `${CMD}C`), row("To the front", () => restack(true), "]"), row("To the back", () => restack(false), "["),
+    row("Export this", () => void openExport("chosen")), row("Copy as text", () => void copyLines([...selection]), `${CMD}C`), row("To the front", () => restack(true), "]"), row("To the back", () => restack(false), "["),
     ...(one?.by ? [h("p", { class: "small" }, one.edited_by && one.edited_by !== one.by ? `By ${one.by}, changed by ${one.edited_by}` : `By ${one.by}`)] : []),
   ], side);
 }

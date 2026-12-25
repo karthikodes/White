@@ -33,7 +33,7 @@ const BUILT_IN: &[(&str, &str)] = built_in![
     "project-charter" "roadmap" "raid-log"
     "decision-record" "options-compared" "swot"
     "product-brief" "user-journey" "story-map" "business-idea"
-    "c4-context" "c4-container" "deployment-view"
+    "project-map" "c4-context" "c4-container" "deployment-view"
     "data-platform" "data-model" "data-contract" "data-governance"
     "ai-risk" "ai-system-card" "privacy-impact" "threat-model" "cybersecurity"
     "five-whys" "fishbone" "retrospective"

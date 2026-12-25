@@ -64,6 +64,28 @@ pub struct Drawn {
     /// An agent's step: how the board was before it, and after.
     pub boards: Option<(Board, Board)>,
 }
+impl Drawn {
+    /// The next part of the same drawing. `made` is what the parts before made: changing that is no change to the board.
+    pub fn add(&mut self, d: Drawn, made: &HashSet<String>) {
+        self.items += d.items;
+        self.arrows += d.arrows;
+        self.step = self.step.max(d.step);
+        self.problems.extend(d.problems);
+        self.notes.extend(d.notes);
+        self.names.extend(d.names);
+        let r = &mut self.report;
+        for id in d.report.edited {
+            if !made.contains(&id) && !r.edited.contains(&id) {
+                r.edited.push(id);
+            }
+        }
+        r.added.extend(d.report.added);
+        r.removed.extend(d.report.removed);
+        r.refused.extend(d.report.refused);
+        r.notes.extend(d.report.notes);
+        r.pushed.extend(d.report.pushed);
+    }
+}
 
 /// New things first, a box before what is in it, then changes, so that something can move into a new box or out of one
 /// that goes. Removals of arrows before the items they hang on, and new arrows after what they join.
@@ -224,6 +246,8 @@ pub struct Hub {
     pub about: std::sync::OnceLock<PathBuf>,
     /// It is in the trash. Nothing is saved any more.
     trashed: AtomicBool,
+    /// Nobody has it open. It was saved and let go of, and is read from its file when somebody comes.
+    rests: AtomicBool,
     /// The look the person has chosen last, for pictures.
     pub look: Mutex<String>,
 }
@@ -425,6 +449,7 @@ impl Hub {
             keeper: Mutex::new(keeper),
             id: id.into(),
             trashed: AtomicBool::new(false),
+            rests: AtomicBool::new(false),
             look: Mutex::default(),
         })
     }
@@ -467,6 +492,9 @@ impl Hub {
     pub async fn keep_saving(self: Arc<Self>) {
         loop {
             self.dirty.notified().await;
+            if self.rests.load(Ordering::Relaxed) {
+                return;
+            }
             // At once, so a crash takes as little as possible, and then a few times a second at most.
             let hub = self.clone();
             let _ = tokio::task::spawn_blocking(move || hub.save()).await;
@@ -656,12 +684,32 @@ impl Hub {
         Ok(())
     }
 
+    /// Whether this is a live page of a person on this board.
+    pub fn has_page(&self, conn: u64) -> bool {
+        self.state().pages.contains_key(&conn)
+    }
+
     /// Saves for the last time and lets go of the file.
     pub fn retire(&self) {
         self.save();
         self.trashed.store(true, Ordering::Relaxed);
         self.tell(None, json!({ "t": "gone" }));
         self.wake();
+    }
+    /// Saves for the last time, with what can be undone. False if it could not, and then it stays.
+    pub fn rest(&self) -> bool {
+        self.save();
+        if self.state().trouble.is_some() {
+            return false;
+        }
+        self.keep_history();
+        self.rests.store(true, Ordering::Relaxed);
+        self.dirty.notify_one();
+        true
+    }
+    /// How often it was changed since it was opened.
+    pub fn changes(&self) -> u64 {
+        self.state().seq
     }
     pub fn is_retired(&self) -> bool {
         self.trashed.load(Ordering::Relaxed)
@@ -958,8 +1006,32 @@ impl Hub {
         let known = s.lines.iter().any(|l| l.step == Some(step));
         if who.agent && !known {
             self.add_line(s, who, label, Some(step), vec![]);
+        } else if who.agent && doing.is_empty() {
+            self.count_again(s, step);
         }
         (report, step)
+    }
+
+    /// Further lines have joined a step: what is said about it is about all of it.
+    fn count_again(&self, s: &mut State, id: u64) {
+        let Some(step) = s.step(id) else { return };
+        let mut all = Report::default();
+        for e in step.edits.iter().filter(|e| e.id != TITLE) {
+            match (&e.before, &e.after) {
+                (None, Some(_)) => all.added.push(e.id.clone()),
+                (Some(_), Some(_)) => all.edited.push(e.id.clone()),
+                (Some(_), None) => all.removed.push(e.id.clone()),
+                (None, None) => {}
+            }
+        }
+        let label = summary(&all);
+        if step.label != label {
+            step.label = label.clone();
+            if let Some(l) = s.lines.iter_mut().find(|l| l.step == Some(id)) {
+                l.said.text = label;
+                self.tell(None, json!({ "t": "line", "line": line_wire(l) }));
+            }
+        }
     }
 
     /// Undoes or redoes one step. Fields that were changed by somebody since stay as they are.
@@ -1090,6 +1162,14 @@ impl Hub {
     }
     pub fn select(&self, conn: u64, ids: Vec<String>) {
         self.page(conn, |p| p.selection = ids);
+    }
+    /// An agent's own step, as if it had not been.
+    pub fn take_back(&self, who: &Who, step: u64) {
+        let mut s = self.state();
+        if self.turn(&mut s, who, step, true) {
+            s.lines.retain(|l| l.step != Some(step));
+            self.tell(None, json!({ "t": "unsaid", "step": step }));
+        }
     }
     pub fn rename(&self, conn: u64, name: &str) {
         self.page(conn, |p| if let Some(w) = &mut p.who { w.name = name.into() });
@@ -1275,6 +1355,22 @@ impl Hub {
     }
     pub fn has_agent(&self) -> bool {
         Self::around(&self.state()).next().is_some()
+    }
+    /// Whether somebody hears what is written now: an agent that listens, or one that is at work and hears it with its next
+    /// answer.
+    pub fn is_heard(&self) -> bool {
+        Self::around(&self.state()).any(|a| a.mood == Mood::Listening || a.last.elapsed() < Duration::from_secs(60))
+    }
+    /// Lines that no agent has read, by their number.
+    pub fn unread(&self) -> Vec<u64> {
+        self.state().lines.iter().filter(|l| !l.heard).map(|l| l.n).collect()
+    }
+    pub fn waits_for_answer(&self) -> bool {
+        !self.unread().is_empty()
+    }
+    /// They were read, but nobody could answer.
+    pub fn give_back(&self, lines: &[u64]) {
+        self.state().lines.iter_mut().filter(|l| lines.contains(&l.n)).for_each(|l| l.heard = false);
     }
     pub fn agent_names(&self) -> Vec<String> {
         Self::around(&self.state()).map(|a| a.who.name.clone()).collect()

@@ -135,27 +135,6 @@ pub fn short_hash(bytes: &[u8]) -> String {
     format!("{:016x}", std::hash::Hasher::finish(&h))
 }
 
-/// Keeps a picture in the board's folder under a name made from what is in it, so the same one is kept once.
-/// The bytes decide what kind it is, not what somebody calls it.
-pub fn keep_picture(files: &Path, bytes: &[u8]) -> Result<String, String> {
-    let end = match bytes {
-        [0x89, b'P', b'N', b'G', ..] => "png",
-        [0xFF, 0xD8, 0xFF, ..] => "jpg",
-        [b'G', b'I', b'F', b'8', ..] => "gif",
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
-        _ => return Err("This is not a picture I can show. PNG, JPEG, GIF and WebP work.".into()),
-    };
-    let name = format!("{}.{end}", short_hash(bytes));
-    let path = files.join(&name);
-    if !path.exists() {
-        let fail = |e: io::Error| format!("The picture could not be saved: {e}");
-        std::fs::create_dir_all(files).map_err(fail)?;
-        let temp = files.join(format!(".{name}.tmp-{}", std::process::id()));
-        std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, &path)).map_err(fail)?;
-    }
-    Ok(name)
-}
-
 /// Writes next to the file, makes sure it is on disk, then renames over the old one.
 pub fn replace(path: &Path, text: &str) -> io::Result<Stamp> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("board");

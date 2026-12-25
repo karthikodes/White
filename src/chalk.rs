@@ -171,7 +171,9 @@ fn detail(word: &str) -> Option<Vec<(&'static str, Value)>> {
         "db" | "database" | "cylinder" => return shape(Shape::Cylinder),
         "note" | "sticky" => return Some(vec![("kind", json!("note"))]),
         "text" => return Some(vec![("kind", json!("text"))]),
-        "image" | "picture" => return Some(vec![("kind", json!("image"))]),
+        "image" | "picture" | "pdf" => return Some(vec![("kind", json!("image"))]),
+        // A box with a file behind it. Only the person can bring one in.
+        "file" => return Some(vec![]),
         "section" => return Some(vec![("kind", json!("section"))]),
         "table" => return Some(vec![("kind", json!("table"))]),
         "done" => return Some(vec![("done", json!(true))]),
@@ -461,7 +463,8 @@ pub fn read_line(raw: &str) -> Result<Option<Read>, String> {
             links.push(Link { heads, dashed, back, label, details });
             mentions.push(read_mention(name, &mut notes).map_err(|_| "there is nothing after the arrow".to_string())?);
         } else if split.is_some() {
-            mentions.push(read_mention(part, &mut notes).map_err(|e| if e.starts_with("there are no") { "there is nothing before the arrow".into() } else { e })?);
+            // `API: takes orders -> Queue`: before the first arrow a colon cannot begin the words on it.
+            mentions.push(read_named(part, &mut notes).map_err(|e| if e.starts_with("there are no") { "there is nothing before the arrow".into() } else { e })?);
         }
         match split {
             Some((_, a, after)) => {
@@ -1689,8 +1692,12 @@ fn details_of(i: &Item, by_sign: bool, twice: bool, places: bool, inside: Option
     }
     match i.kind {
         Kind::Box if i.shape != Shape::Rounded => d.push(if i.shape == Shape::Cylinder { "db" } else { i.shape.word() }.into()),
+        Kind::Image if crate::files::is_pdf(&i.src) => d.push("pdf".into()),
         Kind::Text | Kind::Image => d.push(i.kind.word().into()),
         _ => {}
+    }
+    if i.kind == Kind::Box && !i.src.is_empty() {
+        d.push("file".into());
     }
     if let (Some(m), false) = (i.meaning, by_sign) {
         d.push(m.word().into());
@@ -1825,7 +1832,8 @@ impl<'a> Writer<'a> {
             for (k, id) in [from].into_iter().chain(chain.iter().map(|a| a.to.as_deref().unwrap_or(""))).enumerate() {
                 let i = &self.board.items[id];
                 let new = !self.introduced.contains(id) && i.inside.as_deref() == self.at;
-                if new && (k > 0 && sign_of(i).is_some() || self.at.is_some() && self.names.around_has(i)) {
+                // And in a chain the line under a name would be read as words on the arrow, or as part of the name.
+                if new && (k > 0 && sign_of(i).is_some() || i.kind == Kind::Box && i.text.contains('\n') || self.at.is_some() && self.names.around_has(i)) {
                     let alone = self.mention(id);
                     self.out.push_str(&format!("{indent}{alone}\n"));
                 }

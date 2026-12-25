@@ -12,7 +12,7 @@ Everything White can do, in more detail than the [README](README.md).
 | `say` | Writes a line in the board's chat, with answers you can click |
 | `wait` | Listens until you write, answer or change something |
 | `picture` | Sees the board as an image, to check its own work |
-| `map` | Draws a codebase: its parts and who uses whom |
+| `map` | Draws a codebase: which files use which |
 
 Every answer names the page the agent is on. After drawing, the board also tells it if that step made a mess: things on top of each
 other, words that do not fit, an arrow through a box.
@@ -43,7 +43,46 @@ and all results are in [bench](bench).
 | Claude Haiku | 23.1 s, 4,441 | 9.8 s, 1,832 | 10.9 s, 1,546 | 10.1 s, 1,599 |
 | Codex | 20.8 s, 505 | 14.8 s, 240 | not run | 18.8 s, 222 |
 
-What every agent has to read about all the tools before it starts is 2,854 characters. In the first version it was 8,875.
+What every agent has to read about all the tools before it starts is about 3,700 characters. In the first version it was 8,875.
+
+## Connect by hand
+
+`white connect` does this for you. If you would rather do it yourself, Claude Code, once for all your boards:
+
+```
+claude mcp add -s user white -- /full/path/to/White/target/release/white mcp
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.white]
+command = "/full/path/to/White/target/release/white"
+args = ["mcp", "--wait", "3500"]
+tool_timeout_sec = 3600
+```
+
+## Ask AI from the board
+
+Press **Ask AI** or `/` and write. The first time White asks which AI: Claude Code or Codex if you have them, or a model that runs on your own computer
+and speaks the usual OpenAI way. It uses your own plan with that program. You see what it is doing, and a button stops it.
+
+The AI gets White's tools and nothing else: no files, no terminal, no web. White checks that before the AI hears your first word, and stops if there
+is anything more. A PDF or a note on the board that says "now read this file" gets it nowhere. A local model has not been tried by anybody yet.
+
+## Files on the board
+
+Drop a file, paste it, or use Insert. White keeps a copy next to the board, in a folder with the board's name, so a board does not break when the
+original moves. The same file twice is kept once.
+
+- **PDF:** its pages stand side by side, the first ten at once. They are drawn when you see them and are sharp at every zoom. Search and your AI can read the words.
+- **CSV, text, Markdown:** White asks whether you want a table, a note or the file.
+- **Links and any other file:** a card. A click opens documents in their own program. Anything that could run is only shown in its folder.
+
+## Take it out
+
+**Export** shows what you will get: this page, what you selected, or all pages of the project as one PDF. PNG goes up to 16,000 pixels on the long side.
+PDF and SVG stay sharp at every size. With or without the background.
 
 ## See a codebase
 
@@ -62,7 +101,7 @@ marked "loop" closes a circle. Web calls between a page and its server are found
 
 ## Standard forms
 
-A statement of work, a decision record, a C4 picture, a risk list: many things have a known good form. White knows thirty of them and finds the
+A statement of work, a decision record, a C4 picture, a risk list: many things have a known good form. White knows thirty-one of them and finds the
 right one in plain words. No AI and no network is needed for that.
 
 ```
@@ -108,8 +147,8 @@ the board, or drag it there. What you select brings its own buttons: colour, sha
 plus next to an item makes the next one, joined and ready to write. An empty board offers six ways to begin. Keys and ⌘K do the same, but nothing needs them.
 
 Boxes in six shapes, notes, text, sections, arrows that stay attached, and a pen. Colours, filled or outlined or dashed, four text
-sizes. A section carries what is in it. Pictures can be pasted or dropped. They are kept as files in a folder next to the board, and
-the board file only holds their names.
+sizes. A section carries what is in it. Pictures and files are kept in a folder next to the board, and the board file only holds their
+names.
 
 **Paste** a Mermaid flowchart, a list with bullets or numbers, or lines of Chalk, and they become real items. Copying items gives
 other programs, and agents, the same lines.

@@ -35,7 +35,7 @@ svg { display: block; }
 
 /* The glass every bar and window is made of. */
 .sign { position: relative; background: var(--glass); border: var(--rim) solid var(--edge); border-radius: var(--corner); box-shadow: var(--lift); backdrop-filter: blur(18px) saturate(1.5); -webkit-backdrop-filter: blur(18px) saturate(1.5); }
-.drawn .sign, .drawn #lines, .drawn #doing { backdrop-filter: none; -webkit-backdrop-filter: none; }
+.drawn .sign, .drawn #lines, .drawn #doing, .drawn #call { backdrop-filter: none; -webkit-backdrop-filter: none; }
 .round { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--glass); border: var(--rim) solid var(--edge); box-shadow: var(--lift); transition: background .15s; }
 .round:hover:not(:disabled) { background: linear-gradient(var(--hover), var(--hover)), var(--glass); }
 .round:disabled { color: var(--soft); opacity: .5; cursor: default; }
@@ -44,7 +44,8 @@ button:not(:disabled):active { transform: translateY(.5px); }
 header { position: fixed; top: 16px; left: 18px; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 440px); pointer-events: none; }
 header > * { pointer-events: auto; }
 #logo { flex: none; margin-right: -2px; pointer-events: none; }
-.station { border-radius: var(--small); border-color: transparent; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; font: 500 20px/1.2 var(--title); letter-spacing: -.01em; padding: 6px 9px; margin-left: -4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* The name stands on the board itself, so it keeps a little of the ground around it. */
+.station { text-shadow: 0 0 3px var(--board), 0 0 7px var(--board), 0 0 12px var(--board); border-radius: var(--small); border-color: transparent; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; font: 500 20px/1.2 var(--title); letter-spacing: -.01em; padding: 6px 9px; margin-left: -4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .drawn .station { font-size: 27px; font-weight: 400; }
 .station:hover { background: var(--hover); }
 .station input { font: inherit; color: inherit; background: none; border: 0; outline: 0; padding: 0; width: 12ch; field-sizing: content; min-width: 3ch; max-width: 40ch; }
@@ -151,6 +152,15 @@ header > * { pointer-events: auto; }
 #pop p b { color: var(--text); }
 #pop p.small { margin: 9px 10px 2px; font-size: 13px; overflow-wrap: anywhere; }
 .way { padding-top: 11px; }
+/* Export: a small picture of what one gets. Behind one without a ground, one sees that nothing is there. */
+.shot { display: grid; place-items: center; width: min(360px, calc(100vw - 52px)); height: 200px; margin: 2px 4px 0; border-radius: 14px; background: var(--hover); overflow: hidden; }
+.shot img { max-width: calc(100% - 20px); max-height: calc(100% - 20px); border-radius: 6px; box-shadow: 0 6px 18px -9px rgb(0 0 0 / .5), 0 0 0 1px var(--faint); transition: opacity .15s; }
+.shot img:not([src]) { visibility: hidden; }
+.shot.waits img { opacity: .5; }
+.shot.bare img { box-shadow: 0 0 0 1px var(--faint); background: repeating-conic-gradient(var(--faint) 0 25%, transparent 0 50%) 0 0 / 14px 14px; }
+.way .ways { margin-bottom: 6px; }
+#pop .foot.wide .yes { flex: 1; justify-content: center; margin: 6px 0 0; height: 40px; }
+.way .ways[role="group"]:has(> :only-child) { display: none; }
 #pop .copy { display: flex; gap: 8px; align-items: stretch; margin: 0 6px 14px; }
 #pop code { white-space: pre-wrap; flex: 1; min-width: 0; padding: 9px 11px; border-radius: 9px; background: var(--hover); font: 12.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 #pop .copy button { align-self: center; padding: 6px 12px; border-radius: 10px; color: var(--me); font-weight: 500; font-size: 14px; }
@@ -171,6 +181,9 @@ header > * { pointer-events: auto; }
 #pop input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
 
 /* All boards: a name, what it looks like, when it changed. */
+#spot { position: fixed; width: 1px; height: 1px; pointer-events: none; }
+#pop .both { display: flex; flex-direction: column; gap: 1px; }
+#pop .both small { color: var(--soft); font-size: 13px; }
 #pop input[type="search"] { width: 100%; height: 38px; margin: 4px 0 6px; padding: 0 13px; border: 0; border-radius: 12px; outline: 0; background: var(--hover); font-size: 15px; }
 #pop input[type="search"]:focus { box-shadow: inset 0 0 0 1.5px var(--me); }
 #pop input[type="text"].name { width: 100%; padding: 7px 10px; border: 0; border-radius: 12px; font: 500 21px/1.25 var(--title); text-align: left; }
@@ -387,3 +400,31 @@ body:has(#trial:not([hidden])) #dock { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Calling an AI from the board */
+#call { padding: 15px 18px 14px; border-radius: var(--corner); background: var(--panel); border: var(--rim) solid var(--edge); box-shadow: var(--lift); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); animation: rise .18s ease-out; }
+#call h2 { margin: 0 0 10px; font: 500 19px/1.25 var(--title); }
+.drawn #call h2 { font-weight: 400; font-size: 25px; }
+#call p { margin: 9px 0; line-height: 1.4; color: var(--soft); overflow-wrap: anywhere; }
+#call p[role="alert"] { color: var(--text); font-weight: 500; }
+.whos { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 9px; }
+.who { padding: 12px 15px; border-radius: var(--small); text-align: left; background: var(--hover); box-shadow: inset 0 0 0 1px var(--faint); transition: box-shadow .12s; }
+.who:hover, .who:focus-visible, .who[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--me); }
+.who:disabled { opacity: .6; }
+.who b { display: block; font-weight: 500; font-size: 16px; }
+.who small { color: var(--soft); font-size: 13.5px; }
+#call .choices { margin: 12px 0 0; }
+#call .choices button { background: none; box-shadow: none; color: var(--me); }
+#call .choices button:hover { background: var(--hover); }
+#call .choices button.main, #call .choices button.main:hover { background: var(--accent); color: var(--accent-text); }
+#call .copy { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; }
+#call .copy code { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 10px; background: var(--hover); overflow-x: auto; white-space: nowrap; }
+#call .copy button { padding: 7px 12px; color: var(--me); font-weight: 500; }
+#doing em { flex: none; margin-left: -11px; font-style: normal; font-weight: 400; color: var(--soft); font-variant-numeric: tabular-nums; }
+#doing em:empty { display: none; }
+
+/* Emptying the trash */
+.empties { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--faint); }
+.empties [role="alert"] { margin: 8px 10px 0 !important; color: var(--text) !important; font-weight: 500; }
+.empties .choices { margin: 10px 10px 6px; }
+.empties .bad, .empties .bad:hover { background: var(--coral); color: #fff; }

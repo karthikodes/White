@@ -155,6 +155,47 @@ fn one_box_opened_by_hand_moves_only_what_is_in_its_way() {
     assert_eq!(v.board.items[&id("One")].rect(), b.items[&id("One")].rect());
 }
 
+/// How often arrows go through walls of opened boxes, and how often they would have to.
+fn through_walls(v: &View) -> (usize, usize, usize) {
+    let ways = crate::route::routes(&v.board);
+    let (mut all, mut needed, mut twice) = (0, 0, 0);
+    for (id, way) in &ways {
+        let a = v.board.get(id).unwrap();
+        let place = |id: &Option<String>, p: &Option<[f64; 2]>| id.as_ref().and_then(|i| v.board.get(i)).map(|i| (i.rect().cx(), i.rect().cy())).or(p.map(|p| (p[0], p[1])));
+        let (Some(p), Some(q)) = (place(&a.from, &a.start), place(&a.to, &a.end)) else { continue };
+        for w in v.open.iter().filter(|w| Some(*w) != a.from.as_ref() && Some(*w) != a.to.as_ref()) {
+            let r = v.board.get(w).unwrap().rect();
+            let must = usize::from(r.has(p.0, p.1) != r.has(q.0, q.1));
+            let does = crate::route::crossings(&way.points, &r);
+            all += does;
+            needed += must;
+            twice += usize::from(does > must);
+        }
+    }
+    (all, needed, twice)
+}
+
+#[test]
+fn an_arrow_goes_through_a_wall_once_or_not_at_all() {
+    // Two rows of opened boxes. The arrow from the first to the last has to go around the one between them.
+    let h = hub("walls");
+    draw(&h, "Shop -> Post -> Bank\ninside Shop:\n  Cart -> Pay\ninside Post:\n  Sort -> Drive\ninside Bank:\n  Check -> Book");
+    draw(&h, "Shop / Pay -> Bank / Book");
+    let v = at(&h.state().board, 2);
+    assert_eq!(v.open.len(), 3);
+    let (all, needed, twice) = through_walls(&v);
+    assert_eq!((all, needed, twice), (2, 2, 0));
+    let mut sum = [0; 3];
+    for seed in 0..60 {
+        let b = made_up("through", seed);
+        for level in 2..5 {
+            let s = through_walls(&at(&b, level));
+            sum = [sum[0] + s.0, sum[1] + s.1, sum[2] + s.2];
+        }
+    }
+    assert!(sum[1] > 500 && sum[0] == sum[1] && sum[2] == 0, "went through walls {} times, had to {} times, too often for {} arrows", sum[0], sum[1], sum[2]);
+}
+
 #[test]
 fn arrows_that_fall_together_become_one_with_a_number() {
     let h = hub("u-arrows");
