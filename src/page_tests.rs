@@ -159,3 +159,31 @@ fn every_form_with_rows_is_laid_out_like_them() {
         assert_eq!(rows(&b), f.rows, "{}", f.key);
     }
 }
+
+#[test]
+fn a_part_shrinks_when_something_leaves_it() {
+    let h = hub("page-11");
+    draw(&h, "In short:\n  Smoother: from one -> Sixty frames\n  Goal: Be faster than the others\nHow it works:\n  Video in -> Find motion -> Paint -> Watch\nHow it gets better:\n  Train -> Score -> Speed -> Train\n  Speed -> Find motion\nWhere it stands:\n  Result [table]:\n    | What | Now | Goal |\n    | Time | 54 | 34 |\nNext and open:\n  ! Slow");
+    draw(&h, "remove Goal: Be faster than the others");
+    let b = h.state().board.clone();
+    assert!(at(&b, "In short").h < 130.0, "{:?}", at(&b, "In short"));
+    // The row with the way back is a row, and that way runs below it.
+    let row = ["Train", "Score", "Speed"].map(|n| at(&b, n));
+    assert!(row.iter().all(|r| r.cy() == row[0].cy()), "{row:?}");
+    let back = b.arrows().find(|a| a.from.as_deref() == Some("speed") && a.to.as_deref() == Some("train")).unwrap();
+    let way = &crate::route::routes(&b)[&back.id].points;
+    let frame = at(&b, "How it gets better");
+    assert!(way.len() == 4 && way[1].1 > row[0].bottom() + 8.0 && way[1].1 < frame.bottom() - 8.0, "{way:?}");
+    // Also when a person has moved another part, so that the page is no page any more.
+    let h = hub("page-12");
+    draw(&h, "In short:\n  One thing\n  Another thing\n  A third one\nLater:\n  Much more");
+    let b = h.state().board.clone();
+    assert!(at(&b, "One thing").x < at(&b, "Another thing").x && at(&b, "Another thing").x < at(&b, "A third one").x, "in the order they were written");
+    let id = b.solids().find(|i| i.text == "Later").unwrap().id.clone();
+    let ops: Vec<_> = b.contents(&id).into_iter().chain([id]).map(|i| serde_json::json!({ "set": i, "to": { "x": b.items[&i].x + 900.0, "y": b.items[&i].y + 500.0 } })).collect();
+    crate::tests::person(&h, serde_json::json!(ops));
+    draw(&h, "remove Another thing");
+    let after = h.state().board.clone();
+    assert!(at(&after, "In short").w < at(&b, "In short").w - 100.0);
+    assert_eq!((at(&after, "One thing"), at(&after, "A third one").x), (at(&b, "One thing"), at(&b, "Another thing").x), "the others close up");
+}

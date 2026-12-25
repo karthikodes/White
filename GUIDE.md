@@ -12,7 +12,7 @@ Everything White can do, in more detail than the [README](README.md).
 | `say` | Writes a line in the board's chat, with answers you can click |
 | `wait` | Listens until you write, answer or change something |
 | `picture` | Sees the board as an image, to check its own work |
-| `map` | Draws a codebase: which files use which |
+| `map` | Draws a codebase: which files use which. For the map of a whole project it names the newest notes instead |
 
 Every answer names the page the agent is on. After drawing, the board also tells it if that step made a mess: things on top of each
 other, words that do not fit, an arrow through a box.
@@ -153,6 +153,9 @@ A project with more than one page has tabs under its title. Page Down and Page U
 **Nothing gets lost.** The trash keeps boards until you put them back. "Earlier versions" has up to twenty for each board: look at one,
 close it, or go back to it, which can be undone like anything else. What you did can still be undone after a restart. Trash and
 versions are kept outside your project, so they never end up in git.
+
+**Clean up**, beside the trash, shows files that nothing needs any more, with their size. A file stays if a board, an earlier version or an undo step still
+names it, if it came in the last ten minutes, or if White did not put it there. What you remove here is gone for good, so it asks first.
 
 ## What is on the board
 

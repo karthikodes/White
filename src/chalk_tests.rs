@@ -712,6 +712,48 @@ fn a_table_is_named_without_a_colon_too() {
 }
 
 #[test]
+fn numbers_that_change_and_dull_names_of_tables_are_understood() {
+    let h = hub("c-real");
+    let d = draw(&h, "In short:\n  Smoother: turns 24/30 \u{2192} 60 frames, then 60 -> 120\n  Goal: be faster than the others\n  Load -> Speed: 24 -> 60 a second\nNow:\n  Result [table]:\n    | What | Now |\n    | Time | 54 |");
+    assert_eq!(d.problems, []);
+    let b = h.state().board.clone();
+    let arrows: Vec<(&str, &str)> = b.arrows().map(|a| (a.from.as_deref().unwrap(), a.text.as_str())).collect();
+    assert_eq!(arrows, [("load", "24 -> 60 a second")]);
+    assert!(b.solids().any(|i| i.text == "Smoother\nturns 24/30 \u{2192} 60 frames, then 60 -> 120"), "{}", text(&b));
+    // One title is enough, and whoever wrote the other one hears about it.
+    assert!(b.solids().any(|i| i.kind == Kind::Table && i.text == "Now\nWhat | Now\nTime | 54"), "{}", text(&b));
+    assert!(d.notes.iter().any(|n| n.1.contains("goes by the name of its part")));
+    // An item is found by its name and its line together, as `look` shows them.
+    assert_eq!(draw(&h, "remove Goal: be faster than the others").problems, []);
+    assert!(!h.state().board.solids().any(|i| i.text.starts_with("Goal")));
+}
+
+#[test]
+fn what_models_write_in_a_hurry_is_understood() {
+    let h = hub("c-hurry");
+    let d = draw(&h, "In short:\n  Goal: ? What is it measured by\n  [ ] ? The next step\nHow:\n  Install: one line -> Set up: in a minute -> Run it: every day [fill] -> See: the result\n  Look: closely -> Go: right\nNow:\n  Map: | Town | Now |\n  | Streets | 12 |\n  | Houses | 90 |");
+    assert_eq!(d.problems, []);
+    let b = h.state().board.clone();
+    let said: Vec<(&str, Option<&str>)> = b.solids().filter(|i| i.kind == Kind::Note).map(|i| (i.text.as_str(), i.meaning.map(|m| m.word()))).collect();
+    assert_eq!(said, [("Goal: What is it measured by", Some("question")), ("The next step", Some("question"))]);
+    // Four names with a line each, and no words on the arrows between them. With two it stays a label.
+    for t in ["Install\none line", "Set up\nin a minute", "Run it\nevery day", "See\nthe result"] {
+        assert!(b.solids().any(|i| i.text == t), "{t:?} in {}", text(&b));
+    }
+    assert_eq!(b.arrows().map(|a| a.text.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>(), ["right"]);
+    assert!(b.solids().any(|i| i.text == "Now: Map\nTown | Now\nStreets | 12\nHouses | 90"), "{}", text(&b));
+    let h = hub("c-hurry-2");
+    assert_eq!(draw(&h, "Now:\n  Release: | Version | 1.5 |\n  Mac: | Old systems | no more |\n\nNext:\n  ! Wait").problems, []);
+    assert!(h.state().board.solids().any(|i| i.text == "Now\nRelease | Version | 1.5\nMac | Old systems | no more"), "{}", text(&h.state().board));
+    // A dull name for a table in a part that is there already.
+    let h = hub("c-hurry-3");
+    draw(&h, "Then:\n  ! Wait");
+    let d = draw(&h, "remove Wait\nThen:\n  Numbers:\n    | Town | Now |\n    | Streets | 14 |");
+    assert!(d.notes.iter().any(|n| n.1.contains("goes by the name of its part")), "{:?}", d.notes);
+    assert!(h.state().board.solids().any(|i| i.kind == Kind::Table && i.text == "\nTown | Now\nStreets | 14"), "{}", text(&h.state().board));
+}
+
+#[test]
 fn a_table_shares_its_part_with_a_note_and_needs_no_outer_strokes() {
     for (n, lines) in ["Now:\n  | Part | Lines |\n  | Core | 12 |\n  ? Which version\n  | Page | 30 |\nNext:\n  ! Slow", "Now:\n  Part | Lines\n  Core | 12\n  Page | 30\n  ? Which version\nNext:\n  ! Slow"].iter().enumerate() {
         let h = hub(&format!("c-shared-{n}"));

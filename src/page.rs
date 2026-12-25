@@ -65,9 +65,19 @@ impl Chain {
         let here: HashSet<&str> = inside.iter().map(|i| i.id.as_str()).collect();
         let mut next: HashMap<&str, (&str, f64)> = HashMap::new();
         let mut to: HashSet<&str> = HashSet::new();
-        for a in desk.board.arrows() {
+        let mut arrows: Vec<&Item> = desk.board.arrows().collect();
+        arrows.sort_by_key(|a| a.z);
+        for a in arrows {
             let (Some(f), Some(t)) = (a.from.as_deref(), a.to.as_deref()) else { continue };
             if !here.contains(f) || !here.contains(t) {
+                continue;
+            }
+            // The way back to an earlier one runs below. The row stays a row.
+            let mut on = Some(t);
+            while let Some(at) = on.filter(|at| *at != f) {
+                on = next.get(at).map(|n| n.0);
+            }
+            if on.is_some() {
                 continue;
             }
             let label = label_width(&a.text, font_size(Kind::Arrow, a.size));

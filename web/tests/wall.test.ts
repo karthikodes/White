@@ -1,10 +1,10 @@
 // Pages and projects: tabs under the title, and the wall with all boards on it.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright-core";
-import { browser, open, overHttp, ownFolders, pause, start, stopAll, type Running } from "./kit.ts";
+import { browser, open, overHttp, ownFolders, pause, pdf, run, start, stopAll, type Running } from "./kit.ts";
 
 let b: Browser;
 before(async () => {
@@ -47,6 +47,15 @@ test("the pages of a project are tabs, and the keys go through them", async () =
   await p.keyboard.press("PageUp");
   await ready(p, "Numbers");
   await p.keyboard.press("Control+Tab");
+  await ready(p, "Beans");
+  // Also in the first moment, when the page does not know its neighbours yet.
+  await p.route("**/list*", async (r) => (await pause(700), r.continue()));
+  await p.reload();
+  await ready(p, "Beans");
+  await p.keyboard.press("PageDown");
+  await ready(p, "Cups");
+  await p.unrouteAll({ behavior: "wait" });
+  await p.keyboard.press("PageUp");
   await ready(p, "Beans");
   // In a box its way stands there, and the tabs wait outside.
   await p.locator("#tabs").waitFor();
@@ -157,4 +166,49 @@ test("a page is carried to another place, into another project and out of it, wi
   // Nothing outside can be named.
   for (const page of ["../../etc", "nobody"]) assert.equal((await s.ask("/move", { body: { page } })).status, 400);
   assert.equal((await s.ask("/picture/nobody")).status, 404);
+});
+
+test("cleaning up offers only what nothing needs, asks once, and takes only what was shown", async () => {
+  const { s, at } = await shelf(), p = await open(b, s.address), files = at("Coffee", "Beans.files"), long = new Date(Date.now() - 3_600_000);
+  /** As if it had been there for an hour. */
+  const old = () => readdirSync(files).forEach((n) => utimesSync(join(files, n), long, long));
+  const bring = async (name: string, words: string) => {
+    const r = await s.ask("/files?name=" + name, { method: "POST", body: new TextEncoder().encode(pdf([words])) });
+    assert.equal(r.status, 200);
+    return ((await r.json()) as { src: string }).src;
+  };
+  const [used, undone, spare] = [await bring("lease.pdf", "Shown on the board"), await bring("offer.pdf", "Taken off the board"), await bring("draft.pdf", "Never on it")];
+  writeFileSync(join(files, "my own list.pdf"), "White never made this");
+  await p.evaluate(([a, b]) => (window as any).whiteboard.put([a, b].map((src, k) => ({ id: `pdf${k}`, kind: "image", src: `${src}#1`, x: k * 300, y: 300, w: 200, h: 260, text: src }))), [used, undone]);
+  await p.waitForFunction(() => (window as any).whiteboard.items.has("pdf1"));
+  await p.evaluate(() => (window as any).whiteboard.drop("pdf1"));
+  await pause(500);
+  // Just brought in: too early to say.
+  assert.deepEqual(await (await s.ask("/unused")).json(), []);
+  old();
+  // What one undo would bring back is needed, too.
+  assert.deepEqual((await (await s.ask("/unused")).json() as any[]).map((f) => f.name), [spare, `${spare}.txt`]);
+  await wall(p);
+  await p.getByRole("button", { name: /^Clean up \(/ }).click();
+  await p.getByRole("heading", { name: "Files nobody uses" }).waitFor();
+  assert.deepEqual(await p.locator("#pop .spare").allInnerTexts(), [(await p.locator("#pop .spare").innerText())]);
+  assert.match(await p.locator("#pop .spare").innerText(), /^draft\.pdf/);
+  await p.getByRole("button", { name: /^Remove them/ }).click();
+  assert.match(await p.getByRole("alert").innerText(), /^Delete 2 files for good\? This cannot be undone\.$/);
+  // Enter right after that is the harmless one.
+  await p.keyboard.press("Enter");
+  assert.ok(existsSync(join(files, spare)));
+  // Meanwhile somebody drops the same file again. Then it is not spare any more, whatever was shown.
+  await p.getByRole("button", { name: /^Remove them/ }).click();
+  await bring("draft.pdf", "Never on it");
+  await p.getByRole("button", { name: "Delete", exact: true }).click();
+  await p.getByText("Nothing was deleted. All of it is needed again.").waitFor();
+  assert.ok(existsSync(join(files, spare)) && existsSync(join(files, `${spare}.txt`)));
+  old();
+  assert.equal((await s.ask("/unused", { body: [{ page: s.address.split("/p/")[1], name: spare }, { page: s.address.split("/p/")[1], name: used }, { page: "../..", name: "x" }] })).status, 200);
+  assert.deepEqual(readdirSync(files).filter((n) => !n.endsWith(".txt")).sort(), [used, undone, "my own list.pdf"].sort());
+  // A board that lies in the same folder under the older name has the same files.
+  writeFileSync(at("Coffee", "Beans.json"), JSON.stringify({ format: "board 1", title: "Older", items: [{ id: "x", kind: "image", src: `${spare}.txt` }] }));
+  assert.deepEqual(await (await s.ask("/unused")).json(), []);
+  assert.equal((await run(["look", s.file], [], 0, s.env)).code, 0);
 });

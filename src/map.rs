@@ -2,6 +2,7 @@
 //! that matter and writes it down. `scan` reads one file, `resolve` finds what it imports, `group` makes the parts.
 
 mod group;
+mod notes;
 mod resolve;
 mod scan;
 #[cfg(test)]
@@ -181,47 +182,6 @@ fn without_links(text: &str) -> String {
         rest = on;
     }
     (out + rest).replace("**", "")
-}
-
-/// What the README of a project says, for somebody who will explain it: how it begins, its headings and its first table with
-/// numbers. Empty if there is none.
-pub fn own_words(folder: &Path) -> String {
-    let is = |n: &str| ["readme.md", "readme", "readme.txt", "readme.rst"].contains(&n.to_lowercase().as_str());
-    let file = std::fs::read_dir(folder).ok().and_then(|d| d.flatten().find(|e| e.file_name().to_str().is_some_and(is)));
-    let Some(text) = file.filter(|f| f.metadata().is_ok_and(|m| m.len() < LARGEST)).and_then(|f| std::fs::read_to_string(f.path()).ok()) else { return String::new() };
-    let (mut begins, mut heads, mut table, mut fence) = (String::new(), vec![], vec![], false);
-    let mut rows: Vec<&str> = vec![];
-    for line in text.lines().chain([""]) {
-        let t = line.trim();
-        fence ^= t.starts_with("```");
-        if t.starts_with('|') && !fence {
-            rows.push(t);
-            continue;
-        }
-        // The first one that measures something.
-        let numbers = |r: &&&str| r.split('|').filter(|c| c.trim().trim_matches(['*', '%', '+', '-', '~', '<', '>']).parse::<f64>().is_ok()).count() > 0;
-        if table.is_empty() && rows.iter().filter(numbers).count() > 1 {
-            table = rows.iter().take(10).map(|r| cut(r, 160)).collect();
-        }
-        rows.clear();
-        if let Some(h) = t.strip_prefix("##").filter(|_| !fence) {
-            heads.push(cut(h.trim_start_matches('#').trim(), 40));
-        } else if !fence && begins.len() < 700 && !t.starts_with(['#', '<', '!', '[', '`', '=', '>']) && !t.starts_with("* ") && !t.starts_with("- ") && t.len() > 15 {
-            begins += &format!(" {}", without_links(&scan::plain(t)));
-        }
-    }
-    heads.truncate(14);
-    let mut out = vec![];
-    if !begins.is_empty() {
-        out.push(format!("Its readme begins: \"{}\"", cut(begins.trim(), 700)));
-    }
-    if !heads.is_empty() {
-        out.push(format!("Its headings: {}", heads.join("; ")));
-    }
-    if !table.is_empty() {
-        out.push(format!("Its first table with numbers:\n{}", table.join("\n")));
-    }
-    out.join("\n")
 }
 
 /// The first real sentence of a README.

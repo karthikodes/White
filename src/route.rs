@@ -25,6 +25,7 @@ const TIP: f64 = 1.0;
 const DIRS: [Point; 5] = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (0.0, 0.0)];
 /// Added when the two sides do not face each other. Keeps arrows calm when an item grows a little.
 const TURNED: f64 = 48.0;
+const AROUND: f64 = 200.0;
 /// Distance between lines that turn side by side.
 const LANE: f64 = 11.0;
 /// A line so close to a frame looks like a part of it.
@@ -168,7 +169,9 @@ fn best(
     let q = (pb.0 + db.0 * TIP, pb.1 + db.1 * TIP);
     let facing = sa != FREE && sb != FREE && (sa + 2) % 4 == sb;
     let ahead = (q.0 - p.0) * da.0 + (q.1 - p.1) * da.1;
-    let stub = if facing && ahead > 0.0 { STUB.min(ahead / 2.0) } else { STUB };
+    // Around something in a section, a way runs half way between the boxes and the frame. It does not start between them.
+    let home = walls.iter().any(|w| w.rect.contains(&a.rect) && w.rect.contains(&b.rect));
+    let stub = if facing && ahead > 0.0 { STUB.min(ahead / 2.0) } else if home && sa == sb { 12.0 } else { STUB };
     let p1 = (p.0 + da.0 * stub, p.1 + da.1 * stub);
     let q1 = (q.0 + db.0 * stub, q.1 + db.1 * stub);
     let (mx, my) = ((p1.0 + q1.0) / 2.0, (p1.1 + q1.1) / 2.0);
@@ -201,7 +204,7 @@ fn best(
     let mut found: Option<Path> = None;
     for s in shapes {
         let (points, back) = tidy(&[p, p1, s[0], s[1], q1, q]);
-        let mut cost = turned + back * 5000.0 + (points.len() as f64 - 2.0) * 36.0;
+        let mut cost = turned + back * 5000.0 + (points.len() as f64 - 2.0) * 36.0 + if home && facing && points.len() > 4 { AROUND } else { 0.0 };
         for w in points.windows(2) {
             cost += (w[0].0 - w[1].0).abs() + (w[0].1 - w[1].1).abs();
             if a.shape.is_some() && crosses(w[0], w[1], &own[0]) {

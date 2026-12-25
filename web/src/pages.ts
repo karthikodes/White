@@ -176,8 +176,11 @@ export async function drawTabs(anew = true): Promise<void> {
   tabs.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 /** The page after this one, or before it. After the last one comes the first. */
-function turn(by: number): void {
-  const at = beside.findIndex((p) => p.id === pageId);
+async function turn(by: number): Promise<void> {
+  const now = () => beside.findIndex((p) => p.id === pageId);
+  // Right after a page has opened its neighbours are not known yet.
+  if (now() < 0) await drawTabs();
+  const at = now();
   if (at < 0 || beside.length < 2) return note("This board has one page. Press G for all boards.", 3000);
   void goTo(beside[(at + by + beside.length) % beside.length]!.id);
 }
@@ -186,7 +189,7 @@ addEventListener("keydown", (e) => {
   const tab = e.key === "Tab" && e.ctrlKey, page = (e.key === "PageDown" || e.key === "PageUp") && !(document.activeElement instanceof HTMLTextAreaElement) && !document.querySelector("dialog[open]");
   if (!tab && !page) return;
   e.preventDefault();
-  turn(tab ? (e.shiftKey ? -1 : 1) : e.key === "PageDown" ? 1 : -1);
+  void turn(tab ? (e.shiftKey ? -1 : 1) : e.key === "PageDown" ? 1 : -1);
 }, true);
 let others = "";
 on("agents", () => {

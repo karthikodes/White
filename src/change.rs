@@ -809,7 +809,19 @@ fn on_level(board: &Board, names: &Names, level: Option<&str>, job: Job, ctx: &C
     let placed = |n: &New| n.spot.is_some() || !n.place.around.is_empty() || n.place.between.is_some() || n.place.next_to.as_ref().is_some_and(|x| {
         n.place.inside.is_some() || !part(&n.item) || !fresh.iter().map(|f| &f.item).chain(desk.board.get(&x.1)).any(|i| i.id == x.1 && part(i))
     });
-    let page = before.filter(|b| !ctx.agent.is_empty() && !moves && !fresh.iter().any(placed) && is_page(b));
+    let page = before.as_ref().filter(|b| !ctx.agent.is_empty() && !moves && !fresh.iter().any(placed) && is_page(b)).cloned();
+    // What something has left gets smaller, unless a person has made it as large as it is.
+    let left: Vec<String> = report.removed.iter().filter_map(|i| Some(board.parent(i)?.id.clone())).filter(|s| desk.board.get(s).is_some() && !desk.is_fixed(s)).collect();
+    for s in left {
+        // If it was as the program lays things out, the others close up.
+        let plain: HashSet<String> = desk.parent.keys().cloned().collect();
+        let ours = before.as_ref().is_some_and(|b| {
+            let mut again = b.clone();
+            follow_arrows(&mut again, &s, &b.parent.keys().cloned().collect(), true);
+            b.unit(&s).iter().all(|i| again.board.items[i].rect() == b.board.items[i].rect())
+        });
+        if ours { follow_arrows(&mut desk, &s, &plain, true) } else { desk.shrink_wrap(&s) }
+    }
     put(&mut desk, fresh, arrows, &mut report, ctx);
     // A page that nobody has touched stays one, and keeps its corner.
     if let Some(before) = page {
@@ -1465,6 +1477,12 @@ fn follow_arrows(desk: &mut Desk, section: &str, plain: &HashSet<String>, wrap: 
                 5 | 6 | 9 => 3,
                 n => (n as f64 * 1.4).sqrt().ceil() as usize,
             };
+            // They are read in the order they were written, wherever each of them found room at first.
+            let (x, y) = inside.iter().map(|i| desk.rect(i)).fold((f64::INFINITY, f64::INFINITY), |m, r| (m.0.min(r.x), m.1.min(r.y)));
+            for (k, i) in inside.iter().enumerate() {
+                let i = desk.board.items.get_mut(i).unwrap();
+                (i.x, i.y) = (x, y + k as f64 * 1000.0);
+            }
             arrange(desk, inside, Mode::Grid, None, Some(columns), Some(section));
         }
     }

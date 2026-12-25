@@ -10,7 +10,7 @@ export interface Route {
 const STUB = 22;
 const TIP = 1;
 const DIRS: Point[] = [[1, 0], [0, 1], [-1, 0], [0, -1], [0, 0]];
-const TURNED = 48;
+const TURNED = 48; const AROUND = 200;
 const LANE = 11;
 /** A line so close to a frame looks like a part of it. */
 const NEAR = 5, ALONG = 160;
@@ -118,7 +118,9 @@ function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend
   const q: Point = [pb[0] + db[0] * TIP, pb[1] + db[1] * TIP];
   const facing = sa !== FREE && sb !== FREE && (sa + 2) % 4 === sb;
   const ahead = (q[0] - p[0]) * da[0] + (q[1] - p[1]) * da[1];
-  const stub = facing && ahead > 0 ? Math.min(STUB, ahead / 2) : STUB;
+  // Around something in a section, a way runs half way between the boxes and the frame. It does not start between them.
+  const home = walls.some(([w]) => holds(w, a.r) && holds(w, b.r));
+  const stub = facing && ahead > 0 ? Math.min(STUB, ahead / 2) : home && sa === sb ? 12 : STUB;
   const p1: Point = [p[0] + da[0] * stub, p[1] + da[1] * stub];
   const q1: Point = [q[0] + db[0] * stub, q[1] + db[1] * stub];
   const mx = (p1[0] + q1[0]) / 2, my = (p1[1] + q1[1]) / 2;
@@ -148,7 +150,7 @@ function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend
   let found: Path | null = null;
   for (const s of shapes) {
     const [points, back] = tidy([p, p1, s[0], s[1], q1, q]);
-    let cost = turned + back * 5000 + (points.length - 2) * 36;
+    let cost = turned + back * 5000 + (points.length - 2) * 36 + (home && facing && points.length > 4 ? AROUND : 0);
     for (let k = 1; k < points.length; k++) {
       const u = points[k - 1]!, v = points[k]!;
       cost += Math.abs(u[0] - v[0]) + Math.abs(u[1] - v[1]);

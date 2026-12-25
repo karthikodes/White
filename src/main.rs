@@ -8,6 +8,7 @@ mod chalk;
 mod check;
 mod connect;
 mod change;
+mod clean;
 mod desk;
 mod door;
 mod draw;
@@ -306,7 +307,14 @@ async fn run(asked: Asked) -> Result<(), String> {
         }
         Do::Stop => match door::running(&home) {
             Some(r) => {
-                let _ = answer(door::ask(&r, "POST", "/stop", None).await);
+                let asked = tokio::time::timeout(Duration::from_secs(6), door::ask(&r, "POST", "/stop", None)).await;
+                if asked.is_err() {
+                    // It holds the lock, so it is there, but it does not answer. Asking again would not help either.
+                    door::end(&r)?;
+                    println!("{NAME} did not answer any more, so it was ended. Everything is there up to its last save.");
+                    return Ok(());
+                }
+                let _ = answer(asked.unwrap_or(Ok(vec![])));
                 for _ in 0..200 {
                     if door::running(&home).is_none() {
                         return Ok(());

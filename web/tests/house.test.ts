@@ -759,3 +759,18 @@ test("a file in which boxes are inside each other is put right, and the person i
   assert.match(notes[0] ?? "", /^A and C were in a box that is not there, or in themselves\. They are on the page now\.$/);
   assert.match((await run(["look", file, "--places"], [], 0, s.env)).out, /A \[2 inside, at/);
 });
+
+test("one that does not answer any more is ended by `stop`, and nothing that was saved is lost", { skip: process.platform === "win32" }, async () => {
+  const s = await start();
+  await run(["draw", s.file], ["Kept"]);
+  assert.deepEqual(await saved(s.file, "Kept"), ["Kept"]);
+  s.child.kill("SIGSTOP");
+  const from = Date.now(), { out, code } = await run(["stop"], [], 0, s.env);
+  assert.equal(code, 0);
+  assert.match(out, /did not answer any more, so it was ended/);
+  assert.ok(Date.now() - from < 9000);
+  for (let k = 0; k < 20 && s.child.signalCode === null; k++) await pause(50);
+  assert.equal(s.child.signalCode, "SIGKILL");
+  // The next one starts as if nothing had been.
+  assert.match((await run(["look", s.file], [], 0, s.env)).out, /Kept/);
+});

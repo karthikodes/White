@@ -1,5 +1,5 @@
 // All boards as pictures on a wall, by project, the last used first. G opens it, and so does the sign at the top left.
-import { $, h, icon, narrow, note } from "./dom.ts";
+import { $, close, h, icon, narrow, note, pop } from "./dom.ts";
 import { stopEditing } from "./edit.ts";
 import { size } from "./files.ts";
 import { api, pageId, post } from "./key.ts";
@@ -79,7 +79,54 @@ async function draw(): Promise<void> {
         ...(g.project ? [h("div", { class: "hangs" }, h("button", { class: "card new", on: () => (wall.close(), void add(g.project!)) }, h("span", { class: "frame" }, icon(PLUS)), h("b", {}, "Another page")))] : [])))));
   }
   const bin = h("button", { on: () => void trash(bin) }, icon(TRASH), `Trash (${a.trash})`);
-  foot.replaceChildren(...(a.trash ? [bin] : []));
+  foot.replaceChildren(...(a.trash ? [bin] : []), ...(sweep ? [sweep] : []));
+}
+interface Spare {
+  page: string;
+  title: string;
+  name: string;
+  size: number;
+}
+const BROOM = "M12.500 3.500 8.500 9M5 9.500l6.500 3.500-2 4.500c-3 0-5.500-1.500-7-3.500zM8.500 9 5 9.500M11.500 13 8.500 9".replaceAll(".500", ".5");
+let sweep: HTMLElement | null = null;
+/** Files that lie beside the boards and that nothing needs any more. Looked for when the wall is open already. */
+async function look(): Promise<void> {
+  const all = (await (await api("/unused")).json().catch(() => [])) as Spare[];
+  sweep?.remove();
+  sweep = null;
+  if (!all.length) return;
+  const weight = size(all.reduce((n, f) => n + f.size, 0)), count = all.length === 1 ? "1 file" : `${all.length} files`;
+  const by = (sweep = h("button", { on: () => cleanUp(by, all, count, weight) }, icon(BROOM), `Clean up (${weight})`));
+  foot.append(by);
+}
+function cleanUp(by: HTMLElement, all: Spare[], count: string, weight: string): void {
+  // The words of a PDF lie beside it. One knows them by the PDF.
+  const seen = all.filter((f) => !f.name.endsWith(".pdf.txt")).sort((a, b) => b.size - a.size), few = seen.slice(0, 8);
+  const called = (n: string) => (/^[0-9a-f]{16}\./.test(n) ? `A picture (${n.split(".")[1]})` : n.replace(/-[0-9a-f]{8}(\.[^.]+)$/, "$1"));
+  const at = h("div", { class: "empties" });
+  const ask = () => {
+    const keep = h("button", { type: "button", on: () => at.replaceChildren(go) }, "Keep");
+    at.replaceChildren(h("p", { role: "alert" }, `Delete ${count} for good? This cannot be undone.`), h("div", { class: "choices" },
+      h("button", { type: "button", class: "bad", on: async () => {
+        close();
+        const r = await api("/unused", { method: "POST", body: JSON.stringify(all.map(({ page, name }) => ({ page, name }))), headers: { "content-type": "application/json" } }).catch(() => null);
+        if (!r?.ok) return note(r ? await r.text() : "Not connected to the board program.");
+        const { gone, freed } = await r.json();
+        note(!gone ? "Nothing was deleted. All of it is needed again." : gone === 1 ? `1 file deleted, ${size(freed)} freed.` : `${gone} files deleted, ${size(freed)} freed.`);
+        await draw();
+        void look();
+      } }, "Delete"), keep));
+    keep.focus();
+  };
+  const go = h("button", { type: "button", class: "row", on: ask }, "Remove them", h("kbd", {}, `${count}, ${weight}`));
+  at.append(go);
+  pop(by, [
+    h("h2", {}, "Files nobody uses"),
+    ...few.map((f) => h("p", { class: "spare" }, called(f.name), h("small", {}, `${f.title}, ${size(f.size)}`))),
+    ...(seen.length > few.length ? [h("p", {}, `and ${seen.length - few.length} more`)] : []),
+    h("p", {}, "No board shows them, no earlier version needs them, and no undo would bring them back."),
+    at,
+  ], "above");
 }
 export async function openWall(): Promise<void> {
   if (wall.open) return wall.close();
@@ -93,6 +140,7 @@ export async function openWall(): Promise<void> {
   await draw();
   if (!shown) return;
   wall.show();
+  void look();
   // On a phone the keyboard would cover half of it.
   if (narrow()) return;
   find.focus();

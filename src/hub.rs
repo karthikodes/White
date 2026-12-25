@@ -715,6 +715,12 @@ impl Hub {
         self.trashed.load(Ordering::Relaxed)
     }
 
+    /// Everything that may still name a file: the board, and what undoing would bring back.
+    pub fn names_files(&self) -> Vec<String> {
+        let s = self.state();
+        vec![s.saved(&self.id).text(), json!(s.steps).to_string()]
+    }
+
     /// The steps that can be undone, for the next start. Only worth something if the file is the same then.
     pub fn keep_history(&self) {
         let keeper = self.keeper.lock().unwrap_or_else(|e| e.into_inner());

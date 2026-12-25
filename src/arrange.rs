@@ -194,6 +194,7 @@ fn layers(
         .collect();
     // Arrows run forward in the order they were drawn. One that closes a loop is turned round.
     let mut out: Vec<Vec<usize>> = vec![vec![]; n];
+    let mut turned: Vec<(usize, usize)> = vec![];
     for l in &mut links {
         let mut seen = vec![false; n];
         let mut stack = vec![l.1];
@@ -204,6 +205,7 @@ fn layers(
         }
         if seen[l.0] {
             *l = (l.1, l.0, l.2, l.4, l.3);
+            turned.push((l.0, l.1));
         }
         out[l.0].push(l.1);
     }
@@ -237,6 +239,9 @@ fn layers(
     }
     let mut gaps = vec![GAP; depth];
     let mut chain: Vec<(usize, usize, f64, f64)> = vec![];
+    // In a plain row the way back finds room below, and nobody has to step aside for it.
+    let row = depth == n;
+    links.retain(|l| !(row && turned.contains(&(l.0, l.1)) && rank[l.1] > rank[l.0] + 1));
     for l in &links {
         gaps[rank[l.0]] = gaps[rank[l.0]].max(if l.2 > 0.0 { up(l.2 + 34.0, 24.0) } else { 0.0 });
         let mut from = (l.0, l.3);

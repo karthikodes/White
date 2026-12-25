@@ -81,6 +81,8 @@ pub fn keep(files: &Path, bytes: &[u8], name: &str) -> Result<Kept, String> {
         };
     }
     let path = files.join(&src);
+    // Here already, and wanted again just now: nobody may clean it up before it is on the board.
+    let _ = std::fs::File::options().append(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
     if !path.exists() {
         std::fs::create_dir_all(files).and_then(|()| write(&path, bytes)).map_err(|e| format!("\"{name}\" could not be saved: {e}"))?;
     }

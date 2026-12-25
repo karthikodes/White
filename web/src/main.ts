@@ -11,7 +11,7 @@ import { enter as goInside, onScreen, toLevel } from "./levels.ts";
 import { placePointer, rememberStep } from "./chat.ts";
 import { faceOf } from "./paint.ts";
 import { dress } from "./ui.ts";
-import { all, app, connect, hooks, items, on, selection, tell, view } from "./state.ts";
+import { all, app, commit, connect, hooks, items, on, selection, tell, view } from "./state.ts";
 
 let asked = false;
 function ask(): void {
@@ -52,4 +52,4 @@ if (may === "in") connect();
 ask();
 
 // For the browser tests.
-Object.assign(window, { whiteboard: { items, all, selection, view, app, search, render, legends, onScreen, level: toLevel, enter: (id: string) => goInside(all.get(id)!) } });
+Object.assign(window, { whiteboard: { items, all, selection, view, app, search, render, legends, onScreen, level: toLevel, enter: (id: string) => goInside(all.get(id)!), put: (list: object[]) => commit(list.map((add) => ({ add }))), drop: (id: string) => commit([{ remove: id }]) } });

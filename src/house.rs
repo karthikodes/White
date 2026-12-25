@@ -784,6 +784,57 @@ impl House {
         Some((saved.board, store::files_of(&file)))
     }
 
+    // Files that nobody uses
+
+    /// What lies beside a page and is needed by nothing any more. `None` if it cannot be said for sure.
+    fn spare(&self, id: &str) -> Option<(PathBuf, Vec<(String, u64)>)> {
+        let (file, hub) = {
+            let inner = self.inner();
+            (inner.files.get(id)?.clone(), inner.hubs.get(id).filter(|h| !h.is_retired()).cloned())
+        };
+        let folder = store::files_of(&file);
+        // Most boards have none, and then nothing has to be read.
+        if crate::clean::spare(&folder, &[], SystemTime::now()).is_empty() {
+            return None;
+        }
+        let mut texts = crate::clean::texts(&self.home.page(id)).ok()?;
+        // `plan.json` and `plan.board.json` have the same folder, so each of them is asked.
+        for e in std::fs::read_dir(file.parent()?).ok()? {
+            let path = e.ok()?.path();
+            if path == file || store::files_of(&path) == folder && path.is_file() {
+                texts.push(String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned());
+            }
+        }
+        if !file.is_file() {
+            return None;
+        }
+        texts.extend(hub.map(|h| h.names_files()).into_iter().flatten());
+        let list = crate::clean::spare(&folder, &texts, SystemTime::now());
+        (!list.is_empty()).then_some((folder, list))
+    }
+    pub fn unused(&self) -> Value {
+        let known: Vec<(String, PathBuf)> = self.inner().files.iter().map(|(i, f)| (i.clone(), f.clone())).collect();
+        let all = known.iter().filter_map(|(id, file)| Some((id, file, self.spare(id)?.1)));
+        let title = |file: &Path| crate::hub::title_from(file);
+        json!(all.flat_map(|(id, file, list)| list.into_iter().map(move |(name, size)| json!({ "page": id, "title": title(file), "name": name, "size": size }))).collect::<Vec<_>>())
+    }
+    /// Removes what the person was shown, if it is still true. Returns how many files went, and how many bytes.
+    pub fn remove_unused(&self, asked: &[(String, String)]) -> Result<(usize, u64), String> {
+        let (mut gone, mut freed) = (0, 0);
+        let pages: std::collections::BTreeSet<&String> = asked.iter().map(|a| &a.0).collect();
+        for id in pages {
+            let Some((folder, list)) = self.spare(id) else { continue };
+            for (name, size) in list.into_iter().filter(|(n, _)| asked.iter().any(|a| a.0 == *id && a.1 == *n)) {
+                std::fs::remove_file(folder.join(&name)).map_err(|e| format!("\"{name}\" could not be removed: {e}"))?;
+                gone += 1;
+                freed += size;
+            }
+            // Only if nothing is left in it.
+            let _ = std::fs::remove_dir(folder);
+        }
+        Ok((gone, freed))
+    }
+
     // Trash
 
     /// Returns the name in the trash, and the page to show instead.

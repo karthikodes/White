@@ -319,6 +319,11 @@ fn read_mention(text: &str, notes: &mut Vec<String>) -> Result<Mention, String> 
         if let Some(rest) = t.strip_prefix(s) {
             sign = Some((*meaning, *done));
             t = rest.trim_start();
+            // "[ ] ? Next step": what nobody knows yet is a question.
+            if let Some(rest) = t.strip_prefix("? ").filter(|_| *meaning != "question") {
+                sign = Some(("question", None));
+                t = rest.trim_start();
+            }
             break;
         }
     }
@@ -349,6 +354,9 @@ fn read_named(text: &str, notes: &mut Vec<String>) -> Result<Mention, String> {
     let colon = |before: &str, rest: &str| (rest.starts_with(": ") && !before.trim().is_empty()).then_some((2, ()));
     let split = split_outside(t, colon).filter(|(_, _, line)| !SIGNS.iter().any(|(s, ..)| t.starts_with(s)) && !line.trim().is_empty());
     let Some((name, _, line)) = split else { return read_mention(t, notes) };
+    if let Some(open) = line.trim().strip_prefix("? ") {
+        return read_mention(&format!("? {}: {open}", name.trim()), notes);
+    }
     let (line, more) = take_details(line, notes)?;
     let mut m = read_mention(name, notes)?;
     m.details.fields.extend(more.fields);
@@ -474,6 +482,13 @@ pub fn read_line(raw: &str) -> Result<Option<Read>, String> {
             None => break,
         }
     }
+    // "Install: one line -> Set up: another -> Run: a third": where each has words, they stand under its name.
+    if links.len() > 1 && mentions[0].under.is_some() && links.iter().all(|l| l.label.is_some()) {
+        for (m, l) in mentions[1..].iter_mut().zip(&mut links) {
+            m.under = l.label.take();
+            m.details.fields.extend(std::mem::take(&mut l.details).fields);
+        }
+    }
     if !mentions.is_empty() {
         return done(Line::Items(mentions, links), notes);
     }
@@ -513,6 +528,11 @@ fn find_arrow(before: &str, rest: &str) -> Option<(usize, (Heads, bool, bool))> 
     }
     ARROWS.iter().find_map(|(written, heads, dashed, back, spaces)| {
         let after = rest.strip_prefix(written)?;
+        // "Smoother: from 24 -> 60 frames" is a change of numbers in a line under a name.
+        let number = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+        if before.contains(": ") && number(after.trim_start().chars().next()) && number(before.trim_end().trim_end_matches('%').chars().last()) {
+            return None;
+        }
         let apart = before.ends_with(' ') && (after.is_empty() || after.starts_with(' '));
         (!spaces || apart).then_some((written.len(), (*heads, *dashed, *back)))
     })
@@ -602,6 +622,12 @@ pub struct Work {
 
 pub fn norm(words: &str) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Names of tables that say nothing beside the name of their part.
+fn is_plain(name: &str) -> bool {
+    let plain = ["a", "the", "result", "results", "status", "state", "table", "number", "numbers", "score", "scores", "scoreboard", "measure", "measures", "metric", "metrics", "overview", "summary", "progress", "now", "today", "data", "facts", "figures", "and"];
+    norm(name).split(' ').all(|w| plain.contains(&w))
 }
 
 /// The board and the new things as these lines see them.
@@ -713,6 +739,9 @@ impl Reader {
             }
         }
         let id = words.trim();
+        // "Goal: be faster" may be written for the box with that name and that line under it.
+        let whole = words.replacen(": ", " ", 1);
+        let all = if all.is_empty() && reach == Reach::Anywhere && whole != words { book.by_words.get(&norm(&whole)).cloned().unwrap_or_default() } else { all };
         if found.is_empty() && reach == Reach::Anywhere {
             // The id of something near comes before the words of something far.
             if book.all.contains_key(id) && self.levels(book).any(|l| l == book.tree.home(id)) {
@@ -1189,13 +1218,27 @@ impl Reader {
 
     /// Numbers and reads some text. Numbers go on from the text before.
     pub fn number(&mut self, text: &str) -> Vec<Numbered> {
-        let numbered = text.lines().map(|l| {
+        let mut out = vec![];
+        let mut rest = text.lines();
+        while let Some(l) = rest.next() {
             self.count += 1;
             // Under this `look` says other things, which are not to be drawn.
             self.ended |= l.starts_with("--- ");
-            (self.count, if self.ended { Ok(None) } else { read_line(l) })
-        });
-        numbered.collect()
+            // "Prices: | Fruit | Euro |" is the name of a table and its first row. Without rows after it, it is a row itself.
+            match l.split_once(": |").filter(|(name, row)| !self.ended && row.trim_end().ends_with('|') && !name.contains('|') && !name.trim().is_empty()) {
+                Some((name, row)) => {
+                    let indent = name.chars().take_while(|c| c.is_whitespace()).count();
+                    if indent > 0 && rest.clone().find(|n| !n.trim().is_empty()).is_some_and(|n| !n.trim_start().starts_with('|')) {
+                        out.push((self.count, read_line(&format!("{}| {} |{row}", " ".repeat(indent), name.trim()))));
+                        continue;
+                    }
+                    out.push((self.count, read_line(&format!("{name}:"))));
+                    out.push((self.count, read_line(&format!("{}|{row}", " ".repeat(indent + 2)))));
+                }
+                None => out.push((self.count, if self.ended { Ok(None) } else { read_line(l) })),
+            }
+        }
+        out
     }
 
     /// What these lines have made so far.
@@ -1273,8 +1316,21 @@ impl Reader {
             // It takes the place of the section it was in, and both names.
             if let Some(s) = only_tables.get(&n.id).and_then(|s| self.new.iter().find(|n| n.id == *s)) {
                 let words = f["text"].as_str().unwrap_or("").to_string();
-                f.insert("text".into(), json!(format!("{}: {words}", s.fields["text"].as_str().unwrap_or(""))));
+                let (own, rows) = words.split_once('\n').unwrap_or((&words, ""));
+                let part = s.fields["text"].as_str().unwrap_or("");
+                f.insert("text".into(), json!(if is_plain(own) { format!("{part}\n{rows}") } else { format!("{part}: {words}") }));
+                if is_plain(own) {
+                    work.notes.push((0, format!("the table \"{own}\" goes by the name of its part, \"{part}\": one title is enough")));
+                }
                 n = s;
+            } else if n.fields.get("kind") == Some(&json!("table")) {
+                // Alone in a part that was there before: that one's name is enough here, too.
+                let alone = |s: &String| !self.new.iter().any(|o| o.id != n.id && o.section.as_ref() == Some(s)) && board.get(s).is_some_and(|b| b.kind == Kind::Section && !b.text.is_empty() && board.contents(s).iter().all(|i| book.removed.contains(i) || work.again.contains(i)));
+                let words = f["text"].as_str().unwrap_or("").to_string();
+                if let Some((own, rows)) = words.split_once('\n').filter(|(own, _)| is_plain(own) && !own.is_empty() && n.section.as_ref().is_some_and(alone)) {
+                    f.insert("text".into(), json!(format!("\n{rows}")));
+                    work.notes.push((0, format!("the table \"{own}\" goes by the name of its part: one title is enough")));
+                }
             }
             f.insert("level".into(), json!(n.level));
             let home = n.section.as_ref().map_or("outside".into(), |s| format!("inside {s}"));

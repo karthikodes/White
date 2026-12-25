@@ -116,6 +116,7 @@ pub fn router(house: Arc<House>) -> Router {
         .route("/files/{name}", get(give_file))
         .route("/export", post(export))
         .route("/move", post(move_page))
+        .route("/unused", get(unused).post(remove_unused))
         .route("/picture/{page}", get(picture_of))
         .route("/export.svg", get(export_svg))
         .route("/export.png", get(export_png))
@@ -218,6 +219,19 @@ async fn new(State(house): State<Arc<House>>, axum::Json(ask): axum::Json<Value>
         None => house.new_board(),
     };
     made.map_or_else(refused, |h| axum::Json(json!({ "page": h.id })).into_response())
+}
+
+async fn unused(State(house): State<Arc<House>>) -> Response {
+    tokio::task::spawn_blocking(move || house.unused()).await.map_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response(), |v| axum::Json(v).into_response())
+}
+/// `[{page, name}]`: exactly what the person was shown when they said yes. Whatever is needed again by now stays.
+async fn remove_unused(State(house): State<Arc<House>>, axum::Json(ask): axum::Json<Vec<Value>>) -> Response {
+    let asked: Vec<(String, String)> = ask.iter().filter_map(|f| Some((f["page"].as_str()?.into(), f["name"].as_str()?.into()))).collect();
+    match tokio::task::spawn_blocking(move || house.remove_unused(&asked)).await {
+        Ok(Ok((gone, freed))) => axum::Json(json!({ "gone": gone, "freed": freed })).into_response(),
+        Ok(Err(e)) => refused(e),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// `{page, project, before}`: where somebody let go of a page on the wall. No project makes it a board of its own.

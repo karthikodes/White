@@ -12,11 +12,25 @@ import { type Browser, type Page, chromium } from "playwright-core";
 
 /** Everything a test started, so that it is stopped even when the test fails half way. */
 const started: (() => unknown)[] = [];
+/** Every White of these tests, by its process. */
+const whites: number[] = [];
+const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
 /** What went wrong inside a page. One frame that is not drawn is easily missed, so any of these fails the file. */
 const wrong: string[] = [];
 export async function stopAll(): Promise<void> {
   for (const stop of started.splice(0).reverse()) await Promise.race([Promise.resolve().then(stop).catch(() => {}), pause(3000)]);
-  if (wrong.length) throw new Error(`${wrong.length} errors in the page, the first: ${wrong[0]}`);
+  // One that does not stop is stuck. It must not stay behind, and nobody should have to find it.
+  for (const pid of whites.splice(0).filter(alive)) {
+    process.kill(pid, "SIGKILL");
+    wrong.push(`A White (process ${pid}) did not stop.`);
+  }
+  if (wrong.length) throw new Error(`${wrong.length} things went wrong beside the tests, the first: ${wrong[0]}`);
 }
 
 const root = new URL("../../", import.meta.url).pathname;
@@ -44,7 +58,12 @@ export function ownFolders(): NodeJS.ProcessEnv {
   const place = mkdtempSync(join(tmpdir(), "white-test-"));
   const env = { ...process.env, WHITE_DATA: join(place, "data"), WHITE_HOME: join(place, "boards"), BROWSER: "/usr/bin/true", WHITE_ONLY_PATH: "" };
   // Whatever a test started there, also when it failed half way.
-  started.push(() => spawnSync(program, ["stop"], { env, timeout: 10_000 }));
+  started.push(() => {
+    // One that an agent or the command line started is known by its note only.
+    const at = join(env.WHITE_DATA!, "running.json");
+    if (existsSync(at)) whites.push(note(env).pid);
+    spawnSync(program, ["stop"], { env, timeout: 10_000 });
+  });
   return env;
 }
 export const newFile = (name = "web-shop.json") => join(realpathSync(mkdtempSync(join(tmpdir(), "whiteboard-"))), name);
@@ -65,6 +84,7 @@ async function freePort(): Promise<number> {
 export async function start(file = newFile(), port?: number, more: string[] = [], env = ownFolders()): Promise<Running> {
   port ??= await freePort();
   const child = spawn(program, ["serve", "--port", String(port), ...more], { stdio: ["ignore", "pipe", "inherit"], env });
+  whites.push(child.pid!);
   let out = "";
   const base = await new Promise<string>((done, fail) => {
     child.stdout!.on("data", (d) => {

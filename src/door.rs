@@ -200,6 +200,16 @@ pub enum Lost {
     No(String),
 }
 
+/// Ends one that does not answer. Only for one that `running` has just found: then the note is about the one that is there.
+pub fn end(r: &Running) -> Result<(), String> {
+    let pid = r.pid.to_string();
+    let done = if cfg!(windows) { Command::new("taskkill").args(["/F", "/PID", &pid]).output() } else { Command::new("kill").args(["-KILL", &pid]).output() };
+    match done {
+        Ok(o) if o.status.success() => Ok(()),
+        _ => Err(format!("It does not answer, and could not be ended. Its process has the number {pid}.")),
+    }
+}
+
 /// One question to the running White.
 pub async fn ask(r: &Running, method: &str, path: &str, body: Option<&Value>) -> Result<Vec<u8>, Lost> {
     let mut s = TcpStream::connect(("127.0.0.1", r.port)).await.map_err(|_| Lost::Nobody)?;

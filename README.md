@@ -66,7 +66,7 @@ The board answers in the same lines, so an AI reads a board as easily as it draw
 
 ## Also in it
 
-- **A whole project from one sentence:** tell your AI *map this project on the whiteboard*. White knows what such a map needs: what it does, how it works, where it stands, what is open. Check the numbers: an AI can pick an old note.
+- **A whole project from one sentence:** tell your AI *map this project on the whiteboard*. White knows what such a map needs: what it does, how it works, where it stands, what is open. It also tells your AI which notes are the newest, so the numbers are too.
 - **Thirty more forms like that:** a statement of work, a decision record, a risk check. The board tells you what is still missing.
 - **Drop anything on it:** PDF pages, pictures, tables from CSV, notes from text. Any other file becomes a card that opens it.
 - **Take it out again:** PNG up to 16,000 pixels, PDF with text you can select, SVG.
