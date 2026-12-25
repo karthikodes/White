@@ -696,6 +696,44 @@ fn a_box_can_have_a_line_under_its_name_and_goes_by_the_name() {
 }
 
 #[test]
+fn a_table_is_named_without_a_colon_too() {
+    // All of these were written by models.
+    for (n, lines) in ["Now:\n  Size of it [table]\n  | Part | Lines |\n  | Core | 12 |\nNext:\n  ! Slow", "Now:\n  Size of it\n    | Part | Lines |\n    | Core | 12 |\nNext:\n  ! Slow", "Now:\n  Size of it:\n  | Part | Lines |\n  | Core | 12 |\nNext:\n  ! Slow"].iter().enumerate() {
+        let h = hub(&format!("c-named-{n}"));
+        assert_eq!(draw(&h, lines).problems, [], "{lines}");
+        let b = h.state().board.clone();
+        let t = b.solids().find(|i| i.kind == Kind::Table).unwrap();
+        assert_eq!(t.text, "Now: Size of it\nPart | Lines\nCore | 12", "{lines}");
+        // And one that is there gets more rows the same way.
+        assert_eq!(draw(&h, "Size of it\n  | Page | 30 |\n  | Core | 14 |").problems, []);
+        assert_eq!(h.state().board.items[&t.id].text, "Now: Size of it\nPart | Lines\nCore | 14\nPage | 30");
+        assert_eq!(h.state().board.solids().filter(|i| i.kind == Kind::Table).count(), 1);
+    }
+}
+
+#[test]
+fn a_table_shares_its_part_with_a_note_and_needs_no_outer_strokes() {
+    for (n, lines) in ["Now:\n  | Part | Lines |\n  | Core | 12 |\n  ? Which version\n  | Page | 30 |\nNext:\n  ! Slow", "Now:\n  Part | Lines\n  Core | 12\n  Page | 30\n  ? Which version\nNext:\n  ! Slow"].iter().enumerate() {
+        let h = hub(&format!("c-shared-{n}"));
+        assert_eq!(draw(&h, lines).problems, [], "{lines}");
+        let b = h.state().board.clone();
+        let t = b.solids().find(|i| i.kind == Kind::Table).unwrap();
+        assert_eq!(t.text, "\nPart | Lines\nCore | 12\nPage | 30", "{lines}");
+        for i in [t, item(&b, "Which version")] {
+            assert_eq!(b.parent(&i.id).map(|p| p.text.as_str()), Some("Now"));
+        }
+        assert_eq!(b.solids().count(), 5);
+        // The same lines again change nothing.
+        assert_eq!(draw(&h, lines).problems, []);
+        assert_eq!(h.state().board.solids().count(), 5, "{lines}: {}", text(&h.state().board));
+    }
+    // A stroke in the words of a box that stands among others is only a stroke.
+    let h = hub("c-stroke");
+    draw(&h, "Now:\n  First\n  This | that");
+    assert!(h.state().board.solids().any(|i| i.kind == Kind::Box && i.text == "This | that"));
+}
+
+#[test]
 fn tables_are_lines_with_strokes_and_change_row_by_row() {
     let h = hub("table");
     let draw = |lines: &str| {

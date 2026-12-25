@@ -4,11 +4,11 @@
 //!    short, few corners, not through other items.
 //! 2. Arrows that share a side get their own spot along it and their own lane where they turn, and are
 //!    straightened where possible. Arrows between the same two items run next to each other.
-//!    In a view with opened boxes an arrow crosses the wall of a box it leads out of at one point only, and goes around
-//!    boxes it has nothing to do with, if there is a way.
+//!    An arrow goes through the frame of a section, or the wall of an opened box, once if it leads out of it, and around those
+//!    it has nothing to do with, if there is a way. It does not run along a frame, where one could not tell them apart.
 //! 3. The words on an arrow go in the middle of its longest part, or where they are clear of everything else.
 
-use crate::look::{lid, title};
+use crate::look::{lid, title, wall_name};
 use crate::model::{Board, Item, Kind, Rect, Shape};
 use std::collections::BTreeMap;
 
@@ -27,6 +27,9 @@ const DIRS: [Point; 5] = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (0.0
 const TURNED: f64 = 48.0;
 /// Distance between lines that turn side by side.
 const LANE: f64 = 11.0;
+/// A line so close to a frame looks like a part of it.
+const NEAR: f64 = 5.0;
+const ALONG: f64 = 160.0;
 /// Side number for an end that is not attached to anything.
 const FREE: usize = 4;
 
@@ -88,7 +91,7 @@ struct Path {
     cost: f64,
 }
 
-fn crosses(p: Point, q: Point, r: &Rect) -> bool {
+pub fn crosses(p: Point, q: Point, r: &Rect) -> bool {
     p.0.min(q.0) < r.right() && p.0.max(q.0) > r.x && p.1.min(q.1) < r.bottom() && p.1.max(q.1) > r.y
 }
 
@@ -132,9 +135,33 @@ pub fn crossings(points: &[Point], r: &Rect) -> usize {
     count.sum()
 }
 
+/// How far a way runs on one of the edges of a frame, or so near that it looks like it.
+fn along(points: &[Point], r: &Rect) -> f64 {
+    let shared = |a: f64, b: f64, from: f64, to: f64| (a.max(b).min(to) - a.min(b).max(from)).max(0.0);
+    let on = |w: &[Point]| {
+        let (p, q) = (w[0], w[1]);
+        if (p.1 - q.1).abs() < 0.5 && ((p.1 - r.y).abs() < NEAR || (p.1 - r.bottom()).abs() < NEAR) {
+            shared(p.0, q.0, r.x, r.right())
+        } else if (p.0 - q.0).abs() < 0.5 && ((p.0 - r.x).abs() < NEAR || (p.0 - r.right()).abs() < NEAR) {
+            shared(p.1, q.1, r.y, r.bottom())
+        } else {
+            0.0
+        }
+    };
+    points.windows(2).map(on).sum()
+}
+
+/// A frame nearby, how often the arrow has to go through it, and what each time more costs.
+#[derive(Clone, Copy)]
+struct Wall {
+    rect: Rect,
+    free: usize,
+    cost: f64,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn best(
-    a: &End, sa: usize, pa: Point, b: &End, sb: usize, pb: Point, bend: Bend, blocks: &[Rect], walls: &[(Rect, usize)], beat: f64,
+    a: &End, sa: usize, pa: Point, b: &End, sb: usize, pb: Point, bend: Bend, blocks: &[Rect], walls: &[Wall], beat: f64,
 ) -> Option<Path> {
     let (da, db) = (DIRS[sa], DIRS[sb]);
     let p = (pa.0, pa.1);
@@ -166,7 +193,7 @@ fn best(
         [(p1.0, top), (q1.0, top)],
     ];
     // Along the wall of an opened box, on either side of it.
-    for (r, _) in walls {
+    for Wall { rect: r, .. } in walls {
         shapes.extend([r.x - LANE, r.x + LANE, r.right() - LANE, r.right() + LANE].map(|x| [(x, p1.1), (x, q1.1)]));
         shapes.extend([r.y - LANE, r.y + LANE, r.bottom() - LANE, r.bottom() + LANE].map(|y| [(p1.0, y), (q1.0, y)]));
     }
@@ -194,8 +221,9 @@ fn best(
                 cost += 900.0;
             }
         }
-        for (r, free) in walls {
-            cost += 900.0 * crossings(&points, r).saturating_sub(*free) as f64;
+        for w in walls {
+            cost += w.cost * crossings(&points, &w.rect).saturating_sub(w.free) as f64;
+            cost += if along(&points, &w.rect) > 24.0 { ALONG } else { 0.0 };
         }
         if cost < limit {
             found = Some(Path { points, cost });
@@ -242,8 +270,8 @@ struct Plan<'a> {
     /// Runs back along the first arrow between the same sides.
     back: bool,
     blocks: Vec<Rect>,
-    /// Opened boxes nearby, and how often the arrow has to go through the wall.
-    walls: Vec<(Rect, usize)>,
+    /// Sections and opened boxes nearby.
+    walls: Vec<Wall>,
 }
 
 pub fn routes(board: &Board) -> BTreeMap<String, Route> {
@@ -251,6 +279,13 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
     let mut plans: Vec<Plan> = vec![];
     let walls: Vec<&Item> =
         board.items.values().filter(|i| matches!(i.kind, Kind::Box | Kind::Note | Kind::Text | Kind::Image | Kind::Table) || (i.kind == Kind::Section && !i.text.is_empty())).collect();
+    // Going through a section one has nothing to do with is bad, but better than a way around the whole board.
+    let frames: Vec<(String, Rect, f64)> = board
+        .items
+        .values()
+        .filter(|i| i.kind == Kind::Section)
+        .map(|i| (i.id.clone(), i.rect(), if board.walls.contains(&i.id) { 900.0 } else { 260.0 }))
+        .collect();
     let mut between: BTreeMap<(String, String), [usize; 2]> = BTreeMap::new();
     for arrow in board.arrows() {
         let (Some(a), Some(b)) = (end(board, &arrow.from, &arrow.from_row, &arrow.start), end(board, &arrow.to, &arrow.to_row, &arrow.end)) else {
@@ -265,13 +300,16 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
         let blocks: Vec<Rect> = walls
             .iter()
             .filter(|i| Some(&i.id) != arrow.from.as_ref() && Some(&i.id) != arrow.to.as_ref())
-            .map(|i| if i.kind == Kind::Section { title(i) } else { i.rect().grow(8.0) })
+            .map(|i| if board.walls.contains(&i.id) { wall_name(i) } else if i.kind == Kind::Section { title(i) } else { i.rect().grow(8.0) })
             .filter(|r| r.touches(&near))
             .collect();
         let own = |id: &String| Some(id) == arrow.from.as_ref() || Some(id) == arrow.to.as_ref();
         let within = |r: &Rect, e: &End| r.has(e.rect.cx(), e.rect.cy());
-        let open = board.walls.iter().filter(|id| !own(id)).filter_map(|id| board.get(id)).map(Item::rect).filter(|r| r.touches(&near));
-        let open: Vec<(Rect, usize)> = open.map(|r| (r, usize::from(within(&r, &a) != within(&r, &b)))).collect();
+        let open: Vec<Wall> = frames
+            .iter()
+            .filter(|(id, r, _)| !own(id) && r.touches(&near))
+            .map(|(_, r, cost)| Wall { rect: *r, free: usize::from(within(r, &a) != within(r, &b)), cost: *cost })
+            .collect();
         // A second arrow between the same two items takes the same sides as the first.
         let hangs = |id: &Option<String>, row: &str, e: &End| format!("{}{}", id.as_deref().unwrap_or(""), if e.row { format!("|{}", crate::table::key(row)) } else { String::new() });
         let ends = (hangs(&arrow.from, &arrow.from_row, &a), hangs(&arrow.to, &arrow.to_row, &b));
@@ -388,13 +426,15 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
     out
 }
 
-/// Moves labels that would cover another arrow, another label or an item.
+/// Moves labels that would cover another arrow, another label, an item or the frame of a section. Right at the name of a section
+/// they would read like a part of it.
 fn place_labels(board: &Board, walls: &[&Item], routes: &mut BTreeMap<String, Route>) {
     let lines: Vec<(&str, Point, Point)> = {
         let all = routes.iter().filter_map(|(id, r)| Some((board.items.get_key_value(id)?.0, r)));
         all.flat_map(|(id, r)| r.points.windows(2).map(move |w| (id.as_str(), w[0], w[1]))).collect()
     };
-    let rooms: Vec<Rect> = walls.iter().map(|i| if i.kind == Kind::Section { title(i) } else { i.rect() }).collect();
+    let rooms: Vec<Rect> = walls.iter().map(|i| if board.walls.contains(&i.id) { wall_name(i).grow(6.0) } else if i.kind == Kind::Section { title(i).grow(6.0) } else { i.rect() }).collect();
+    let frames: Vec<Rect> = walls.iter().filter(|i| i.kind == Kind::Section).map(|i| i.rect()).collect();
     let mut taken: Vec<Rect> = vec![];
     for (id, route) in routes.iter_mut() {
         let Some(l) = board.get(id).and_then(crate::look::label) else { continue };
@@ -440,6 +480,7 @@ fn place_labels(board: &Board, walls: &[&Item], routes: &mut BTreeMap<String, Ro
                     }
                     cost += 400.0 * taken.iter().filter(|o| o.touches(&wide)).count() as f64;
                     cost += 300.0 * rooms.iter().filter(|o| o.touches(&near)).count() as f64;
+                    cost += 120.0 * frames.iter().filter(|o| o.touches(&near) && !o.contains(&near)).count() as f64;
                     if cost < found.0 {
                         found = (cost, c);
                     }

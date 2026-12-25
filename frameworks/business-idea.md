@@ -3,6 +3,7 @@ name: Business idea on one page
 kind: product
 use: Check a business idea before money goes into it, with the riskiest guess first
 words: business model, startup idea, lean canvas, business model canvas, canvas, business plan, new business, side business, open a shop, start a company, how do we earn money, revenue, revenue streams, channels, customer segments, idea on one page, will it make money, earn, side hustle
+rows: Customers, Problem, What we offer | How they find us, Money in, Money out | Hard to copy, Riskiest guesses, Test this first
 source: White, from common practice
 licence: MIT
 ---

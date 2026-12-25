@@ -115,6 +115,8 @@ pub fn router(house: Arc<House>) -> Router {
         .route("/files/words", get(file_words))
         .route("/files/{name}", get(give_file))
         .route("/export", post(export))
+        .route("/move", post(move_page))
+        .route("/picture/{page}", get(picture_of))
         .route("/export.svg", get(export_svg))
         .route("/export.png", get(export_png))
         .merge(crate::voice::routes())
@@ -216,6 +218,34 @@ async fn new(State(house): State<Arc<House>>, axum::Json(ask): axum::Json<Value>
         None => house.new_board(),
     };
     made.map_or_else(refused, |h| axum::Json(json!({ "page": h.id })).into_response())
+}
+
+/// `{page, project, before}`: where somebody let go of a page on the wall. No project makes it a board of its own.
+async fn move_page(State(house): State<Arc<House>>, axum::Json(ask): axum::Json<Value>) -> Response {
+    let made = tokio::task::spawn_blocking(move || house.move_page(ask["page"].as_str().unwrap_or(""), ask["project"].as_str(), ask["before"].as_str()));
+    match made.await {
+        Ok(Ok(())) => axum::Json(json!({})).into_response(),
+        Ok(Err(e)) => refused(e),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+/// A page as a small picture for the wall, in the look of whoever asks. The board does not have to be open for it.
+async fn picture_of(State(house): State<Arc<House>>, axum::extract::Path(page): axum::extract::Path<String>, Query(q): Asked) -> Response {
+    let made = tokio::task::spawn_blocking(move || {
+        let (board, files) = house.shown(&page)?;
+        let board = crate::unfold::unfold(&board, &board.tree(), None, 1, &Default::default()).board;
+        // Always the shape of the frame it hangs in, and never larger than on the screen. Of a very wide or long board one
+        // sees the beginning, as all of it would be too small to know it by.
+        let all = board.bounds()?.grow(36.0);
+        let w = all.w.max(all.h * 1.6).clamp(720.0, 1700.0);
+        let place = |from: f64, long: f64, room: f64| if long > room { from } else { from + (long - room) / 2.0 };
+        let area = crate::model::Rect::new(place(all.x, all.w, w), place(all.y, all.h, w / 1.6), w, w / 1.6);
+        draw::png(&draw::svg_on(&board, Some(area), paint(q.get("look").map_or("", String::as_str)), false, &files, draw::Ground::Whole), 2.0, 640.0).ok()
+    });
+    match made.await {
+        Ok(Some(png)) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], png).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn trash(State(house): State<Arc<House>>, Page(hub): Page) -> Response {
@@ -568,11 +598,18 @@ async fn export_png(Page(hub): Page, Query(q): Query<HashMap<String, String>>) -
 }
 
 /// What the Export window asks for: `kind` png, pdf or svg, `ids` for some items only, `all` for every page of the project,
-/// `sharp` for how many points one of ours becomes, `most` for a small preview, `ground` false for nothing behind it.
+/// `inside`, `level` and `open` for the level somebody is on and the boxes that are open for them, `sharp` for how many points one of ours becomes, `most` for a small preview, `ground` false for nothing behind it.
 async fn export(State(house): State<Arc<House>>, Page(hub): Page, axum::Json(ask): axum::Json<Value>) -> Response {
     // The title in a statement of its own: in one with the rest, its page would still be held when it is asked for again.
     let title = |h: &Hub| -> String { h.state().title.clone() };
-    let (name, board) = (title(&hub), shown(&hub, &HashMap::new()));
+    let seen = |h: &Hub| {
+        let board = h.state().board.clone();
+        let inside = ask["inside"].as_str().filter(|b| board.get(b).is_some());
+        let open = ask["open"].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v == &json!(true))).collect()).unwrap_or_default();
+        crate::unfold::unfold(&board, &board.tree(), inside, ask["level"].as_u64().unwrap_or(1) as usize, &open).board
+    };
+    let name = title(&hub);
+    let board = seen(&hub);
     let mut pages = vec![(name, board, hub.files())];
     if ask["all"] == json!(true) {
         pages.clear();

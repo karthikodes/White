@@ -3,6 +3,7 @@ name: Project charter
 kind: plan
 use: Get a project approved on one page, with the reason, the limits and the person who decides
 words: charter, project brief, kick-off, kickoff, project start, sponsor, approve a project, business case, mandate, start a project, authorize, authorise, founding document, project proposal, purpose and budget, success measures, aims, get a go-ahead, steering committee, say yes or no, yes or no, decision paper, decision brief, approval, sign off a project, one page for my boss, for management
+rows: The decision, Why now, Goal | In scope, Not in scope | Milestones | Money and people, Risks, Before we spend
 source: White, from common practice
 licence: MIT
 ---

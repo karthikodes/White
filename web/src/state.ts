@@ -1,7 +1,8 @@
 // What the page knows, and its live connection. A person's changes show at once and are sent;
 // for a field with an unanswered change of ours, news from others about that field is ignored.
-import { blank, type Fields, type Item, type Point, type Rect } from "./look.ts";
+import { blank, isOpen, outer, type Fields, type Item, type Point, type Rect } from "./look.ts";
 import { live, onNewKey, pageId, whyNot } from "./key.ts";
+import { BAND, SIDE, unfold, type Shape } from "./unfold.ts";
 import { routes, type Memory, type Route } from "./route.ts";
 
 export type Op = { add: Fields } | { set: string; to: Fields } | { remove: string };
@@ -46,8 +47,20 @@ export interface Change {
 
 /** Everything on the board, also what is inside boxes. */
 export const all = new Map<string, Item>();
-/** What is on the level one is on. Everything that draws, finds or moves something works with this. */
+/**
+ * What this person sees: the level they are on, and what is in the boxes that are open for them. Everything that draws,
+ * finds or moves something works with this. Where nothing is opened these are the items themselves. Otherwise they are
+ * copies at the places where they are seen, and `commit` turns changes to them into changes to what is stored.
+ */
 export const items = new Map<string, Item>();
+/** Where this person is, and what is open for them. Everybody has their own, and it is never written into the board. */
+export const here = { inside: null as string | null, level: 1, open: new Map<string, boolean>(), preview: false };
+/** The boxes one looks into, on this level. */
+export const opened = new Set<string>();
+/** How much is in each box, at any depth, and how much of it is still open. */
+export const inner = new Map<string, { all: number; open: number }>();
+/** Arrows that stand for finer ones further inside. One sees them, and changes the finer ones. */
+export const stands = new Set<string>();
 export const selection = new Set<string>();
 export const view = { x: 0, y: 0, zoom: 1 };
 export const app = {
@@ -72,7 +85,7 @@ export const app = {
   onlyOpen: false,
 };
 
-type Events = "items" | "select" | "view" | "chat" | "agents" | "link" | "title" | "undo" | "paint";
+type Events = "items" | "select" | "view" | "level" | "chat" | "agents" | "link" | "title" | "undo" | "paint";
 const listeners = new Map<Events, (() => void)[]>();
 export function on(names: Events | Events[], act: () => void): void {
   for (const n of [names].flat()) listeners.set(n, [...(listeners.get(n) ?? []), act]);
@@ -85,7 +98,7 @@ export function tell(...names: Events[]): void {
 export const hooks = {
   toScreen: (at: Point): Point => toScreen(...at),
   agentChange: (_c: Change, _before: Map<string, Item>) => {},
-  note: (_text: string) => {},
+  note: (_text: string, _ms?: number, _act?: [string, () => unknown]) => {},
   /** News about an AI that is called from the board. */
   ask: (_m: any): void => {},
   /** Something was just marked as done. */
@@ -95,10 +108,26 @@ export const hooks = {
   newRun: () => {},
   /** True while the person has something in hand. */
   busy: () => false,
+  /** Whether something is in hand that would be lost if one went into a box now. */
+  held: (): boolean => false,
+  /** The view was rewritten in the numbers of another level. */
+  rebased: (_by: (v: { x: number; y: number; zoom: number }) => { x: number; y: number; zoom: number }): void => {},
   /** Before this person changes something: what was only shown so far is settled. */
   settle: () => {},
   /** This page was moved to the trash. */
   gone: () => {},
+  /** The box one was in is gone. */
+  lost: () => {},
+  /** Somebody else decides now where the view goes. */
+  stopped: () => {},
+  /** All of what is seen is about to be shown, or a part of it. */
+  framed: (_to: { x: number; y: number; zoom: number }) => {},
+  /** The view has arrived where it was going. */
+  landed: () => {},
+  /** Whether there is a box to go into at this place on the screen. */
+  leads: (_x: number, _y: number): boolean => false,
+  /** Back on the level where this person was the last time. */
+  level: (_inside: string | null, _level: number): void => {},
   /** The board shows itself again, after it showed something else for a while. */
   shown: () => {},
   /** Before somebody else's change arrives. */
@@ -119,36 +148,161 @@ let sorted: Item[] | null = null;
 /** Nothing on it that can be seen. */
 export const isEmpty = () => inOrder().length === 0;
 /** Drawing order: big sections first, then everything by age. */
-export function inOrder(): Item[] {
-  sorted ??= [...items.values()].filter((i) => i.kind !== "legend").sort((a, b) => {
-    const [s, t] = [a.kind === "section", b.kind === "section"];
+export const inOrder = (): Item[] => (sorted ??= ordered(items.values()));
+export function ordered(list: Iterable<Item>): Item[] {
+  // What others lie on comes first: sections, and boxes one looks into.
+  const ground = (i: Item) => i.kind === "section" || opened.has(i.id);
+  return [...list].filter((i) => i.kind !== "legend").sort((a, b) => {
+    const [s, t] = [ground(a), ground(b)];
     if (s !== t) return s ? -1 : 1;
     if (s && a.w * a.h !== b.w * b.h) return b.w * b.h - a.w * a.h;
     return a.z - b.z || (a.id < b.id ? -1 : 1);
   });
-  return sorted;
 }
 const memory: Memory = new Map();
 let ways: Map<string, Route> | null = null;
 export function allRoutes(): Map<string, Route> {
-  ways ??= routes(items, memory);
+  ways ??= routes(items, memory, opened);
   return ways;
 }
-export const routesWith = (shown: Map<string, Item>) => routes(shown, memory);
+export const routesWith = (shown: Map<string, Item>) => routes(shown, memory, opened);
 
 /** After items changed: order and arrows have to be worked out again. */
 export function touched(): void {
   sorted = null;
   ways = null;
+  version++;
 }
 
-/** Puts an item on the level that is seen, or takes it off. An arrow is there when both its ends are. */
+/** Set once something lies in a box. Until then all of this costs nothing. */
+let deep = false;
+/** Goes up by one with every change, for whoever keeps something that was worked out from the items. */
+export let version = 0;
+
+export interface Fold {
+  /** How wide rows may be before they go on below. */
+  shape: Shape;
+  items: Map<string, Item>;
+  open: Set<string>;
+  stands: Set<string>;
+}
+/** One level of a board as it is seen, with what is in the boxes that are open. */
+export function fold(from: ReadonlyMap<string, Item>, inside: string | null, level = 1, chosen: Map<string, boolean> = new Map(), shape?: Shape): Fold {
+  const legend = [...from.values()].find((i) => i.kind === "legend"), solid = new Map(from);
+  if (legend) solid.delete(legend.id);
+  const u = unfold(solid, inside, level, chosen, shape), out: Fold = { shape: u.shape, items: new Map(), open: u.open, stands: new Set() };
+  for (const [id, r] of u.places) {
+    const i = from.get(id)!;
+    out.items.set(id, i.x === r.x && i.y === r.y && i.w === r.w && i.h === r.h ? i : { ...i, ...r });
+  }
+  const at = (a: Point | null, b: Point | null) => a === b || !!a && !!b && a[0] === b[0] && a[1] === b[1];
+  for (const a of u.arrows) {
+    const i = a.item, [start, end] = u.ends.get(i.id) ?? [null, null], real = i.from === a.from && i.to === a.to;
+    if (!real) out.stands.add(i.id);
+    out.items.set(i.id, real && a.text === i.text && at(start, i.start) && at(end, i.end) ? i : { ...i, from: a.from, to: a.to, start, end, text: a.text });
+  }
+  if (legend && !inside) out.items.set(legend.id, legend);
+  return out;
+}
+/** The shape of what is open, kept while one works on it: rows break anew when something is opened or shut, and not at a letter more. */
+let shape: { of: string; is: Shape } | null = null;
+/** Works out again what is seen. */
+export function refold(): void {
+  if (here.inside && !all.has(here.inside)) {
+    // Somebody took the box away one was in.
+    here.inside = null;
+    hooks.lost();
+  }
+  const of = JSON.stringify([here.inside, here.level, [...here.open]]), f = fold(all, here.inside, here.level, here.open, shape?.of === of ? shape.is : undefined);
+  shape = { of, is: f.shape };
+  items.clear();
+  for (const [id, i] of f.items) items.set(id, i);
+  for (const [to, now] of [[opened, f.open], [stands, f.stands]] as const) to.clear(), now.forEach((id) => to.add(id));
+  inner.clear();
+  for (const i of all.values()) {
+    if (!i.inside || i.kind === "section" || i.kind === "pen" || i.kind === "arrow") continue;
+    const seen = new Set<string>();
+    for (let b: string | null = i.inside; b && !seen.has(b); b = all.get(b)?.inside ?? null) {
+      seen.add(b);
+      const n = inner.get(b) ?? { all: 0, open: 0 };
+      inner.set(b, { all: n.all + 1, open: n.open + Number(isOpen(i)) });
+    }
+  }
+  for (const id of selection) if (!items.has(id)) selection.delete(id);
+  touched();
+}
+export const isDeep = () => deep;
+
+/** Everything in these boxes, at any depth. */
+export function within(ids: Iterable<string>): Item[] {
+  const out: Item[] = [], seen = new Set(ids);
+  if (!deep) return out;
+  for (let more = true; more; ) {
+    more = false;
+    for (const i of all.values()) if (i.inside && seen.has(i.inside) && !seen.has(i.id)) seen.add(i.id), out.push(i), (more = true);
+  }
+  return out;
+}
+/** The open box a place on the screen lies in, the innermost one. `but`: what is being moved is not in itself. */
+export function boxAt(x: number, y: number, but: ReadonlySet<string> = new Set(), walls: ReadonlyMap<string, Rect> = items): string | null {
+  let best: string | null = null, least = Infinity;
+  for (const id of opened) {
+    const b = walls.get(id);
+    if (b && !but.has(id) && has(b, x, y) && b.w * b.h < least) [best, least] = [id, b.w * b.h];
+  }
+  return best ?? here.inside;
+}
+/** How far what is seen of a level lies from what is stored, near a place. */
+export function shiftAt(box: string | null, x: number, y: number, but: ReadonlySet<string> = new Set()): Point {
+  if (!opened.size) return [0, 0];
+  let best: Point | null = null, far = Infinity;
+  for (const i of items.values()) {
+    const real = all.get(i.id);
+    if (!real || i.kind === "arrow" || i.inside !== box || but.has(i.id)) continue;
+    const d = Math.hypot(i.x + i.w / 2 - x, i.y + i.h / 2 - y);
+    if (d < far) [best, far] = [[i.x - real.x, i.y - real.y], d];
+  }
+  const b = box ? items.get(box) : undefined;
+  return best ?? (b ? [b.x + SIDE, b.y + BAND] : [0, 0]);
+}
+
+/** Where things were when somebody took them in hand. While others make room, the way one has moved them still counts from there. */
+let grip = { gesture: "", at: new Map<string, { seen: Item; real: Item }>() };
+/** What somebody did to what they see, as changes to what is stored. */
+function real(ops: Op[], gesture = ""): Op[] {
+  if (!opened.size && !here.inside) return ops;
+  if (!gesture || gesture !== grip.gesture) grip = { gesture, at: new Map() };
+  const less = (p: Point | null | undefined, by: Point): Point | null | undefined => p && [p[0] - by[0], p[1] - by[1]];
+  return ops.map((op) => {
+    if ("add" in op) {
+      const f = op.add;
+      if (f.inside !== undefined || f.kind === "arrow" && f.from && f.to) return op;
+      const [x, y] = f.kind === "arrow" ? (f.start ?? f.end ?? [0, 0]) as Point : [f.x! + (f.w ?? 0) / 2, f.y! + (f.h ?? 0) / 2], box = boxAt(x, y, new Set([f.id!])), by = shiftAt(box, x, y, new Set([f.id!]));
+      const to: Fields = { ...f, ...(box ? { inside: box } : {}) };
+      if (f.kind !== "arrow") [to.x, to.y] = [Math.round(f.x! - by[0]), Math.round(f.y! - by[1])];
+      for (const k of ["start", "end"] as const) if (f[k]) to[k] = less(f[k], by)!;
+      return { add: to };
+    }
+    if (!("set" in op)) return op;
+    const now = items.get(op.set), old = all.get(op.set);
+    // A new place in another box is said in the numbers of that box already.
+    if (!now || !old || now === old || "inside" in op.to) return op;
+    let g = grip.at.get(op.set);
+    if (!g) grip.at.set(op.set, (g = { seen: { ...now }, real: { ...old } }));
+    const to = { ...op.to };
+    for (const k of ["x", "y", "w", "h"] as const) if (to[k] !== undefined) to[k] = Math.round(g.real[k] + to[k]! - g.seen[k]);
+    for (const k of ["start", "end"] as const) {
+      const p = to[k];
+      if (p) to[k] = less(p, g.seen[k] && g.real[k] ? [g.seen[k]![0] - g.real[k]![0], g.seen[k]![1] - g.real[k]![1]] : shiftAt(boxAt(...p), ...p))!;
+    }
+    return { set: op.set, to };
+  });
+}
+
+/** Puts an item on the page, or takes it off, while nothing lies in boxes. An arrow is there when both its ends are. */
 function level(i: Item): void {
-  const ends = [i.from, i.to].filter((e) => e !== null), was = items.has(i.id);
-  const seen = i.kind === "arrow" && ends.length ? ends.every((e) => items.has(e)) : i.inside === null;
-  if (seen) items.set(i.id, i);
-  else if (items.delete(i.id)) selection.delete(i.id);
-  if (was !== seen && i.kind !== "arrow") for (const a of all.values()) if (a.from === i.id || a.to === i.id) level(a);
+  const ends = [i.from, i.to].filter((e) => e !== null);
+  if (i.kind !== "arrow" || !ends.length || ends.every((e) => items.has(e))) items.set(i.id, i);
 }
 function apply(op: Op, skip?: (id: string, field: string) => boolean): void {
   const newer = (id: string, f: Fields) => (skip ? Object.fromEntries(Object.entries(f).filter(([k]) => !skip(id, k))) as Fields : f);
@@ -157,22 +311,25 @@ function apply(op: Op, skip?: (id: string, field: string) => boolean): void {
     // The answer to an addition of ours may come after more was written into it.
     if (there) assign(there, newer(op.add.id!, op.add));
     else all.set(op.add.id!, list(op.add));
-    level(all.get(op.add.id!)!);
+    deep ||= !!op.add.inside;
+    if (!deep) level(all.get(op.add.id!)!);
   } else if ("set" in op) {
     const item = all.get(op.set);
     if (!item) return;
     if (op.to.done && !item.done) hooks.done(op.set);
     assign(item, newer(op.set, op.to));
-    if ("inside" in op.to || "from" in op.to || "to" in op.to) level(item);
+    deep ||= !!op.to.inside;
   } else {
-    for (const i of [all.get(op.remove), ...[...all.values()].filter((i) => i.from === op.remove || i.to === op.remove)]) {
-      if (!i) continue;
+    const gone = new Set([op.remove, ...within([op.remove]).map((i) => i.id)]);
+    for (const i of [...all.values()].filter((i) => gone.has(i.id) || gone.has(i.from ?? "") || gone.has(i.to ?? ""))) {
       all.delete(i.id);
       items.delete(i.id);
       selection.delete(i.id);
     }
   }
 }
+/** After changes: what is seen is worked out again where it is more than the items themselves. */
+const anew = () => (deep || here.inside ? refold() : touched());
 
 // The connection
 
@@ -214,8 +371,18 @@ export const ask = (message: object) =>
 export function commit(ops: Op[], gesture?: string): void {
   if (!ops.length) return;
   hooks.settle();
+  keep(real(ops, gesture), gesture);
+}
+/** Shows a change here without telling anybody, for the moments between two messages while something is in hand. */
+export function preview(ops: Op[], gesture: string): void {
+  for (const op of real(ops, gesture)) apply(op);
+  anew();
+  tell("paint", "items");
+}
+/** Changes to what is stored. */
+export function keep(ops: Op[], gesture?: string): void {
   for (const op of ops) apply(op);
-  touched();
+  anew();
   const message = { n: ++count, ops: structuredClone(ops), ...(gesture ? { gesture } : {}) };
   waiting.push(message);
   if (app.linked) send({ t: "change", ...message });
@@ -261,14 +428,14 @@ function hear(m: Record<string, any>): void {
       items.clear();
       all.clear();
       for (const f of m.items) all.set(f.id, list(f));
+      deep = [...all.values()].some((i) => i.inside);
       // Arrows last, when it is known where their ends are.
-      for (const i of all.values()) if (i.kind !== "arrow") level(i);
-      for (const i of all.values()) if (i.kind === "arrow") level(i);
+      if (!deep) for (const arrows of [false, true]) for (const i of all.values()) if ((i.kind === "arrow") === arrows) level(i);
       // Changes made while the connection was away.
       const again = [...unsent(), ...waiting];
       waiting = [];
-      touched();
-      for (const w of again) commit(w.ops, w.gesture);
+      anew();
+      for (const w of again) keep(w.ops, w.gesture);
       for (const id of selection) if (!items.has(id)) selection.delete(id);
       const first = !app.ready;
       app.ready = true;
@@ -306,7 +473,7 @@ function hear(m: Record<string, any>): void {
         const i = "set" in op ? all.get(op.set) : undefined;
         if (i) i.edited_by = c.who;
       }
-      touched();
+      anew();
       if (c.agent || c.turned) hooks.agentChange(c, before);
       if (c.turned) {
         for (const l of app.lines) if (l.step === c.turned.step) l.undone = c.turned.undone;
@@ -440,15 +607,17 @@ export function boundsOf(i: Item): Rect | null {
   const r = allRoutes().get(i.id);
   return r ? around(r.points.map(([x, y]) => ({ x, y, w: 0, h: 0 }))) : null;
 }
+/** With the names of sections, which stand above them. */
 export const boundsOfAll = (list: Iterable<Item> = items.values()) =>
-  around([...list].filter((i) => i.kind !== "legend").map(boundsOf).filter((r): r is Rect => r !== null));
+  around([...list].filter((i) => i.kind !== "legend").map((i) => (i.kind === "section" ? outer(i) : boundsOf(i))).filter((r): r is Rect => r !== null));
 
 /** What a section carries when it moves. The same rule as in the program. */
 export function contents(s: Item): Item[] {
   if (s.kind !== "section") return [];
   const area = { x: s.x - 1, y: s.y - 1, w: s.w + 2, h: s.h + 2 };
   return inOrder().filter((i) => {
-    if (i.id === s.id) return false;
+    // What is in an open box in it goes along with that box.
+    if (i.id === s.id || i.inside !== s.inside) return false;
     if (i.kind === "section") {
       return i.w * i.h < s.w * s.h && i.x >= area.x && i.y >= area.y && right(i) <= right(area) && bottom(i) <= bottom(area);
     }

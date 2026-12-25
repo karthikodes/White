@@ -327,7 +327,8 @@ test("a thousand items stay smooth", async () => {
 test("what is inside a box is not drawn on top of the page around it", async () => {
   const s = await start(), p = await open(b, s.address);
   await run(["draw", s.file], ["Customer -> Shop", "inside Shop:", "  Cart -> Pay", "Pay [in Shop] -> Customer"]);
-  await p.waitForFunction(() => (window as any).whiteboard.items.size === 3);
+  // The arrow from inside is seen as one from the box.
+  await p.waitForFunction(() => (window as any).whiteboard.items.size === 4);
   const texts = () => p.evaluate(() => [...(window as any).whiteboard.items.values()].map((i: any) => i.text).filter(Boolean).sort());
   assert.deepEqual(await texts(), ["Customer", "Shop"]);
   await p.reload();

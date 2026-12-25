@@ -3,6 +3,7 @@ name: Deployment view
 kind: architecture
 use: Show where software runs, how one reaches it and what happens when a part fails
 words: deployment, infrastructure, hosting, cloud architecture, network, servers, kubernetes, aws, azure, regions, environments, production setup, where does it run, nodes, traffic, load balancer, zones, data centre, data center, clusters, runs on, subnets, failover
+rows: Comes in through | <Place it runs in> | Data | When something fails, Who can change it, Watched by
 source: White, after the C4 model by Simon Brown, https://c4model.com/diagrams/deployment (CC BY 4.0)
 licence: CC BY 4.0
 ---

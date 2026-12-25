@@ -47,6 +47,7 @@ Still open:
    Shop -> Prices | Apples
    ```
 
+   Something else between the rows, such as a note, and the section holds the table and the note. Forgotten outer strokes do no harm.
    Sent again, a row with the same first cell is replaced and others are added. `remove Prices | Apples` takes one out. `{green}` after a head colours the column,
    after a first cell the row. `<br>` is a new line in a cell, `\|` a stroke. An arrow can end at a row: `Prices | Apples`.
 
@@ -64,7 +65,7 @@ Still open:
    - meaning: `step` `system` `pain` `question` `decision` `idea` `task`
    - state: `done` `open`
    - look: a colour name or `#hex`, `fill` `outline` `dashed`, `title` `heading` `small`, `hand` `code` (fonts), `left` `centre`
-   - place, only when it matters: `right of X`, `left of X`, `above X`, `below X`, `in X`, `between X and Y`, `on the page`
+   - place, only when it matters (the board lays things out itself, sections in rows from top to bottom in the order they are written): `right of X`, `left of X`, `above X`, `below X`, `in X`, `between X and Y`, `on the page`
    - exact place and size, which `look` gives when asked: `at 120,80`, `160x70`
    - `id=o2`, only when two items have the same words. Then `o2` is its name.
 

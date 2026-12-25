@@ -1,16 +1,18 @@
 // Mouse, touch, pen and keyboard on the board.
-import { blank, onGrid, title as titleOf, heightFor, type Item, type Font, type Kind, type Point, type Rect, type Shape, type Size } from "./look.ts";
-import { DOTS, HANDLES, canvas, corners, dotsOf, dotted, drawnWays, labelBox, overlay, plusAt, wordsUnder } from "./draw.ts";
+import { blank, nameOf, onGrid, heightFor, type Item, type Font, type Kind, type Point, type Rect, type Shape, type Size } from "./look.ts";
+import { DOTS, HANDLES, canvas, corners, dotsOf, dotted, doorOf, drawnWays, labelBox, nameBox, overlay, plusAt, wordsUnder } from "./draw.ts";
 import { fitted, follow, startEditing, stopEditing, tick } from "./edit.ts";
 import { pageId } from "./key.ts";
 import { safe } from "./rich.ts";
 import { addColumn, addRow, enter, pullBorder } from "./cells.ts";
 import { cellAt, grid, tint, cells as cellsOf } from "./table.ts";
-import { arrive, fit, goTo, hasArrived, overview, stopTrip, takeView, zoomAt } from "./motion.ts";
+import { arrive, fit, goTo, hasArrived, overview, slideAll, stopTrip, takeView, zoomAt } from "./motion.ts";
+import { ALL, back, enter as goInside, hasLevels, levelItems, showThem, toLevel, toggle } from "./levels.ts";
 import { bring, fetchFrom, openFile, takeWords, titleIn } from "./files.ts";
 import { branch, forget, keepTidy, linesNow, pointAt, pointed, putBack, quick, tidying } from "./more.ts";
 import {
-  app, around, bottom, boundsOf, commit, contents, has, hold, hooks, inOrder, items, newId, right, select, selection, send, tell, toWorld, touched, touches, view,
+  all, app, around, bottom, boundsOf, boxAt, commit, contents, has, here, hold, hooks, inner, inOrder, isDeep, items, newId, opened, preview, refold, right, select, selection, send, shiftAt, stands, tell, touched,
+  toWorld, touches, view, within,
   type Op,
 } from "./state.ts";
 
@@ -57,6 +59,8 @@ type Hit =
   | { at: "border"; which: number }
   | { at: "item"; id: string }
   | { at: "inside"; id: string }
+  /** The sign on a closed box that goes in. */
+  | { at: "door"; id: string }
   | null;
 
 function near(p: Point, x: number, y: number, far: number): boolean {
@@ -107,6 +111,8 @@ export function hit(x: number, y: number, touch: boolean): Hit {
   for (let k = order.length - 1; k >= 0; k--) {
     const i = order[k]!;
     if (!hasArrived(i.id, now)) continue;
+    const d = tool.now === "select" ? doorOf(i) : null;
+    if (d && has({ x: d.x - more, y: d.y - more, w: d.w + 2 * more, h: d.h + 2 * more }, x, y)) return { at: "door", id: i.id };
     if (i.kind === "arrow") {
       const r = drawnWays.get(i.id);
       if (!r) continue;
@@ -115,9 +121,10 @@ export function hit(x: number, y: number, touch: boolean): Hit {
       for (let n = 1; n < r.points.length; n++) {
         if (toLine([x, y], r.points[n - 1]!, r.points[n]!) < (touch ? 14 : 7) / view.zoom) return { at: "item", id: i.id };
       }
-    } else if (i.kind === "section") {
-      const name = titleOf(i);
-      if (i.text && has({ x: name.x - 6, y: name.y - 3, w: name.w + 12, h: i.y - name.y + 3 }, x, y)) return { at: "item", id: i.id };
+    } else if (i.kind === "section" || opened.has(i.id)) {
+      const name = i.kind === "section" ? nameBox(i) : { x: i.x + 12, y: i.y, w: i.w - 24 };
+      if (i.kind !== "section" && has({ ...name, h: 44 }, x, y)) return { at: "item", id: i.id };
+      if (i.kind === "section" && i.text && has({ x: name.x - 6, y: name.y - 3, w: name.w + 12, h: i.y - name.y + 3 }, x, y)) return { at: "item", id: i.id };
       if (!has({ x: i.x - more, y: i.y - more, w: i.w + 2 * more, h: i.h + 2 * more }, x, y)) continue;
       const edge = 8 / view.zoom;
       const border = x < i.x + edge || x > right(i) - edge || y < i.y + edge || y > bottom(i) - edge;
@@ -213,10 +220,7 @@ function stream(gesture: string): (ops: Op[], last?: boolean) => void {
     const now = performance.now();
     if (!last && now - sent < 33) {
       // Show it here now. The next message carries the newest place anyway.
-      for (const op of ops) if ("set" in op) Object.assign(items.get(op.set) ?? {}, op.to);
-      touched();
-      tell("paint", "items");
-      return;
+      return preview(ops, gesture);
     }
     sent = now;
     commit(ops, gesture);
@@ -255,7 +259,7 @@ function marquee(x0: number, y0: number, add: boolean): Gesture {
         if (!b) return false;
         // Sections and arrows only when the whole of them is in the frame.
         const whole = b.x >= m.x && b.y >= m.y && right(b) <= right(m) && bottom(b) <= bottom(m);
-        return i.kind === "section" || i.kind === "arrow" ? whole : touches(b, m);
+        return i.kind === "section" || i.kind === "arrow" || opened.has(i.id) ? whole : touches(b, m);
       });
       select([...start, ...inside.map((i) => i.id)]);
       tell("paint");
@@ -268,11 +272,22 @@ function marquee(x0: number, y0: number, add: boolean): Gesture {
   };
 }
 
-function copies(list: Item[], dx: number, dy: number): Item[] {
+/** What is in these boxes, as it is stored, and the arrows from and to it. */
+function deepOf(list: Item[]): Item[] {
+  const ids = new Set(list.map((i) => i.id)), deep = within(ids), known = new Set([...ids, ...deep.map((i) => i.id)]);
+  if (deep.length) for (const a of all.values()) if (a.kind === "arrow" && a.from && a.to && !ids.has(a.id) && known.has(a.from) && known.has(a.to)) deep.push(a);
+  return deep;
+}
+function copies(list: Item[], dx: number, dy: number, deep = deepOf(list)): Item[] {
   const names = new Map(list.map((i) => [i.id, newId(i.id.replace(/_[a-z0-9]{6}$/, "").slice(0, 24) + "_")] as const));
   let z = Math.max(0, ...[...items.values()].map((i) => i.z));
   const shift = (p: Point | null): Point | null => p && [p[0] + dx, p[1] + dy];
-  return [...list]
+  // What is in a box that is copied comes along, at the same places in the new one.
+  for (const i of deep) names.set(i.id, newId(i.id.replace(/_[a-z0-9]{6}$/, "").slice(0, 24) + "_"));
+  const name = (id: string | null) => id && (names.get(id) ?? id);
+  const inner = [...deep].sort((a, b) => Number(a.kind === "arrow") - Number(b.kind === "arrow")).map((i) => ({ ...structuredClone(i), id: names.get(i.id)!, inside: name(i.inside), from: name(i.from), to: name(i.to), edited_by: "" }));
+  // Boxes first, then what is in them.
+  const outer: Item[] = [...list]
     .sort((a, b) => Number(a.kind === "arrow") - Number(b.kind === "arrow") || a.z - b.z)
     .flatMap((i) => {
       const way = i.kind === "arrow" ? drawnWays.get(i.id)?.points : null;
@@ -284,8 +299,9 @@ function copies(list: Item[], dx: number, dy: number): Item[] {
       const [from, start] = link(i.from, i.start, way?.[0]);
       const [to, end] = link(i.to, i.end, way?.[way.length - 1]);
       if (i.kind === "arrow" && !((from || start) && (to || end))) return [];
-      return [{ ...structuredClone(i), id: names.get(i.id)!, from, to, start, end, x: round(i.x + dx), y: round(i.y + dy), z: ++z, edited_by: "" }];
+      return [{ ...structuredClone(i), id: names.get(i.id)!, from, to, start, end, x: round(i.x + dx), y: round(i.y + dy), z: ++z, edited_by: "", inside: null }];
     });
+  return [...outer.filter((i) => i.kind !== "arrow"), ...inner, ...outer.filter((i) => i.kind === "arrow")];
 }
 export const adding = (list: Item[]): Op[] => list.map((i) => ({ add: Object.fromEntries(Object.entries(i).filter(([, v]) => v !== null && v !== "")) }));
 
@@ -298,13 +314,15 @@ function carried(ids: Iterable<string>): Item[] {
     all.add(i);
     contents(i).forEach((c) => all.add(c));
   }
-  return [...all];
+  // What is in a box goes with it, and is not carried a second time.
+  const own = new Set(within([...all].map((i) => i.id)).map((i) => i.id));
+  return [...all].filter((i) => !own.has(i.id));
 }
 /** These items, what is in them, and the arrows between them. */
 export const withAll = (ids: Iterable<string>): Item[] => withArrows(carried(ids));
 function withArrows(list: Item[]): Item[] {
   const ids = new Set(list.map((i) => i.id));
-  return [...new Set([...list, ...[...items.values()].filter((i) => i.kind === "arrow" && ids.has(i.from ?? "") && ids.has(i.to ?? ""))])];
+  return [...new Set([...list, ...[...items.values()].filter((i) => i.kind === "arrow" && !stands.has(i.id) && ids.has(i.from ?? "") && ids.has(i.to ?? ""))])];
 }
 
 function moveThem(x0: number, y0: number, e: PointerEvent): Gesture {
@@ -318,7 +336,28 @@ function moveThem(x0: number, y0: number, e: PointerEvent): Gesture {
   const skip = new Set(them.map((i) => i.id));
   const box = around([...selection].map((s) => items.get(s)).filter((i): i is Item => !!i && i.kind !== "arrow"));
   hold(them.map((i) => i.id));
-  const push = stream(newId("m"));
+  const gesture = newId("m"), push = stream(gesture);
+  // Into another box, or out of the one they are in: where the pointer lets go.
+  const own = new Set([...skip, ...within(skip).map((i) => i.id)]), home = them[0]?.inside ?? null;
+  const goal = (x: number, y: number): string | null => {
+    if (!isDeep()) return home;
+    const order = inOrder();
+    for (let k = order.length - 1; k >= 0; k--) {
+      const i = order[k]!;
+      if (own.has(i.id) || i.kind === "arrow" || i.kind === "pen" || i.kind === "section" || opened.has(i.id) || !has(i, x, y)) continue;
+      if (inner.has(i.id)) return i.id;
+      break;
+    }
+    return boxAt(x, y, own, walls ?? undefined);
+  };
+  /** Where boxes stand open nothing makes room while something is in the air: it would run away from the hand. */
+  const walls = opened.size ? new Map([...opened].filter((id) => !own.has(id)).map((id) => [id, { ...items.get(id)! }])) : null, air = walls && [...own].map((id) => items.get(id)).filter((i): i is Item => !!i).map((i) => ({ ...i }));
+  const lift = (dx: number, dy: number) => {
+    const p = (q: Point | null): Point | null => q && [q[0] + dx, q[1] + dy];
+    for (const i of air!) if (items.has(i.id)) items.set(i.id, { ...i, x: i.x + dx, y: i.y + dy, start: p(i.start), end: p(i.end) });
+    touched();
+    tell("paint", "items");
+  };
   const ops = (dx: number, dy: number): Op[] =>
     from.map((f) => {
       if (!f.arrow) return { set: f.i, to: { x: round(f.x + dx), y: round(f.y + dy) } };
@@ -336,20 +375,72 @@ function moveThem(x0: number, y0: number, e: PointerEvent): Gesture {
   };
   const done = () => {
     overlay.guides = [];
+    overlay.target = null;
+    overlay.sinks = false;
     hold([]);
     tell("paint", "select");
   };
   return {
-    move: (x, y, e) => push(ops(...shift(x, y, e))),
+    move(x, y, e) {
+      if (walls) lift(...shift(x, y, e));
+      else push(ops(...shift(x, y, e)));
+      const to = goal(x, y);
+      overlay.target = to !== home && to !== here.inside ? to : null;
+      // What is about to go into a box lets one see that box.
+      overlay.sinks = !!overlay.target;
+    },
     end(x, y, e) {
-      push(ops(...shift(x, y, e)), true);
+      const to = goal(x, y), by = shift(x, y, e), was = new Map([...items].map(([id, i]) => [id, { ...i }]));
+      const them = from.map((f) => was.get(f.i)).filter((i): i is Item => !!i);
+      if (walls) refold();
+      if (to === home || !walls) push(ops(...by), to === home);
+      if (to !== home) moveInto(them, to, gesture);
+      if (walls) slideAll(was, () => null, 300);
       done();
     },
     cancel() {
-      push(ops(0, 0), true);
+      if (walls) refold();
+      else push(ops(0, 0), true);
       done();
     },
   };
+}
+
+/** Puts things into a box, or on the level around one. Where that can be seen they stay where they are on the screen. */
+export function moveInto(list: Item[], to: string | null, gesture = newId("i"), tellIt = true): void {
+  const r = around(list.filter((i) => i.kind !== "arrow")) ?? around(list.flatMap((i) => [i.start, i.end]).filter((p) => p !== null).map(([x, y]) => ({ x, y, w: 0, h: 0 })));
+  if (!r || list.some((i) => i.id === to)) return;
+  const ids = new Set(list.map((i) => i.id)), name = to ? nameOf(all.get(to)!) || "the box" : app.title;
+  let [dx, dy] = [0, 0];
+  if (to === here.inside || opened.has(to ?? "")) {
+    const [a, b] = shiftAt(to, r.x + r.w / 2, r.y + r.h / 2, ids);
+    [dx, dy] = [-a, -b];
+  } else {
+    // Out of sight: under what is there, or beside the box it comes out of.
+    const l = levelItems(to), from = list[0]!.inside ? l.items.get(list[0]!.inside) : undefined, solid = [...l.items.values()].filter((i) => i.kind !== "arrow" && i.kind !== "legend" && !ids.has(i.id));
+    const b = around(solid), at = { x: from ? from.x + from.w + 48 : b ? b.x : 0, y: from ? from.y : b ? b.y + b.h + 48 : 0, w: r.w, h: r.h };
+    while (solid.some((i) => touches(i, { x: at.x - 20, y: at.y - 20, w: at.w + 40, h: at.h + 40 }))) at.y += 24;
+    [dx, dy] = [onGrid(at.x) - r.x, onGrid(at.y) - r.y];
+  }
+  const p = (q: Point | null) => q && [round(q[0] + dx), round(q[1] + dy)] as Point;
+  commit(list.map((i) => ({ set: i.id, to: { inside: to, ...(i.kind === "arrow" ? { start: p(i.start), end: p(i.end) } : { x: round(i.x + dx), y: round(i.y + dy) }) } })), gesture);
+  if (tellIt && !list.some((i) => items.has(i.id))) hooks.note(to ? `Put into ${name}.` : `Now on ${name || "the page"}.`, 4000, ["Show", () => showThem([list[0]!.id])]);
+}
+/** A new box around what is chosen: outside only its name shows. */
+export function boxUp(): void {
+  const list = carried(selection), r = around(list.filter((i) => i.kind !== "arrow"));
+  if (!r) return;
+  const gesture = newId("i"), box = { ...blank(newId("b"), "box"), w: 216, h: 96, color: list.find((i) => i.kind === "box")?.color ?? "ink" } as Item;
+  [box.x, box.y] = [onGrid(r.x + r.w / 2 - 108), onGrid(r.y + r.h / 2 - 48)];
+  const home = list[0]!.inside;
+  commit([...adding([{ ...box, ...(home && !opened.size ? { inside: home } : {}) }]), ...list.map((i) => ({ set: i.id, to: { inside: box.id } }))], gesture);
+  select([box.id]);
+  startEditing(box.id, { gesture });
+}
+/** Out of the box they are in, and beside it. */
+export function takeOutOf(): void {
+  const list = carried(selection), box = all.get(list[0]?.inside ?? "");
+  if (box) moveInto(list.filter((i) => i.inside === box.id), box.inside);
 }
 
 function resizeThem(which: number, x0: number, y0: number): Gesture {
@@ -660,8 +751,10 @@ function press1(id: string, x0: number, y0: number, e: PointerEvent, twice: bool
     },
     end(x, y, e) {
       if (moving) moving.end(x, y, e);
-      else if (twice) items.get(id)?.kind === "box" && items.get(id)!.src ? void openFile(items.get(id)!) : startEditing(id);
+      else if (twice) inner.has(id) && !opened.has(id) ? goInside(items.get(id)!) : items.get(id)?.kind === "box" && items.get(id)!.src ? void openFile(items.get(id)!) : startEditing(id);
       else if (!add && act(id, x, y, was)) return;
+      // Where boxes stand open, a click opens one more.
+      else if (!add && opened.size && inner.has(id) && !opened.has(id)) last.t = 0, toggle(id);
       else if (was && !add && selection.size > 1) select([id]);
     },
     cancel: () => moving?.cancel?.(),
@@ -708,6 +801,7 @@ canvas.addEventListener("pointerdown", (e) => {
   else if (t === "box" || t === "note" || t === "section" || t === "text") doing = place(t, x, y);
   else {
     const h = hit(x, y, touch), one = dotted();
+    if (h?.at === "end" && stands.has(h.id)) return;
     // Two quick presses on the same spot: write.
     const twice = e.timeStamp - last.t < 380 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < (touch ? 24 : 6);
     last = { t: twice ? 0 : e.timeStamp, x: e.clientX, y: e.clientY };
@@ -719,6 +813,7 @@ canvas.addEventListener("pointerdown", (e) => {
     else if (h?.at === "corner") doing = resizeThem(h.which, x, y);
     else if (h?.at === "dot" && one) doing = connect(x, y, one, null, DOTS[h.which]!.dir);
     else if (h?.at === "end") doing = connect(x, y, null, { arrow: items.get(h.id)!, which: h.which }, null);
+    else if (h?.at === "door") doing = { move: () => {}, end: () => (last.t = 0, opened.size ? toggle(h.id) : goInside(items.get(h.id)!)) };
     else if (h?.at === "item") doing = press1(h.id, x, y, e, twice);
     else {
       const start = () => marquee(x, y, e.shiftKey);
@@ -759,7 +854,7 @@ canvas.addEventListener("pointermove", (e) => {
   if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
   if (pinch && fingers.size >= 2) {
     const [a, b] = [...fingers.values()] as [Point, Point];
-    const zoom = Math.max(0.05, Math.min(6, (pinch.zoom * Math.hypot(a[0] - b[0], a[1] - b[1])) / Math.max(pinch.far, 1)));
+    const zoom = Math.max(0.05, Math.min(hooks.leads(innerWidth / 2, innerHeight / 2) ? 60 : 6, (pinch.zoom * Math.hypot(a[0] - b[0], a[1] - b[1])) / Math.max(pinch.far, 1)));
     byHand({ x: pinch.at[0] - (a[0] + b[0]) / 2 / zoom, y: pinch.at[1] - (a[1] + b[1]) / 2 / zoom, zoom });
     return;
   }
@@ -784,7 +879,7 @@ function lift(e: PointerEvent): void {
   clearTimeout(press);
   if (pinch) {
     // The finger that stays does not start anything new.
-    if (fingers.size === 0) pinch = null;
+    if (fingers.size === 0) pinch = null, tell("view");
     return;
   }
   const g = doing;
@@ -798,6 +893,13 @@ canvas.addEventListener("pointercancel", lift);
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 export const isBusy = () => doing !== null || pinch !== null;
 hooks.busy = () => isBusy() || app.editing !== null;
+hooks.held = () => doing !== null || app.editing !== null;
+// Two fingers may go on into a box and out of it again.
+hooks.rebased = (by) => {
+  if (!pinch) return;
+  const v = by({ x: pinch.at[0], y: pinch.at[1], zoom: pinch.zoom });
+  [pinch.at, pinch.zoom] = [[v.x, v.y], v.zoom];
+};
 
 function cursor(x?: number, y?: number): void {
   let c = "default", dot = -1;
@@ -809,6 +911,7 @@ function cursor(x?: number, y?: number): void {
     if (h?.at === "border") c = "col-resize";
     else if (h?.at === "corner") c = h.which % 2 ? "nesw-resize" : "nwse-resize";
     else if (h?.at === "dot") [c, dot] = ["pointer", h.which];
+    else if (h?.at === "door") c = "pointer";
     else if (h?.at === "end") c = "crosshair";
     else if (h?.at === "item") {
       const i = items.get(h.id)!, u = wordsUnder(i, x, y);
@@ -852,7 +955,10 @@ export const onPress = (act: () => void) => (closeMenus = act);
 export const undo = () => send({ t: "undo" });
 export const redo = () => send({ t: "redo" });
 export function removeChosen(): void {
-  commit([...selection].map((id) => ({ remove: id })));
+  const list = [...selection].filter((id) => !stands.has(id)), lost = list.reduce((n, id) => n + (opened.has(id) ? 0 : inner.get(id)?.all ?? 0), 0);
+  if (list.length < selection.size) hooks.note("This arrow stands for one further inside. Open the box to change it.");
+  commit(list.map((id) => ({ remove: id })));
+  if (lost) hooks.note(`Deleted, with the ${lost === 1 ? "one thing" : `${lost} things`} inside.`, 6000, ["Undo", undo]);
   select([]);
 }
 export function duplicate(): void {
@@ -880,7 +986,7 @@ function copy(e: ClipboardEvent, cut: boolean): void {
   // Other programs, and agents, get lines they can read. This page takes the exact items.
   const plain = () => list.map((i) => i.text).filter(Boolean).join("\n");
   e.clipboardData!.setData("text/plain", (app.linked && linesNow(list.map((i) => i.id))) || plain() || " ");
-  e.clipboardData!.setData("text/html", `<meta name="${MARK}" content="${encodeURIComponent(JSON.stringify({ page: pageId, list }))}">`);
+  e.clipboardData!.setData("text/html", `<meta name="${MARK}" content="${encodeURIComponent(JSON.stringify({ page: pageId, list, deep: deepOf(list) }))}">`);
   if (cut) removeChosen();
 }
 const writing = () => document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
@@ -895,9 +1001,9 @@ document.addEventListener("paste", async (e) => {
   const found = data.getData("text/html").match(new RegExp(`${MARK}" content="([^"]+)"`));
   if (found) {
     try {
-      const said = JSON.parse(decodeURIComponent(found[1]!)) as { page: string; list: Item[] };
+      const said = JSON.parse(decodeURIComponent(found[1]!)) as { page: string; list: Item[]; deep?: Item[] };
       // From another board: the files behind the items come along, or nothing does.
-      if (said.page !== pageId && !(await fetchFrom(said.page, said.list))) return;
+      if (said.page !== pageId && !(await fetchFrom(said.page, [...said.list, ...said.deep ?? []]))) return;
       const old = said.list.map((i) => ({ ...blank(i.id, i.kind), ...i }));
       const r = around(old.filter((i) => i.kind !== "arrow"));
       let [dx, dy] = r ? [onGrid(x - r.x - r.w / 2), onGrid(y - r.y - r.h / 2)] : [24, 24];
@@ -905,7 +1011,7 @@ document.addEventListener("paste", async (e) => {
       if (r && Math.abs(dx) < r.w * 0.7 && Math.abs(dy) < r.h * 0.9 && old.some((i) => items.has(i.id))) [dx, dy] = [24, 24];
       const taken = () => old.some((i) => i.kind !== "arrow" && [...items.values()].some((o) => o.kind === i.kind && o.text === i.text && Math.abs(o.x - i.x - dx) < 12 && Math.abs(o.y - i.y - dy) < 12));
       while (taken()) [dx, dy] = [dx + 24, dy + 24];
-      const list = copies(old, dx, dy);
+      const list = copies(old, dx, dy, (said.deep ?? []).map((i) => ({ ...blank(i.id, i.kind), ...i })));
       commit(adding(list));
       select(list.map((i) => i.id));
     } catch { /* not ours after all */ }
@@ -929,7 +1035,7 @@ const KEYS: Record<string, Tool> = { v: "select", h: "hand", b: "box", r: "box",
 export const extraKeys: Record<string, () => void> = {};
 
 addEventListener("keydown", (e) => {
-  if (writing()) return;
+  if (writing() || document.querySelector("#wall[open]")) return;
   const command = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
   const act = (f: () => void) => {
     e.preventDefault();
@@ -959,14 +1065,16 @@ addEventListener("keydown", (e) => {
       doing = null;
       tell("paint");
     } else if (tool.now !== "select") pick("select");
-    else select([]);
+    else if (selection.size) select([]);
+    else back();
     return closeMenus();
   }
   if (key === "backspace" || key === "delete") return act(removeChosen);
   if (key === "enter" && tidying.trial) return act(keepTidy);
   if (selection.size === 1) {
     const one = [...selection][0]!, solid = items.get(one)?.kind !== "arrow";
-    if (key === "enter") return act(() => (one === quick.last ? void branch(true) : startEditing(one)));
+    if (key === "enter") return act(() => (one === quick.last ? void branch(true) : inner.has(one) && !opened.has(one) ? goInside(items.get(one)!) : startEditing(one)));
+    if (key === "f2") return act(() => startEditing(one));
     // Tab goes from button to button, but on the board it grows the map.
     if (key === "tab" && solid && !e.shiftKey && (document.activeElement === canvas || document.activeElement === document.body)) return act(() => void branch(false));
   }
@@ -988,6 +1096,7 @@ addEventListener("keydown", (e) => {
     nudged = window.setTimeout(() => (nudging = ""), 700);
     return act(() => commit(carried(selection).filter((i) => i.kind !== "arrow").map((i) => ({ set: i.id, to: { x: i.x + way[0] * far, y: i.y + way[1] * far } })), nudging));
   }
+  if (hasLevels() && "0123".includes(key)) return act(() => toLevel(key === "0" ? ALL : Number(key)));
   if (key === "1" || key === "!") return act(() => overview());
   if (key === "2" && selection.size) return act(() => { takeView(); fit(true, around([...selection].map((i) => boundsOf(items.get(i)!)).filter((r) => r !== null))); });
   if (key === "0") return act(() => zoomBy(innerWidth / 2, innerHeight / 2, 1, true));

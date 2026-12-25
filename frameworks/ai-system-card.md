@@ -3,6 +3,7 @@ name: AI system card
 kind: risk
 use: Tell people honestly what an AI system is for, how well it works and where it fails
 words: model card, system card, ai documentation, ai transparency, describe an ai model, ai register, intended use, model documentation, ai inventory, explain our model, what the model can and cannot do, limits of a model, training data, accuracy, honest description, datasheet
+rows: What it does, Made for, Not made for | Data, How well it works, Known limits | People in charge, Changes
 source: White, after the model card template of Hugging Face, https://github.com/huggingface/huggingface_hub (Apache 2.0), idea by Mitchell and others, https://arxiv.org/abs/1810.03993
 licence: Apache-2.0
 ---

@@ -3,7 +3,7 @@
 
 use crate::door::Tickets;
 use crate::frame::FORMS;
-use crate::home::{self, Home, free_name, safe_name};
+use crate::home::{self, Home, free_name, is_same, safe_name};
 use crate::hub::{Hub, Who};
 use crate::model::{Board, Fields, Kind, Rect, Style};
 use crate::store::{self, Keeper, Saved, now, short_hash};
@@ -50,10 +50,12 @@ pub struct Project {
     used: u64,
     /// The page looked at last.
     page: Option<String>,
+    /// The pages in the order somebody put them in. Those that are not named come after them, by name.
+    order: Vec<String>,
 }
 impl Project {
     fn new(path: PathBuf) -> Project {
-        Project { path, only: None, also: vec![], of: None, used: 0, page: None }
+        Project { path, only: None, also: vec![], of: None, used: 0, page: None, order: vec![] }
     }
     pub fn id(&self) -> String {
         short_hash(format!("{}/{}", self.path.display(), self.only.as_deref().unwrap_or("")).as_bytes())
@@ -105,6 +107,7 @@ struct Card {
     items: usize,
     open: usize,
     changed: u64,
+    file: PathBuf,
     /// Everything written on it: item, words, what it means.
     words: Vec<(String, String, String)>,
     mini: String,
@@ -172,6 +175,7 @@ impl House {
                 of: word(&p["of"]).map(PathBuf::from),
                 used: p["used"].as_u64().unwrap_or(0),
                 page: word(&p["page"]),
+                order: p["order"].as_array().into_iter().flatten().filter_map(word).collect(),
             })
         });
         let files = known["pages"].as_object().into_iter().flatten().filter(|(id, _)| store::is_page_id(id));
@@ -217,7 +221,7 @@ impl House {
         let projects: Vec<Value> = inner
             .projects
             .iter()
-            .map(|p| json!({ "path": p.path.display().to_string(), "only": p.only, "also": p.also, "of": p.of.as_ref().map(|o| o.display().to_string()), "used": p.used, "page": p.page }))
+            .map(|p| json!({ "path": p.path.display().to_string(), "only": p.only, "also": p.also, "of": p.of.as_ref().map(|o| o.display().to_string()), "used": p.used, "page": p.page, "order": p.order }))
             .collect();
         let pages: serde_json::Map<String, Value> = inner.files.iter().map(|(id, p)| (id.clone(), json!(p.display().to_string()))).collect();
         if let Err(e) = self.home.write(KNOWN, &json!({ "last": inner.last, "projects": projects, "pages": pages })) {
@@ -624,7 +628,7 @@ impl House {
                 let changed = store::stamp(f).and_then(|s| s.0.duration_since(UNIX_EPOCH).ok()).map_or(now().0, |d| d.as_secs());
                 if let Some(h) = inner.hubs.values().find(|h| h.file() == *f && !h.is_retired()) {
                     let s = h.state();
-                    return Card { changed, ..card(&h.id, &s.title, &s.board, &store::files_of(f)) };
+                    return Card { changed, file: f.clone(), ..card(&h.id, &s.title, &s.board, &store::files_of(f)) };
                 }
                 let stamp = store::stamp(f);
                 if let Some((_, c)) = inner.cards.get(f).filter(|(s, _)| *s == stamp) {
@@ -636,7 +640,7 @@ impl House {
                         let id = Self::identify(inner, f, &id);
                         inner.files.insert(id.clone(), f.clone());
                         let title = if title.is_empty() { crate::hub::title_from(f) } else { title };
-                        Card { changed, ..card(&id, &title, &board, &store::files_of(f)) }
+                        Card { changed, file: f.clone(), ..card(&id, &title, &board, &store::files_of(f)) }
                     }
                     Err(e) => Card { title: crate::hub::title_from(f), trouble: Some(store::why(&text, &e)), changed, ..Default::default() },
                 };
@@ -645,7 +649,7 @@ impl House {
             })
             .collect();
         // By name, so every page keeps its place in the list while one goes back and forth.
-        all.sort_by_key(|c| c.title.to_lowercase());
+        all.sort_by_key(|c| (p.order.iter().position(|o| *o == c.id).unwrap_or(usize::MAX), c.title.to_lowercase()));
         all
     }
 
@@ -677,11 +681,13 @@ impl House {
                 .map(|c| {
                     json!({
                         "id": c.id, "title": c.title, "items": c.items, "open": c.open, "changed": c.changed, "mini": c.mini,
+                        // The board, and the files that belong to it.
+                        "size": std::fs::metadata(&c.file).map_or(0, |m| m.len()) + home::size(&store::files_of(&c.file)),
                         "trouble": c.trouble, "agents": working.get(&c.id).cloned().unwrap_or_default(),
                     })
                 })
                 .collect();
-            projects.push(json!({ "id": p.id(), "name": p.name(), "folder": p.path.display().to_string(), "here": is_here, "pages": pages }));
+            projects.push(json!({ "id": p.id(), "name": p.name(), "folder": p.path.display().to_string(), "here": is_here, "alone": p.only.is_some(), "used": p.used, "pages": pages }));
         }
         let trash = home::trash(&self.home);
         json!({ "page": here.id, "projects": projects, "found": found, "trash": trash.len(), "trashSize": trash.iter().filter_map(|t| t["size"].as_u64()).sum::<u64>(), "now": now().0 })
@@ -693,6 +699,89 @@ impl House {
     }
     pub fn project(&self, id: &str) -> Option<Project> {
         self.projects(&self.inner()).into_iter().find(|p| p.id() == id)
+    }
+
+    /// Puts a page before another one (`None`: at the end), and into another project if that is not its own. `None` for the
+    /// project makes it a board of its own. Its files go along, its id and its earlier versions stay.
+    pub fn move_page(self: &Arc<Self>, id: &str, to: Option<&str>, before: Option<&str>) -> Result<(), String> {
+        let hub = self.page(id)?;
+        let from = self.project_of(&hub);
+        let to = match to {
+            Some(t) => Some(self.project(t).ok_or("This project is not there any more.")?),
+            None => None,
+        };
+        if to.as_ref().is_none_or(|t| !t.same_place(&from)) {
+            // Somebody opened this very file where it lies. It is theirs, and not ours to carry away.
+            if from.only.is_some() {
+                return Err("This file was opened on its own, so White leaves it where it is.".into());
+            }
+            let title = hub.state().title.clone();
+            hub.save();
+            let old = hub.file();
+            let folder = match &to {
+                Some(t) => t.path.clone(),
+                None => (1..).map(|k| self.home.boards.join(if k == 1 { safe_name(&title) } else { format!("{} {k}", safe_name(&title)) })).find(|f| !f.exists()).unwrap(),
+            };
+            let mut inner = self.inner();
+            let open: Vec<PathBuf> = inner.hubs.values().map(|h| h.file()).collect();
+            let new = (1..).map(|k| folder.join(if k == 1 { format!("{}{END}", safe_name(&title)) } else { format!("{} {k}{END}", safe_name(&title)) })).find(|f| !f.exists() && !store::files_of(f).exists() && !open.contains(f)).unwrap();
+            hub.relocate(|old| {
+                std::fs::create_dir_all(&folder)?;
+                if old.is_file() {
+                    home::move_over(old, &new)?;
+                }
+                if store::files_of(old).is_dir() {
+                    home::move_over(&store::files_of(old), &store::files_of(&new))?;
+                }
+                Ok(new.clone())
+            })
+            .map_err(|e| format!("The page could not be moved: {e}"))?;
+            hub.is_named(&title);
+            inner.files.insert(id.into(), new.clone());
+            inner.cards.remove(&old);
+            if let Some(t) = &to {
+                // One file on its own that gets a neighbour is a project from now on.
+                let known = inner.projects.iter().position(|p| p.same_place(t)).unwrap_or_else(|| {
+                    inner.projects.push(t.clone());
+                    inner.projects.len() - 1
+                });
+                let p = &mut inner.projects[known];
+                p.also.extend(p.only.take().filter(|f| !f.ends_with(END)));
+            } else {
+                inner.projects.push(Project { used: from.used, ..Project::new(folder) });
+            }
+            if from.files().is_empty() {
+                inner.projects.retain(|p| !p.same_place(&from));
+                if from.path.parent() == Some(&self.home.boards) {
+                    let _ = std::fs::remove_dir(&from.path);
+                }
+            }
+            self.remember(&mut inner);
+        }
+        // Now that it is there: everybody in the order one sees, with this one where it was let go.
+        let project = self.project_of(&hub);
+        let mut order: Vec<String> = self.pages_of(&hub).into_iter().filter(|p| p != id).collect();
+        let at = before.and_then(|b| order.iter().position(|p| p == b)).unwrap_or(order.len());
+        order.insert(at, id.into());
+        let mut inner = self.inner();
+        if let Some(p) = inner.projects.iter_mut().find(|p| p.same_place(&project)) {
+            p.order = order;
+        }
+        self.remember(&mut inner);
+        Ok(())
+    }
+    /// The board of a page as it is now, without opening it for that, and the folder with its files.
+    pub fn shown(&self, id: &str) -> Option<(Board, PathBuf)> {
+        let inner = self.inner();
+        if let Some(h) = inner.hubs.get(id).filter(|h| !h.is_retired()).cloned() {
+            drop(inner);
+            let board = h.state().board.clone();
+            return Some((board, h.files()));
+        }
+        let file = inner.files.get(id)?.clone();
+        drop(inner);
+        let saved = store::read(&std::fs::read_to_string(&file).ok()?).ok()?;
+        Some((saved.board, store::files_of(&file)))
     }
 
     // Trash
@@ -811,7 +900,9 @@ impl House {
         let alone = Project::new(folder.into()).files().len() == 1 && stands_for(&folder_name, &old);
         let folder = folder.to_path_buf();
         let done = hub.relocate(|old| {
-            let new = free_name(&folder.join(format!("{}{END}", safe_name(&title))));
+            // Only other letters in capitals: that is this very file.
+            let wish = folder.join(format!("{}{END}", safe_name(&title)));
+            let new = if is_same(old, &wish) { wish } else { free_name(&wish) };
             std::fs::rename(old, &new)?;
             if store::files_of(old).is_dir() {
                 std::fs::rename(store::files_of(old), store::files_of(&new))?;
@@ -819,7 +910,7 @@ impl House {
             if !alone {
                 return Ok(new);
             }
-            let to = (1..).map(|k| self.home.boards.join(if k == 1 { safe_name(&title) } else { format!("{} {k}", safe_name(&title)) })).find(|f| !f.exists()).unwrap();
+            let to = (1..).map(|k| self.home.boards.join(if k == 1 { safe_name(&title) } else { format!("{} {k}", safe_name(&title)) })).find(|f| !f.exists() || is_same(&folder, f)).unwrap();
             match std::fs::rename(&folder, &to) {
                 Ok(()) => Ok(to.join(new.file_name().unwrap_or_default())),
                 Err(_) => Ok(new),

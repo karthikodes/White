@@ -273,6 +273,8 @@ pub struct Context<'a> {
     pub at: Option<(f64, f64)>,
     /// The box the person is in: `view` and `at` are places in it, and new things go there if nobody says otherwise.
     pub level: Level,
+    /// Rows of forms this board may follow.
+    pub forms: &'a [crate::page::Rows],
 }
 
 /// Nobody did anything yet.
@@ -281,7 +283,7 @@ pub static NOTHING_HELD: std::sync::LazyLock<HashSet<String>> = std::sync::LazyL
 
 impl Default for Context<'_> {
     fn default() -> Self {
-        Context { agent: "", person: "the person", held: &NOTHING_HELD, untold: &NOTHING_UNTOLD, view: None, again: HashSet::new(), down: false, at: None, level: None }
+        Context { agent: "", person: "the person", held: &NOTHING_HELD, untold: &NOTHING_UNTOLD, view: None, again: HashSet::new(), down: false, at: None, level: None, forms: &[] }
     }
 }
 
@@ -295,7 +297,7 @@ impl Context<'_> {
     /// The board to work on, with what has to stay as people left it.
     fn desk(&self, board: &Board) -> Desk<'_> {
         let with = |fields: &[&str]| self.untold.iter().filter(|(_, u)| u.any_of(fields)).map(|(id, _)| id.clone()).collect();
-        Desk::new(board, self.held, with(&["x", "y", "start", "end"]), with(&["w", "h"]))
+        Desk { forms: self.forms.to_vec(), ..Desk::new(board, self.held, with(&["x", "y", "start", "end"]), with(&["w", "h"])) }
     }
 
     /// Why an item, or something in it, stays where it is.
@@ -761,6 +763,8 @@ fn on_level(board: &Board, names: &Names, level: Option<&str>, job: Job, ctx: &C
         }
     }
 
+    let before = (desk.board.items.len() <= crate::page::MANY).then(|| desk.clone());
+
     // Removing, before adding, so freed room can be used.
     for id in job.remove {
         if ctx.held.contains(&id) {
@@ -786,6 +790,7 @@ fn on_level(board: &Board, names: &Names, level: Option<&str>, job: Job, ctx: &C
         }
     }
 
+    let moves = job.edit.iter().any(|(_, f)| ["place", "x", "y"].iter().any(|k| f.contains_key(*k)));
     for (id, fields) in job.edit {
         if !desk.board.items.contains_key(&id) {
             errors.push(format!("edit \"{id}\": it is not on the board yet or is removed in this call"));
@@ -799,7 +804,21 @@ fn on_level(board: &Board, names: &Names, level: Option<&str>, job: Job, ctx: &C
         return Err(errors);
     }
 
+    // Somebody who says where a thing goes gets it there, and then the page is not made anew.
+    let part = |i: &Item| matches!(i.kind, Kind::Section | Kind::Table);
+    let placed = |n: &New| n.spot.is_some() || !n.place.around.is_empty() || n.place.between.is_some() || n.place.next_to.as_ref().is_some_and(|x| {
+        n.place.inside.is_some() || !part(&n.item) || !fresh.iter().map(|f| &f.item).chain(desk.board.get(&x.1)).any(|i| i.id == x.1 && part(i))
+    });
+    let page = before.filter(|b| !ctx.agent.is_empty() && !moves && !fresh.iter().any(placed) && is_page(b));
     put(&mut desk, fresh, arrows, &mut report, ctx);
+    // A page that nobody has touched stays one, and keeps its corner.
+    if let Some(before) = page {
+        as_page(&mut desk);
+        let corner = |d: &Desk| Rect::around(&tops(d).iter().map(|i| d.rect(i)).collect::<Vec<_>>()).map_or((0.0, 0.0), |r| (r.x, r.y));
+        let (was, is) = (corner(&before), corner(&desk));
+        tops(&desk).iter().for_each(|i| { let r = desk.rect(i); desk.move_unit(i, r.x + was.0 - is.0, r.y + was.1 - is.1); });
+        desk.pushed.clear();
+    }
     let new: HashSet<&String> = report.added.iter().collect();
     report.pushed = desk.pushed.iter().filter(|p| !new.contains(p)).cloned().collect();
     Ok((desk.board, report))
@@ -1080,6 +1099,10 @@ fn spot_for(desk: &mut Desk, id: &str, place: &Place, label: f64, line_up: Optio
             // Words start at the left, and so does what stands under them.
             x = o.x;
         }
+        if desk.board.get(id).is_some_and(|i| i.kind == Kind::Section) && desk.board.get(other).is_some_and(|o| matches!(o.kind, Kind::Section | Kind::Table)) {
+            // Sections begin where the one over them begins, and those beside each other at the same height.
+            if matches!(dir, Dir::Below | Dir::Above) { x = o.x } else { y = o.y }
+        }
         let want = match dir {
             Dir::Right => (o.right() + gx, y),
             Dir::Left => (o.x - gx - w, y),
@@ -1107,9 +1130,15 @@ fn round(p: (f64, f64)) -> (f64, f64) {
 }
 
 /// Boxes that come together are equally large, as somebody would draw them. In a section that is there they are as large as their neighbours.
-fn even(desk: &Desk, fresh: &mut [New]) {
+fn even(desk: &Desk, fresh: &mut [New], arrows: &[Item]) {
     let usual = |i: &Item| i.kind == Kind::Box && matches!(i.shape, Shape::Rounded | Shape::Rectangle | Shape::Pill) && i.size == Size::M;
-    let level = |n: &New| n.place.inside.clone().or_else(|| n.place.next_to.as_ref().and_then(|x| desk.parent.get(&x.1).cloned()));
+    let home = |n: &New| n.place.inside.clone().or_else(|| n.place.next_to.as_ref().and_then(|x| desk.parent.get(&x.1).cloned()));
+    // Sections with flows in them stand over each other, so their boxes are of one size on the whole board.
+    let inside: HashMap<String, String> = fresh.iter().filter_map(|n| Some((n.item.id.clone(), n.place.inside.clone()?))).collect();
+    let within = |e: &Option<String>| e.as_ref().and_then(|e| inside.get(e));
+    let flows: HashSet<String> = arrows.iter().filter(|a| within(&a.from).is_some() && within(&a.to).is_some()).flat_map(|a| [within(&a.from), within(&a.to)]).flatten().cloned().collect();
+    const FLOWS: &str = "\u{1}";
+    let level = |n: &New| home(n).map(|h| if flows.contains(&h) { FLOWS.to_string() } else { h });
     let mut groups: Vec<(Option<String>, Vec<usize>)> = vec![];
     for (k, n) in fresh.iter().enumerate().filter(|(_, n)| usual(&n.item) && !n.sized) {
         let l = level(n);
@@ -1135,7 +1164,19 @@ fn even(desk: &Desk, fresh: &mut [New]) {
 
 /// Finds a place for every new item and puts it there.
 fn put(desk: &mut Desk, mut fresh: Vec<New>, arrows: Vec<Item>, report: &mut Report, ctx: &Context) {
-    even(desk, &mut fresh);
+    even(desk, &mut fresh, &arrows);
+    // Where the parts of a page stand to each other is for the page to work out, all of them together. A table with a name is one too.
+    let part = |i: &Item| i.kind == Kind::Section || i.kind == Kind::Table && !crate::chalk::called(i).is_empty();
+    let parts: HashSet<String> = fresh.iter().filter(|n| part(&n.item) && n.spot.is_none() && n.place.inside.is_none()).map(|n| n.item.id.clone()).collect();
+    let paged = crate::page::can_be(fresh.iter().filter(|n| n.place.inside.is_none()).map(|n| &n.item), ctx.down) && !fresh.iter().any(|n| n.rule);
+    let there: HashSet<String> = desk.board.solids().filter(|i| part(i) && !desk.parent.contains_key(&i.id)).map(|i| i.id.clone()).collect();
+    for n in fresh.iter_mut().filter(|n| parts.contains(&n.item.id) && n.place.around.is_empty() && n.place.between.is_none()) {
+        let Some((way, other)) = n.place.next_to.clone().filter(|x| paged && (parts.contains(&x.1) || there.contains(&x.1))) else { continue };
+        if parts.contains(&other) {
+            n.place = Place { outside: true, ..Default::default() };
+        }
+        desk.hints.push((n.item.id.clone(), way, other));
+    }
     desk.rules = fresh.iter().filter(|n| n.rule).map(|n| n.item.id.clone()).collect();
     let order: Vec<String> = fresh.iter().map(|n| n.item.id.clone()).collect();
     let unsized_ones: Vec<String> =
@@ -1343,11 +1384,57 @@ fn put(desk: &mut Desk, mut fresh: Vec<New>, arrows: Vec<Item>, report: &mut Rep
         desk.settle(&id);
     }
     if !scattered.is_empty() {
-        lay_out(desk, scattered, &is_new, old_bounds, ctx, &mut report.added);
+        let laid = |s: &String| unsized_ones.contains(s) && desk.parent.iter().filter(|(_, p)| *p == s).all(|(c, _)| plain.contains(c));
+        let own: HashSet<String> = scattered.iter().filter(|s| laid(s)).cloned().collect();
+        lay_out(desk, scattered, &is_new, old_bounds, ctx, &own, &mut report.added);
     }
     // Items first, in the order given, then the arrows.
     let arrows = std::mem::take(&mut report.added);
     report.added = order.into_iter().filter(|i| is_new.contains(i)).chain(arrows).collect();
+}
+
+/// What stands on the level itself, in the order in which it was written.
+fn tops(desk: &Desk) -> Vec<String> {
+    let mut all: Vec<&Item> = desk.board.solids().filter(|i| i.kind != Kind::Pen && !desk.parent.contains_key(&i.id)).collect();
+    all.sort_by_key(|i| i.z);
+    all.iter().map(|i| i.id.clone()).collect()
+}
+/// Lays out the whole level as if all of it had just been drawn.
+fn as_page(desk: &mut Desk) {
+    let mut sections: Vec<(f64, String)> = desk.board.solids().filter(|i| i.kind == Kind::Section).map(|i| (i.w * i.h, i.id.clone())).collect();
+    sections.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let own: HashSet<String> = sections.into_iter().map(|s| s.1).collect();
+    let plain: HashSet<String> = desk.parent.keys().cloned().collect();
+    for s in &own {
+        follow_arrows(desk, s, &plain, true);
+    }
+    let mut units: Vec<(Vec<String>, Rect)> = tops(desk).into_iter().map(|i| { let r = desk.rect(&i); (vec![i], r) }).collect();
+    let places = crate::page::page(desk, &mut units, &own, false);
+    // Far from where they are now, so nothing is in the way of anything.
+    for ((ids, _), p) in units.iter().zip(places) {
+        desk.move_unit(&ids[0], p.0, p.1);
+    }
+}
+/// Whether this level still is as the program laid it out: doing it again changes nothing. A thing that somebody has moved,
+/// or an agent has put somewhere, says no.
+fn is_page(desk: &Desk) -> bool {
+    let held = desk.board.solids().any(|i| desk.held.contains(&i.id) || desk.kept.contains(&i.id) || desk.sized.contains(&i.id));
+    if held || desk.board.solids().filter(|i| i.kind == Kind::Section && !desk.parent.contains_key(&i.id)).count() < 2 {
+        return false;
+    }
+    // Loose boxes in a flow would jump about for a small change. Only whole sections move.
+    let loose = |e: &Option<String>| e.as_ref().is_some_and(|e| !desk.parent.contains_key(e) && desk.board.get(e).is_some_and(|i| i.kind != Kind::Section));
+    if desk.board.arrows().any(|a| loose(&a.from) || loose(&a.to)) {
+        return false;
+    }
+    let mut new = desk.clone();
+    as_page(&mut new);
+    let mut shift: Option<(f64, f64)> = None;
+    desk.board.solids().filter(|i| i.kind != Kind::Pen).all(|i| {
+        let (a, b) = (i.rect(), new.board.items[&i.id].rect());
+        let (dx, dy) = *shift.get_or_insert((b.x - a.x, b.y - a.y));
+        (b.x - a.x - dx).abs() <= 2.0 && (b.y - a.y - dy).abs() <= 2.0 && (a.w - b.w).abs() <= 2.0 && (a.h - b.h).abs() <= 2.0
+    })
 }
 
 /// Lays out a new section along its arrows or in even rows, if nobody said where the things in it go, and makes it as
@@ -1357,7 +1444,12 @@ fn follow_arrows(desk: &mut Desk, section: &str, plain: &HashSet<String>, wrap: 
         desk.board.solids().filter(|i| desk.parent.get(&i.id).is_some_and(|p| p == section)).map(|i| i.id.clone()).collect();
     inside.sort_by_key(|i| desk.board.items[i].z);
     if wrap && !inside.is_empty() && !desk.is_fixed(section) {
+        let was = desk.rect(section);
         desk.shrink_wrap(section);
+        // Its name may be longer than what is in it, and then it is wider than the room it was given.
+        if !was.contains(&desk.rect(section)) {
+            desk.settle(section);
+        }
     }
     if inside.len() < 2 || !inside.iter().all(|i| plain.contains(i)) {
         return;
@@ -1450,7 +1542,8 @@ fn settle_in(desk: &mut Desk, id: &str, place: &Place) {
 }
 
 /// New things without a place: a flow along their arrows, set down in the nearest free area.
-fn lay_out(desk: &mut Desk, roots: Vec<String>, new: &HashSet<String>, old: Option<Rect>, ctx: &Context, lines: &mut Vec<String>) {
+#[allow(clippy::too_many_arguments)]
+fn lay_out(desk: &mut Desk, roots: Vec<String>, new: &HashSet<String>, old: Option<Rect>, ctx: &Context, own: &HashSet<String>, lines: &mut Vec<String>) {
     // Whatever was placed relative to a root sits near it, and has to travel with it.
     let far = 100_000.0;
     let mut units: Vec<Vec<String>> = roots.iter().map(|r| vec![r.clone()]).collect();
@@ -1469,10 +1562,10 @@ fn lay_out(desk: &mut Desk, roots: Vec<String>, new: &HashSet<String>, old: Opti
     }
     let rects: Vec<Rect> =
         units.iter().map(|u| Rect::around(&u.iter().map(|i| desk.rect(i)).collect::<Vec<_>>()).unwrap()).collect();
-    let units: Vec<(Vec<String>, Rect)> = units.into_iter().zip(rects.iter().copied()).collect();
-    let edges = crate::arrange::edges_between(desk, &units);
+    let mut units: Vec<(Vec<String>, Rect)> = units.into_iter().zip(rects).collect();
+    let places = crate::page::page(desk, &mut units, own, ctx.down);
+    let rects: Vec<Rect> = units.iter().map(|u| u.1).collect();
     let sizes: Vec<(f64, f64)> = rects.iter().map(|r| (r.w, r.h)).collect();
-    let places = crate::arrange::lay(desk, &units, &edges, &|s, e| crate::arrange::flow(s, e, ctx.down));
     let all: Vec<Rect> = places.iter().zip(&sizes).map(|(p, s)| Rect::new(p.0, p.1, s.0, s.1)).collect();
     let all = Rect::around(&all).unwrap();
     let want = match (old, ctx.view) {
@@ -1481,6 +1574,10 @@ fn lay_out(desk: &mut Desk, roots: Vec<String>, new: &HashSet<String>, old: Opti
         (None, None) => (0.0, 0.0),
         // Beside a tall board, under a wide one.
         (Some(o), _) if desk.rules.contains(&roots[0]) => (o.x, o.bottom() + ABOVE + BELOW),
+        // One more section on a page.
+        (Some(o), _) if desk.board.get(&roots[0]).is_some_and(|i| i.kind == Kind::Section) && desk.board.solids().any(|i| i.kind == Kind::Section && !new.contains(&i.id)) => {
+            crate::page::next_row(desk, new, &o, all.w)
+        }
         (Some(o), _) if o.w > o.h * 1.5 => (o.x, o.bottom() + 96.0),
         (Some(o), _) => (o.right() + 120.0, o.y),
     };

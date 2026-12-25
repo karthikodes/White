@@ -3,6 +3,7 @@ name: Statement of work
 kind: agreement
 use: Agree what gets built, for whom, by when and for how much, before the work starts
 words: sow, scope of work, contract, proposal, quote, offer, freelance, client project, deliverables, agree with a client, write down what we agree, what we agreed, contractor, vendor, supplier, outsourcing, hire somebody, payment terms, fees, what is included, what is not covered, cost and deadlines, work for a client
+rows: Goal, Deliverables | Not included, Who does what | Timeline | Price and payment, Changes and ownership, Accepted when, Risks
 source: White, from common practice. Seen: https://commonpaper.com/documents/statement-of-work (CC BY 4.0). Not legal advice
 licence: MIT
 ---

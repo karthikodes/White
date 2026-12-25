@@ -1,5 +1,5 @@
 // The bar at what is selected: its own buttons, with words.
-import { COLORS, ICONS, ICON_WORDS, LOOK, MEANINGS, SHAPES, STATES, type Font, type Item, type Kind, type Meaning, type Shape, type Size, type State, type Style } from "./look.ts";
+import { COLORS, ICONS, ICON_WORDS, LOOK, MEANINGS, SHAPES, STATES, nameOf, type Font, type Item, type Kind, type Meaning, type Shape, type Size, type State, type Style } from "./look.ts";
 import { $, CMD, close, h, html, icon, narrow, pop, row, type Child, type Side } from "./dom.ts";
 import { LINES, SHAPE_ICONS } from "./icons.ts";
 import { chat } from "./chat.ts";
@@ -7,7 +7,8 @@ import { addColumn, addRow, colorOf, paintLine, removeColumn, removeRow } from "
 import { at as cell } from "./table.ts";
 import { swatch } from "./dock.ts";
 import { listed, mark, restyle, startEditing } from "./edit.ts";
-import { duplicate, isBusy, join, removeChosen, restack, toggleDone, tool } from "./input.ts";
+import { boxUp, duplicate, isBusy, join, removeChosen, restack, takeOutOf, toggleDone, tool } from "./input.ts";
+import { enter, toggle } from "./levels.ts";
 import { openFile, pagesOf, showAll } from "./files.ts";
 import { copyLines, tidying } from "./more.ts";
 import { isPdf } from "./sharp.ts";
@@ -15,7 +16,7 @@ import { openExport } from "./takeout.ts";
 import { shownRect } from "./motion.ts";
 import { meansNow, sayMeans } from "./legend.ts";
 import { badgeOf, chipInks, faceOf, inLine, paint, tone, wash } from "./paint.ts";
-import { app, around, boundsOf, items, on, selection, toScreen } from "./state.ts";
+import { all, app, around, boundsOf, inner, items, on, opened, selection, toScreen } from "./state.ts";
 
 const bar = $("#bar");
 const bullet = (m: Meaning) => {
@@ -69,7 +70,7 @@ export function drawBar(anew = false): void {
   const kinds = new Set(list.map((i) => i.kind));
   const shape = common(list, "shape"), color = common(list, "color"), style = common(list, "style"), meaning = common(list, "meaning");
   const heads = common(list, "heads"), done = list.every((i) => i.done);
-  const key = JSON.stringify([[...kinds].sort(), heads, shape, color, style, meaning, common(list, "state"), done, paint.key, list.length === 1 ? list[0]!.id : list.length, pagesOf(list)?.missing]);
+  const key = JSON.stringify([[...kinds].sort(), heads, shape, color, style, meaning, common(list, "state"), done, paint.key, list.length === 1 ? list[0]!.id : list.length, pagesOf(list)?.missing, [...opened].join(), list.length === 1 && inner.has(list[0]!.id)]);
   if (key === barKey) return placeBar();
   barKey = key;
   const ids = () => [...selection];
@@ -78,6 +79,7 @@ export function drawBar(anew = false): void {
   const table = list.length === 1 && list[0]!.kind === "table" ? list[0]! : null;
   const file = list.length === 1 && list[0]!.kind !== "section" ? list[0]!.src && list[0]! : "", pdf = pagesOf(list);
   const parts = [
+    list.length === 1 && inner.has(list[0]!.id) && (opened.has(list[0]!.id) ? b("Close", "Close this box", icon(LINES.inside), () => toggle(list[0]!.id)) : b("Inside", "Go inside (Enter)", icon(LINES.inside), () => enter(list[0]!))),
     file && (list[0]!.kind === "box" || isPdf(list[0]!.src)) && b("Open", "Open the file (double click)", icon(LINES.open), () => void openFile(file)),
     pdf && pdf.missing > 0 && b(`All ${pdf.all}`, `Show all ${pdf.all} pages`, icon(LINES.pages), () => void showAll(pdf.section, pdf.file)),
     !only("image") && b("Colour", "Colour and fill", dot, (e) => colorPop(e, side)),
@@ -232,8 +234,11 @@ function linePop(by: HTMLElement, side: Side, i: Item, what: "row" | "column"): 
 function morePop(by: HTMLElement, side: Side): void {
   const one = chosen().length === 1 ? chosen()[0]! : null;
   pop(by, [
-    ...(one && one.kind !== "pen" && one.kind !== "image" ? [row(one.kind === "arrow" ? "Write on it" : "Write", () => startEditing(one.id), "Enter")] : []),
-    row("Export this", () => void openExport("chosen")), row("Copy as text", () => void copyLines([...selection]), `${CMD}C`), row("To the front", () => restack(true), "]"), row("To the back", () => restack(false), "["),
+    ...(one && one.kind !== "pen" && one.kind !== "image" ? [row(one.kind === "arrow" ? "Write on it" : "Write", () => startEditing(one.id), inner.has(one.id) ? "F2" : "Enter")] : []),
+    // Every box can have a board of its own.
+    ...(one && !inner.has(one.id) && ["box", "note", "text", "image"].includes(one.kind) ? [row("Go inside", () => enter(one))] : []),
+    row("Export this", () => void openExport("chosen")), ...(chosen().some((i) => i.kind !== "arrow") ? [row("Put in a box", boxUp)] : []), ...(chosen()[0]?.inside ? [row(`Take out of ${nameOf(all.get(chosen()[0]!.inside!)!).slice(0, 24) || "the box"}`, takeOutOf)] : []),
+    row("Copy as text", () => void copyLines([...selection]), `${CMD}C`), row("To the front", () => restack(true), "]"), row("To the back", () => restack(false), "["),
     ...(one?.by ? [h("p", { class: "small" }, one.edited_by && one.edited_by !== one.by ? `By ${one.by}, changed by ${one.edited_by}` : `By ${one.by}`)] : []),
   ], side);
 }

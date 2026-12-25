@@ -2,7 +2,7 @@
 import { $, h, html, keep, kept, note, pop } from "./dom.ts";
 import { startEditing } from "./edit.ts";
 import { overview } from "./motion.ts";
-import { app, ask, isEmpty, items, on, toWorld } from "./state.ts";
+import { app, ask, here, isEmpty, items, on, toWorld } from "./state.ts";
 
 /** Small boards of glass: `b` is a box, `a` the one thing to look at, `o` something for later, `s` a section, `l` a line. */
 const STARTS: [name: string, drawing: string, lines: string][] = [
@@ -100,4 +100,12 @@ async function folders(by: HTMLElement): Promise<void> {
   });
   pop(by, [h("h2", {}, "Which project?"), ...list.map(([name, path]) => h("button", { class: "row", title: path, on: () => void map(path) }, name, h("kbd", {}, path.replace(/^\/(Users|home)\/[^/]+/, "~").split("/").slice(0, -1).join("/")))), f, said], "above");
 }
-on(["items", "link"], () => (box.hidden = !app.ready || !isEmpty()));
+// Whoever writes to an AI has started already.
+const line = $<HTMLInputElement>("#say");
+const show = () => {
+  box.hidden = !app.ready || !isEmpty() || !!line.value.trim() || app.lines.some((l) => !l.agent && !l.step);
+  // In a box there is only one way to begin: write.
+  box.classList.toggle("inside", !!here.inside);
+};
+on(["items", "link", "chat", "level"], show);
+line.addEventListener("input", show);

@@ -871,11 +871,12 @@ impl Hub {
         &self, who: &Who, doing: &str,
         work: impl FnOnce(&Board, &Context) -> Result<(Board, Report), Vec<String>>,
     ) -> Result<(Report, u64), Vec<String>> {
+        let forms = crate::frame::rows(self, &who.key);
         let mut s = self.state();
         let (held, untold) = self.others(&s, who);
         let person = s.person();
         let view = s.view().filter(|_| s.level().is_none());
-        let ctx = Context { agent: &who.name, person: &person, held: &held, untold: &untold, view, ..Default::default() };
+        let ctx = Context { agent: &who.name, person: &person, held: &held, untold: &untold, view, forms: &forms, ..Default::default() };
         let (after, report) = work(&s.board, &ctx)?;
         Ok(self.put_in_place(&mut s, who, doing, None, None, after, report, &held, &untold))
     }
@@ -893,6 +894,7 @@ impl Hub {
     /// Lines of Chalk become one step. Lines that do not work are left out and come back with a hint.
     /// With `more`, further lines from the same reader join the same step.
     pub fn draw(&self, who: &Who, reader: &mut Reader, lines: Vec<Numbered>, how: Draw) -> Drawn {
+        let forms = crate::frame::rows(self, &who.key);
         let mut s = self.state();
         let (held, untold) = self.others(&s, who);
         let person = s.person();
@@ -915,6 +917,7 @@ impl Hub {
             again: work.again,
             down: how.down,
             at: how.at,
+            forms: &forms,
         };
         let (after, mut report) = if work.input.is_empty() {
             (s.board.clone(), Report::default())
@@ -1251,9 +1254,10 @@ impl Hub {
 
     /// Where things would go if they were tidied. Nothing moves before the person says so.
     pub fn person_tidy(&self, conn: u64, n: u64, ids: &[String], how: &str) {
+        let forms = crate::frame::rows(self, "");
         let s = self.state();
         let input = Fields::from_iter([("items".to_string(), json!(ids)), ("as".to_string(), json!(how))]);
-        let ctx = Context { level: s.level_of(conn), ..Default::default() };
+        let ctx = Context { level: s.level_of(conn), forms: &forms, ..Default::default() };
         let answer = match change::tidy(&s.board, &input, &ctx) {
             Ok((after, _)) => {
                 let moved = after.items.iter().filter(|(id, i)| s.board.get(id).is_some_and(|o| o.rect() != i.rect() || o.start != i.start || o.end != i.end));

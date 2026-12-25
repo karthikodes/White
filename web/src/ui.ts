@@ -12,9 +12,10 @@ import { things } from "./insert.ts";
 import { openExport, takeOut } from "./takeout.ts";
 import { copyLines, keepTidy, putBack, tidy, tidying } from "./more.ts";
 import { actions, openPalette } from "./palette.ts";
-import { duplicate, extraKeys, onPress, pick, redo, removeChosen, toggleDone, undo, type Tool } from "./input.ts";
+import { ALL, back, enter as goInside, hasLevels, setPreview, toLevel } from "./levels.ts";
+import { boxUp, duplicate, extraKeys, onPress, pick, redo, removeChosen, takeOutOf, toggleDone, undo, type Tool } from "./input.ts";
 import { overview, takeView, zoomAt } from "./motion.ts";
-import { app, hooks, items, me, on, selection, send, tell, view } from "./state.ts";
+import { app, here, hooks, inner, items, me, on, opened, selection, send, tell, view } from "./state.ts";
 import { note } from "./dom.ts";
 import "./start.ts";
 
@@ -49,7 +50,8 @@ openButton.onclick = () => {
   tell("paint");
 };
 function counts(): void {
-  const n = [...items.values()].filter(isOpen).length;
+  // With what lies in the boxes one can see.
+  const n = [...items.values()].reduce((n, i) => n + Number(isOpen(i)) + (opened.has(i.id) ? 0 : inner.get(i.id)?.open ?? 0), 0);
   openButton.hidden = n === 0 && !app.onlyOpen;
   if (n === 0) app.onlyOpen = false;
   openButton.replaceChildren(`${n}`, h("span", {}, "open"));
@@ -80,7 +82,7 @@ export function dress(to: Partial<typeof wish> = {}): void {
   for (const [name, value] of Object.entries(all)) root.style.setProperty(`--${name}`, value);
   // The ground lies behind the canvas, so it costs nothing while things move.
   const clouds = p.clouds.map(([x, y, w, h, end, c]) => `radial-gradient(${+w! * 100}% ${+h! * 100}% at ${+x! * 100}% ${+y! * 100}%, ${c} 0, ${c}00 ${+end! * 100}%)`);
-  $("#board").style.background = [...(p.grain ? [`url(${grain()})`] : []), ...clouds, p.fade.length ? `linear-gradient(${p.fade[0]}, ${p.fade[1]} 80%, ${p.fade[2]})` : `linear-gradient(${p.board}, ${p.board})`].join();
+  $("#board").style.background = $("#wall").style.background = [...(p.grain ? [`url(${grain()})`] : []), ...clouds, p.fade.length ? `linear-gradient(${p.fade[0]}, ${p.fade[1]} 80%, ${p.fade[2]})` : `linear-gradient(${p.board}, ${p.board})`].join();
   document.querySelectorAll("meta[name=theme-color]").forEach((m) => m.setAttribute("content", p.board));
   send({ t: "look", look: p.key });
   drawBar(true);
@@ -137,7 +139,8 @@ function shortcuts(): void {
   const list: [string, string][] = [
     ["Write", "double click, or Enter"], ["Insert a table, a file and more", "I"], ["Next item, item beside it", "Tab, Enter"], ["Find or do something", `${CMD}K`],
     ["Show the agent something", "hold K and circle it"], ["Move the board", "Space and drag, or two fingers"], ["Zoom", "pinch, or mouse wheel"],
-    ["Show everything", "1"], ["Zoom to the selection", "2"], ["Actual size", "0"],
+    ...(hasLevels() ? [["Into a box, and out again", "Enter, Esc"], ["Open one level, two, three, all", "1  2  3  0"], ["Write in a box that has an inside", "F2"]] as [string, string][]
+      : [["Show everything", "1"], ["Zoom to the selection", "2"], ["Actual size", "0"]] as [string, string][]),
     ["Select more", "Shift and click"], ["Copy while dragging", "Alt and drag"], ["No snapping", `${mac ? "⌘" : "Ctrl"} and drag`],
     ["Join two items", "drag a dot next to an item"], ["Done, not done", "X"], ["Front, back", "]  ["],
     ["Duplicate", `${CMD}D`], ["Undo, redo", mac ? "⌘Z  ⇧⌘Z" : "Ctrl Z  Ctrl Y"], ["Write to the agent", "/"], ["Talk to the agent", "hold M"],
@@ -204,7 +207,15 @@ actions.push(
   { name: "Show the agent something", key: "K", also: "point circle laser", run: () => pick("point") },
   { name: "Tidy the selection", also: "arrange clean layout align", when: () => selection.size > 1, run: () => void tidy() },
   { name: "Tidy the board", also: "arrange clean layout align", run: () => void tidy([]) },
-  { name: "Show everything", key: "1", also: "fit zoom overview", run: () => overview() },
+  { name: "Go inside", key: "Enter", also: "box deeper level open zoom", when: () => selection.size === 1 && ["box", "note", "text", "image"].includes(items.get([...selection][0]!)?.kind ?? ""), run: () => goInside(items.get([...selection][0]!)!) },
+  { name: "Out of this box", key: "Esc", also: "back up level leave", when: () => !!here.inside, run: () => void back() },
+  { name: "Put in a box", also: "group nest inside wrap level", when: chose, run: boxUp },
+  { name: "Take out of this box", also: "ungroup nest outside level", when: () => !!items.get([...selection][0] ?? "")?.inside, run: takeOutOf },
+  { name: "Names only", key: "1", also: "levels close shut boxes", when: hasLevels, run: () => toLevel(1) },
+  { name: "Open every box once", key: "2", also: "levels detail inside", when: hasLevels, run: () => toLevel(2) },
+  { name: "Open everything", key: "0", also: "levels detail inside all expand", when: hasLevels, run: () => toLevel(ALL) },
+  { name: "Preview of what is in the boxes", also: "levels eye picture peek", when: hasLevels, run: () => setPreview(!here.preview) },
+  { name: "Show everything", get key() { return hasLevels() ? undefined : "1"; }, also: "fit zoom overview", run: () => overview() },
   { name: "Show what is open", also: "pain question task todo filter", when: () => !openButton.hidden, run: () => openButton.click() },
   ...things.map((t) => ({ name: `Insert: ${t.name.toLowerCase()}`, also: `new add ${t.also}`, run: t.act })),
   { name: `Copy the board as text (${LANGUAGE})`, also: "export mermaid lines", run: () => void copyLines(null) },

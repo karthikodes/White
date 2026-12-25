@@ -1,0 +1,31 @@
+{
+  "format": "board 1",
+  "id": "053f9c51b2110adb",
+  "title": "Returning a parcel",
+  "items": [
+    {"id": "customer", "kind": "section", "x": 0, "y": 60, "w": 744, "h": 96, "text": "Customer", "color": "ink", "style": "fill", "size": "m", "z": 1, "by": "Script"},
+    {"id": "ask-for-a-return", "kind": "box", "shape": "rounded", "x": 24, "y": 84, "w": 168, "h": 48, "text": "Ask for a return", "color": "ink", "style": "outline", "size": "m", "z": 2, "by": "Script"},
+    {"id": "pack-it", "kind": "box", "shape": "rounded", "x": 288, "y": 84, "w": 168, "h": 48, "text": "Pack it", "color": "ink", "style": "outline", "size": "m", "z": 3, "by": "Script"},
+    {"id": "hand-it-in", "kind": "box", "shape": "rounded", "x": 552, "y": 84, "w": 168, "h": 48, "text": "Hand it in", "color": "ink", "style": "outline", "size": "m", "z": 4, "by": "Script"},
+    {"id": "shop", "kind": "section", "x": 1368, "y": 24, "w": 480, "h": 216, "text": "Shop", "color": "ink", "style": "fill", "size": "m", "z": 5, "by": "Script"},
+    {"id": "check-the-order", "kind": "box", "shape": "rounded", "x": 1392, "y": 48, "w": 168, "h": 48, "text": "Check the order", "color": "ink", "style": "outline", "size": "m", "z": 6, "by": "Script"},
+    {"id": "send-a-label", "kind": "box", "shape": "rounded", "x": 1656, "y": 48, "w": 168, "h": 48, "text": "Send a label", "color": "ink", "style": "outline", "size": "m", "z": 7, "by": "Script"},
+    {"id": "check-the-goods", "kind": "box", "shape": "rounded", "x": 1392, "y": 168, "w": 168, "h": 48, "text": "Check the goods", "color": "ink", "style": "outline", "size": "m", "z": 8, "by": "Script"},
+    {"id": "pay-back", "kind": "box", "shape": "rounded", "x": 1656, "y": 168, "w": 168, "h": 48, "text": "Pay back", "color": "ink", "style": "outline", "size": "m", "z": 9, "by": "Script"},
+    {"id": "carrier", "kind": "section", "x": 840, "y": 168, "w": 432, "h": 96, "text": "Carrier", "color": "ink", "style": "fill", "size": "m", "z": 10, "by": "Script"},
+    {"id": "scan-it", "kind": "box", "shape": "rounded", "x": 864, "y": 192, "w": 144, "h": 48, "text": "Scan it", "color": "ink", "style": "outline", "size": "m", "z": 11, "by": "Script"},
+    {"id": "bring-it-back", "kind": "box", "shape": "rounded", "x": 1104, "y": 192, "w": 144, "h": 48, "text": "Bring it back", "color": "ink", "style": "outline", "size": "m", "z": 12, "by": "Script"},
+    {"id": "customer-has-the-money", "kind": "box", "shape": "pill", "x": 1944, "y": 168, "w": 264, "h": 48, "text": "Customer has the money", "color": "ink", "style": "outline", "size": "m", "z": 13, "by": "Script"},
+    {"id": "ask-for-a-return-pack-it", "kind": "arrow", "from": "ask-for-a-return", "to": "pack-it", "color": "ink", "style": "fill", "size": "m", "z": 14, "by": "Script"},
+    {"id": "pack-it-hand-it-in", "kind": "arrow", "from": "pack-it", "to": "hand-it-in", "color": "ink", "style": "fill", "size": "m", "z": 15, "by": "Script"},
+    {"id": "check-the-order-send-a-label", "kind": "arrow", "from": "check-the-order", "to": "send-a-label", "color": "ink", "style": "fill", "size": "m", "z": 16, "by": "Script"},
+    {"id": "check-the-goods-pay-back", "kind": "arrow", "from": "check-the-goods", "to": "pay-back", "color": "ink", "style": "fill", "size": "m", "z": 17, "by": "Script"},
+    {"id": "scan-it-bring-it-back", "kind": "arrow", "from": "scan-it", "to": "bring-it-back", "color": "ink", "style": "fill", "size": "m", "z": 18, "by": "Script"},
+    {"id": "ask-for-a-return-check-the-order", "kind": "arrow", "from": "ask-for-a-return", "to": "check-the-order", "color": "ink", "style": "fill", "size": "m", "z": 19, "by": "Script"},
+    {"id": "send-a-label-pack-it", "kind": "arrow", "from": "send-a-label", "to": "pack-it", "color": "ink", "style": "fill", "size": "m", "z": 20, "by": "Script"},
+    {"id": "hand-it-in-scan-it", "kind": "arrow", "from": "hand-it-in", "to": "scan-it", "color": "ink", "style": "fill", "size": "m", "z": 21, "by": "Script"},
+    {"id": "bring-it-back-check-the-goods", "kind": "arrow", "from": "bring-it-back", "to": "check-the-goods", "color": "ink", "style": "fill", "size": "m", "z": 22, "by": "Script"},
+    {"id": "pay-back-customer-has-the-money", "kind": "arrow", "from": "pay-back", "to": "customer-has-the-money", "color": "ink", "style": "fill", "size": "m", "z": 23, "by": "Script"}
+  ],
+  "chat": []
+}

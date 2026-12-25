@@ -6,7 +6,7 @@ import { bodyOf, faceOf, inWords, paint } from "./paint.ts";
 import { branch, quick } from "./more.ts";
 import { renamed, step, withWords, wordsOf } from "./cells.ts";
 import { PAD, at as cell, grid, part, read, widened } from "./table.ts";
-import { app, commit, hold, items, newId, on, select, selection, send, tell, touched, view, type Op } from "./state.ts";
+import { app, commit, hold, items, newId, on, select, selection, send, tell, preview, stands, hooks, opened, view, type Op } from "./state.ts";
 
 const field = document.querySelector<HTMLTextAreaElement>("#words")!;
 let gesture = "";
@@ -44,6 +44,7 @@ let rest: string[] | null = null;
 export function startEditing(id: string, how: { gesture?: string; from?: string; over?: string[]; words?: string } = {}): void {
   const i = items.get(id);
   if (!i || i.kind === "pen" || i.kind === "image") return;
+  if (stands.has(id)) return hooks.note("This arrow stands for one further inside. Open the box to change it.");
   if (app.editing) stopEditing();
   if (i.kind === "table" && cell.id !== id) Object.assign(cell, { id, row: 0, column: 0 });
   app.editing = id;
@@ -115,7 +116,9 @@ function lay(): void {
     h = total + 2;
     y = i.kind === "section" ? (i.text.trim() ? title({ ...i, text: field.value || i.text }).y : i.y - line - 8) : i.y + above + Math.max(0, (i.h - above - below - total) / 2);
     align = i.align ?? (i.kind === "box" ? "center" : "left");
-    color = i.kind === "box" || i.kind === "note" ? bodyOf(i).text : i.kind === "section" && i.color === "ink" ? paint.label : inWords(i.color);
+    // The name of a box one looks into stands at its top left.
+    if (opened.has(i.id)) [x, y, w, align] = [i.x + 26, i.y + 27 - line / 2, i.w - 52, "left"];
+    color = opened.has(i.id) ? paint.text : i.kind === "box" || i.kind === "note" ? bodyOf(i).text : i.kind === "section" && i.color === "ink" ? paint.text : inWords(i.color);
   }
   Object.assign(field.style, {
     transform: `translate(${(x - view.x) * view.zoom}px, ${(y - view.y) * view.zoom}px) scale(${view.zoom})`,
@@ -140,10 +143,8 @@ field.addEventListener("input", () => {
   const i = items.get(app.editing ?? "");
   if (!i) return;
   // Grow at once, send a little later.
-  Object.assign(i, fitted({ ...i, text: whole(i, field.value) }, natural));
-  touched();
+  preview([{ set: i.id, to: fitted({ ...i, text: whole(i, field.value) }, natural) }], gesture);
   lay();
-  tell("paint");
   timer ||= window.setTimeout(push, 350);
 });
 

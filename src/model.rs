@@ -448,6 +448,8 @@ pub struct Board {
     pub form: String,
     /// Boxes that are open in this view of a board. Only `unfold` makes such boards, and nothing of it is kept.
     pub walls: std::collections::BTreeSet<String>,
+    /// The closed boxes in it that hold something: how much, and how much of that is open. Also from `unfold`, and not kept.
+    pub inner: BTreeMap<String, (usize, usize)>,
 }
 
 impl Board {

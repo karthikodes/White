@@ -22,7 +22,11 @@ mod look;
 mod map;
 mod merge;
 mod model;
+mod order;
 mod name;
+mod page;
+#[cfg(test)]
+mod page_tests;
 mod paint;
 mod paste;
 mod pdf;
@@ -81,6 +85,7 @@ For agents and scripts:
   --as <name>           with draw and look: who is asking, so the person knows
   --wait <seconds>      with mcp: how long this agent lets one call take
   --places, --open, --in <section>   with look: with positions, only what is open, only one section or the inside of a box
+  --order               with look: how tidy it is, from 0 to 100, and what costs points
   --level <number>      with look: 2 also says what is inside each box, 3 goes deeper
   --framework <words>   with look: the standard form for what you want to make
   --version, --help
@@ -149,6 +154,7 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
             "--level" => asked.look.push(("level", next("a number, or all")?)),
             "--places" => asked.look.push(("places", "true".into())),
             "--open" => asked.look.push(("open", "true".into())),
+            "--order" => asked.look.push(("order", "true".into())),
             a if a.starts_with("--") => return Err(format!("There is no option {a}. Try --help.")),
             _ => words.push(a),
         }

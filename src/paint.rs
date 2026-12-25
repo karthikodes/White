@@ -201,6 +201,10 @@ impl Paint {
     pub fn full_text(&self) -> &str {
         &self.full.text
     }
+    /// The colour of what wants to be seen, as on the page.
+    pub fn lit(&self) -> &str {
+        &self.accent.top[..7]
+    }
     /// A box that is ticked, and the tick in it.
     pub fn tick(&self) -> (&str, &str) {
         (&self.accent.low[..7], &self.accent.text)

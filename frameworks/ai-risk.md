@@ -3,6 +3,7 @@ name: AI risk check (NIST AI RMF)
 kind: risk
 use: Think through what an AI system could do wrong, how to test and limit it, and who decides
 words: ai risk, ai governance, nist ai rmf, responsible ai, ai policy, ai act, what could go wrong with ai, use ai, chatbot, llm, ai to answer customers, ai agent, trustworthy ai, iso 42001, harms, ai harms, failure modes, bias, hallucination, facial recognition, hiring screener, ai decisions, final say, let ai decide, automated decisions, machine learning risk
+rows: What it does | What could go wrong | How we test, Who decides | If it happens anyway, Go or not
 source: White, after the NIST AI Risk Management Framework 1.0 and its Generative AI Profile, https://www.nist.gov/itl/ai-risk-management-framework (public domain in the US)
 licence: MIT
 ---

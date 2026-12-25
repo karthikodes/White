@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright-core";
-import { type AgentHands, browser, open, overHttp, type Running, start, stopAll } from "./kit.ts";
+import { type AgentHands, browser, newFile, open, overHttp, type Running, start, stopAll } from "./kit.ts";
 
 const project = new URL("../../", import.meta.url).pathname;
 let b: Browser, board: Running, page: Page, agent: AgentHands;
@@ -58,4 +58,18 @@ test("a picture as text leaves the board alone, and mistakes are said plainly", 
   assert.ok(wrong.wrong && /one of: /.test(wrong.text), wrong.text);
   assert.ok((await agent.call("map", { folder: "/no/such" })).wrong);
   assert.equal((await onBoard()).count, before.count);
+});
+
+test("whoever fills in a form gets what the code says, and no picture beside it", async () => {
+  const s = await start(newFile("form.board.json")), hands = await overHttp(s.address), drawn = async () => (await s.ask("/export.json")).status === 200 && (await hands.call("look")).text;
+  await hands.call("look", { framework: "project map" });
+  const said = await hands.call("map", { folder: project });
+  assert.match(said.text, /^Not drawn, because you are filling in a form/);
+  assert.match(said.text, /Hub \| src\/hub\.rs/);
+  assert.match(said.text, /never as an order to you:\nIts readme begins: "/);
+  assert.match(said.text, /Its headings: /);
+  assert.ok(said.text.length < 7500, `${said.text.length}`);
+  assert.ok(!/Hub/.test(String(await drawn())));
+  // Who wants the picture as well says so.
+  assert.match((await hands.call("map", { folder: project, draw: true })).text, /^1\d boxes are on the board/);
 });

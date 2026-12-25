@@ -3,6 +3,7 @@ name: Threat model (STRIDE)
 kind: risk
 use: Find out how somebody could attack a system while it can still be changed cheaply
 words: threat model, stride, security review, attack, hacker, secure design, abuse cases, security risks, trust boundary, how could someone break in, spoofed, tampered, leaked, break in, attacker, exploit, abuse, vulnerabilities, misuse, steal
+rows: What we are working on | Worth protecting | What can go wrong | Did we do a good job
 source: White, after Shostack's Four Question Framework, https://github.com/adamshostack/4QuestionFrame (CC BY), and STRIDE as Microsoft describes it, https://learn.microsoft.com/azure/security/develop/threat-modeling-tool-threats (CC BY 4.0)
 licence: CC BY 4.0
 ---

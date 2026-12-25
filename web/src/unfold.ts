@@ -1,6 +1,6 @@
-// Levels of a board in the page, the same as src/unfold.rs and src/inside.rs, which explain them. It is kept here, with its
-// test, until the page draws levels, and then moves to web/src as it is. It needs nothing from the page.
-import type { Point } from "../src/look.ts";
+// Levels of a board in the page, the same as src/unfold.rs and src/inside.rs, which explain them. A test holds the two
+// against each other. It needs nothing from the page.
+import type { Point } from "./look.ts";
 
 export interface Rect { x: number; y: number; w: number; h: number }
 /** What it needs to know of an item. */
@@ -25,9 +25,15 @@ export interface Seen<T> {
   open: Set<string>;
   /** An arrow at the nearest things one can see, and how many it stands for. */
   arrows: { item: T; from: string | null; to: string | null; text: string; count: number }[];
+  /** What it took for the widths of rows. Given back to `unfold`, it looks for no better one. */
+  shape: Shape;
 }
 
 export const BAND = 52, SIDE = 36;
+/** How wide rows may be on the level itself, and in the boxes that are open on it. */
+export type Shape = [outer: number, inner: number];
+const ONE_LINE: Shape = [Infinity, Infinity], LINES = 72, WINDOW = [1440, 820] as const, CLEAR = 0.8, MANY = 400;
+const fits = (r: Rect) => Math.min(WINDOW[0] / (r.w + 80), WINDOW[1] / (r.h + 80));
 const TITLE = 0.31, AIR = 0.05, LEAST = [900, 520] as const;
 
 /** How the inside is drawn in its box while one zooms in: a point of it is at `x + px * scale`, `y + py * scale`. */
@@ -38,12 +44,14 @@ export function room(box: Rect, inside: Rect | null): { scale: number; x: number
   return { scale, x: box.x + box.w / 2 - (b.x + b.w / 2) * scale, y: box.y + box.h * TITLE + rh / 2 - (b.y + b.h / 2) * scale };
 }
 
-interface Span { start: number; size: number; more: number }
+interface Span { start: number; size: number; more: number; edge: boolean }
 
 /** How far each thing moves so that what came before another one still does, with the same gap at least. */
 function spread(spans: Span[]): { by: number[]; all: number } {
   const start = spans.map((s) => Math.round(s.start * 10)), end = spans.map((s) => Math.round((s.start + s.size) * 10)), n = spans.length;
   const order = spans.map((_, k) => k), byStart = [...order].sort((a, b) => start[a]! - start[b]! || end[a]! - end[b]!), byEnd = [...order].sort((a, b) => end[a]! - end[b]! || start[a]! - start[b]!);
+  const begin = new Map<number, number>();
+  for (const s of start) begin.set(s, (begin.get(s) ?? 0) + 1);
   const low: number[] = Array(n).fill(0), high: number[] = Array(n).fill(0);
   let done = 0, most = 0;
   for (const b of byStart) {
@@ -55,7 +63,7 @@ function spread(spans: Span[]): { by: number[]; all: number } {
   done = n;
   for (const a of byEnd.reverse()) {
     for (let b = byStart[done - 1]!; done > 0 && start[b]! >= end[a]! && start[b]! > start[a]!; b = byStart[--done - 1]!) least = Math.min(least, high[b]!);
-    high[a] = least - spans[a]!.more;
+    high[a] = spans[a]!.edge && begin.get(start[a]!)! > 1 ? low[a]! : least - spans[a]!.more;
   }
   return { by: low.map((v, k) => (v + high[k]!) / 2), all };
 }
@@ -68,7 +76,7 @@ const union = (a: Rect | null, b: Rect): Rect => {
 const has = (r: Rect, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 
 /** `inside` is the box to start in, null for the page. Level 1 opens nothing. `chosen` says of single boxes whether they are open. */
-export function unfold<T extends Thing>(items: Map<string, T>, inside: string | null, level: number, chosen: Map<string, boolean>): Seen<T> {
+export function unfold<T extends Thing>(items: Map<string, T>, inside: string | null, level: number, chosen: Map<string, boolean>, given?: Shape): Seen<T> {
   const levels = new Map<string | null, T[]>(), all = [...items.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
   for (const i of all) {
     if (i.kind === "arrow" && i.from && i.to) continue;
@@ -78,6 +86,53 @@ export function unfold<T extends Thing>(items: Map<string, T>, inside: string | 
   // A place is known by the item, and for a loose end by which one it is.
   type Spot = { key: string; id: string; end: 0 | 1 | null; r: Rect };
   const own = new Map<string, Rect>(), bounds = new Map<string | null, Rect>(), open = new Set<string>();
+
+  let shape = ONE_LINE, breaks: [number, number] = [0, 0];
+
+  // Boxes in one row that would get too wide go on in lines below, about equally long.
+  function lines(things: Spot[], more: [number, number][], depth: number): { at: Rect[]; w: number; h: number } | null {
+    const wanted = shape[depth ? 1 : 0];
+    const plain = (t: Spot) => t.end === null && ["box", "note", "image"].includes(items.get(t.id)!.kind);
+    if (wanted === Infinity || things.length < 2 || (!depth && more.every((m) => m[0] <= 0)) || !things.every(plain)) return null;
+    const row = things.map((_, k) => k).sort((a, b) => things[a]!.r.x - things[b]!.r.x || (things[a]!.id < things[b]!.id ? -1 : 1));
+    const n = row.length, r = row.map((k) => things[k]!.r), right = (k: number) => r[k]!.x + r[k]!.w, middle = (k: number) => r[k]!.y + r[k]!.h / 2;
+    for (let k = 1; k < n; k++) if (r[k]!.x < right(k - 1) || Math.abs(middle(k) - middle(k - 1)) * 2 > Math.min(r[k]!.h, r[k - 1]!.h)) return null;
+    const wide = row.map((t, k) => r[k]!.w + more[t]![0]), gap = r.map((o, k) => (k ? o.x - right(k - 1) : 0));
+    const was = right(n - 1) - r[0]!.x, widest = Math.max(0, ...wide), most = Math.max(wanted, widest, depth ? 0 : was);
+    const begins = (most: number): number[] => {
+      const out = [0];
+      for (let k = 1, x = wide[0]!; k < n; k++) {
+        x += gap[k]! + wide[k]!;
+        if (x > most + 0.01) out.push(k), (x = wide[k]!);
+      }
+      return out;
+    };
+    let first = begins(most);
+    if (first.length < 2) return null;
+    if (n <= 40) {
+      const widths: number[] = [];
+      for (let a = 0; a < n; a++) for (let b = a, x = 0; b < n; b++) widths.push((x += (b > a ? gap[b]! : 0) + wide[b]!));
+      const even = widths.filter((w) => w >= widest && w < most).sort((a, b) => a - b).map(begins).find((f) => f.length === first.length);
+      first = even ?? first;
+    }
+    const top = Math.min(...r.map((o) => o.y)), high = Math.max(...r.map((o) => o.y + o.h)) - top, at: Rect[] = Array(n);
+    let y = top, all = 0;
+    first.forEach((a, l) => {
+      const end = first[l + 1] ?? n;
+      let tall = 0, x = r[0]!.x;
+      for (let k = a; k < end; k++) tall = Math.max(tall, r[k]!.h + more[row[k]!]![1]);
+      for (let k = a; k < end; k++) {
+        x += k === a ? 0 : gap[k]!;
+        const h = r[k]!.h + more[row[k]!]![1];
+        at[row[k]!] = { x: x - r[k]!.x, y: y + (tall - h) / 2 - r[k]!.y, w: wide[k]!, h };
+        x += wide[k]!;
+      }
+      all = Math.max(all, x - r[0]!.x);
+      y += tall + LINES;
+    });
+    breaks[depth ? 1 : 0] += first.length - 1;
+    return { at, w: Math.max(all - was, 0), h: Math.max(y - LINES - top - high, 0) };
+  }
 
   function one(box: string | null, depth: number): Rect | null {
     const here = levels.get(box);
@@ -113,7 +168,14 @@ export function unfold<T extends Thing>(items: Map<string, T>, inside: string | 
         const inner = one(t.id, depth + 1) ?? { x: 0, y: 0, w: 0, h: 0 };
         return [Math.max(inner.w + 2 * SIDE - t.r.w, 0), Math.max(inner.h + BAND + SIDE - t.r.h, 0)];
       });
-      const x = spread(things.map((t, k) => ({ start: t.r.x, size: t.r.w, more: more[k]![0] }))), y = spread(things.map((t, k) => ({ start: t.r.y, size: t.r.h, more: more[k]![1] })));
+      const broken = lines(things, more, depth);
+      if (broken) {
+        things.forEach((t, k) => moved.set(t.key, broken.at[k]!));
+        return [broken.w, broken.h];
+      }
+      // The parts of a page keep the edge they share.
+      const edges = things.map((t) => t.end === null && ["section", "table", "text"].includes(items.get(t.id)!.kind));
+      const x = spread(things.map((t, k) => ({ start: t.r.x, size: t.r.w, more: more[k]![0], edge: edges[k]! }))), y = spread(things.map((t, k) => ({ start: t.r.y, size: t.r.h, more: more[k]![1], edge: edges[k]! })));
       things.forEach((t, k) => moved.set(t.key, { x: x.by[k]!, y: y.by[k]!, w: t.r.w + more[k]![0], h: t.r.h + more[k]![1] }));
       return [x.all, y.all];
     };
@@ -131,9 +193,25 @@ export function unfold<T extends Thing>(items: Map<string, T>, inside: string | 
     if (total) bounds.set(box, total);
     return total;
   }
-  one(inside, 0);
+  const size = (s: Shape): number => {
+    [shape, breaks] = [s, [0, 0]];
+    const r = one(inside, 0);
+    return r ? fits(r) : 1;
+  };
+  // The widths of rows at which all of it can be shown the largest. As long as everything can be read, nothing breaks.
+  let most = size(given ?? ONE_LINE);
+  if (!given && most < CLEAR && open.size && own.size <= MANY) {
+    let best = ONE_LINE;
+    for (const outer of [Infinity, 2400, 2000, 1600, 1200]) for (const inner of [Infinity, 1100, 800, 500]) {
+      let worth = Math.min(size([outer, inner]), CLEAR);
+      for (let k = 0; k < breaks[0]; k++) worth *= 0.95;
+      for (let k = 0; k < breaks[1]; k++) worth *= 0.98;
+      if (worth > most * 1.02) [most, best] = [worth, [outer, inner]];
+    }
+    size(best);
+  }
 
-  const out: Seen<T> = { places: new Map(), ends: new Map(), open, arrows: [] };
+  const out: Seen<T> = { places: new Map(), ends: new Map(), open, arrows: [], shape };
   const loose: T[] = [];
   const place = (box: string | null, dx: number, dy: number) => {
     for (const i of levels.get(box) ?? []) {

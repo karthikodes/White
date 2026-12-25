@@ -40,6 +40,13 @@ const list = async (p: Page) => {
   await p.locator("#pop .pages").waitFor();
 };
 
+/** All boards. */
+const wall = async (p: Page) => {
+  await p.locator("#board").focus();
+  await p.keyboard.press("g");
+  await p.locator("#wall .card").first().waitFor();
+};
+
 // Who gets in
 
 test("a page from somewhere else can neither read nor draw, whatever it tries", async () => {
@@ -262,7 +269,7 @@ test("where both changed the same words, the board's stay and the other version 
   await p.keyboard.press("Escape");
   s.child.kill("SIGCONT");
   await p.getByText("Yours stayed").waitFor();
-  assert.equal(read(s.file).items[0].text, "Price 20");
+  assert.deepEqual(await saved(s.file, "Price 20"), ["Price 20"]);
   const { versions } = await (await s.ask("/versions")).json();
   const other = versions.find((v: any) => v.why === "outside");
   assert.equal((await (await s.ask(`/version?at=${other.at}`)).json()).items[0].text, "Price 10");
@@ -362,7 +369,7 @@ test("a new board is one click, gets its file from its name, and the list finds 
   for (let k = 0; k < 30 && !existsSync(file); k++) await pause(100);
   assert.deepEqual(readdirSync(env.WHITE_HOME!), ["Holiday summer autumn"]);
   assert.deepEqual(await saved(file, "Beach or mountains"), ["Beach or mountains"]);
-  await list(p);
+  await wall(p);
   await p.getByPlaceholder("Search all boards").fill("noon");
   await p.getByRole("button", { name: /Slow at noon/ }).click();
   await p.waitForURL(s.address);
@@ -396,6 +403,15 @@ test("two new boards after each other are two boards, also when the first has go
     assert.deepEqual(await saved(join(env.WHITE_HOME!, name, `${name}.board.json`), `${name} idea`), [`${name} idea`]);
   }
   assert.equal(existsSync(join(env.WHITE_HOME!, "New board")), false);
+  // The same name in capitals is no second board, also on a disk that does not tell the two apart.
+  await list(p);
+  await p.locator("#pop input.name").fill("WATER");
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.title === "WATER");
+  let there: string[] = [];
+  for (let k = 0; k < 40 && !there.includes("WATER"); k++) await pause(100), there = readdirSync(env.WHITE_HOME!);
+  assert.deepEqual(there.filter((f) => /water/i.test(f)), ["WATER"]);
+  assert.deepEqual(readdirSync(join(env.WHITE_HOME!, "WATER")).filter((f) => f.endsWith(".json")), ["WATER.board.json"]);
 });
 
 test("emptying the trash says how much it is, asks once, and takes only what was shown", async () => {
@@ -411,7 +427,7 @@ test("emptying the trash says how much it is, asks once, and takes only what was
   await throwAway("Old one");
   await throwAway("Older one");
   const show = async () => {
-    await list(p);
+    await wall(p);
     await p.getByRole("button", { name: /^Trash \(/ }).click();
     await p.getByRole("heading", { name: "Trash" }).waitFor();
   };

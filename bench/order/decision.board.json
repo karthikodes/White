@@ -1,0 +1,29 @@
+{
+  "format": "board 1",
+  "id": "cf76a45ee1823b30",
+  "title": "Which database for the lending desk",
+  "items": [
+    {"id": "what-we-decide", "kind": "section", "x": 0, "y": 240, "w": 240, "h": 120, "text": "What we decide", "color": "ink", "style": "fill", "size": "m", "z": 1, "by": "Script"},
+    {"id": "where-do-loans-live", "kind": "note", "x": 24, "y": 264, "w": 192, "h": 72, "text": "Where do loans live", "color": "ink", "style": "outline", "size": "m", "meaning": "question", "z": 2, "by": "Script"},
+    {"id": "what-matters", "kind": "section", "x": 288, "y": 240, "w": 600, "h": 96, "text": "What matters", "color": "ink", "style": "fill", "size": "m", "z": 3, "by": "Script"},
+    {"id": "never-two-loans-of-one", "kind": "box", "shape": "rounded", "x": 312, "y": 264, "w": 264, "h": 48, "text": "Never two loans of one book", "color": "ink", "style": "outline", "size": "m", "z": 4, "by": "Script"},
+    {"id": "two-people-can-run-it", "kind": "box", "shape": "rounded", "x": 600, "y": 264, "w": 264, "h": 48, "text": "Two people can run it", "color": "ink", "style": "outline", "size": "m", "z": 5, "by": "Script"},
+    {"id": "options", "kind": "section", "x": 0, "y": 36, "w": 672, "h": 96, "text": "Options", "color": "ink", "style": "fill", "size": "m", "z": 6, "by": "Script"},
+    {"id": "postgresql", "kind": "box", "shape": "rounded", "x": 24, "y": 60, "w": 192, "h": 48, "text": "PostgreSQL", "color": "ink", "style": "outline", "size": "m", "z": 7, "by": "Script"},
+    {"id": "sqlite", "kind": "box", "shape": "rounded", "x": 456, "y": 60, "w": 192, "h": 48, "text": "SQLite", "color": "ink", "style": "outline", "size": "m", "z": 8, "by": "Script"},
+    {"id": "a-cloud-table-store", "kind": "box", "shape": "rounded", "x": 240, "y": 60, "w": 192, "h": 48, "text": "A cloud table store", "color": "ink", "style": "outline", "size": "m", "z": 9, "by": "Script"},
+    {"id": "for-and-against", "kind": "section", "x": 768, "y": 24, "w": 888, "h": 120, "text": "For and against", "color": "ink", "style": "fill", "size": "m", "z": 10, "by": "Script"},
+    {"id": "rules-inside-the-datab", "kind": "box", "shape": "rounded", "x": 792, "y": 48, "w": 264, "h": 72, "text": "Rules inside the database", "color": "ink", "style": "outline", "size": "m", "z": 11, "by": "Script"},
+    {"id": "one-file-one-writer", "kind": "box", "shape": "rounded", "x": 1368, "y": 48, "w": 264, "h": 72, "text": "One file, one writer", "color": "ink", "style": "outline", "size": "m", "z": 12, "by": "Script"},
+    {"id": "nothing-to-run-rules-o", "kind": "box", "shape": "rounded", "x": 1080, "y": 48, "w": 264, "h": 72, "text": "Nothing to run, rules only in our code", "color": "ink", "style": "outline", "size": "m", "z": 13, "by": "Script"},
+    {"id": "decision", "kind": "section", "x": 936, "y": 240, "w": 240, "h": 144, "text": "Decision", "color": "ink", "style": "fill", "size": "m", "z": 14, "by": "Script"},
+    {"id": "postgresql-because-the", "kind": "note", "x": 960, "y": 264, "w": 192, "h": 96, "text": "PostgreSQL, because the rules live next to the data", "color": "ink", "style": "outline", "size": "m", "meaning": "decision", "z": 15, "by": "Script"},
+    {"id": "what-follows", "kind": "section", "x": 0, "y": 456, "w": 456, "h": 120, "text": "What follows", "color": "ink", "style": "fill", "size": "m", "z": 16, "by": "Script"},
+    {"id": "backups-every-night", "kind": "note", "x": 24, "y": 480, "w": 192, "h": 72, "text": "Backups every night", "color": "ink", "style": "outline", "size": "m", "meaning": "task", "z": 17, "by": "Script"},
+    {"id": "one-more-server-to-loo", "kind": "note", "x": 240, "y": 480, "w": 192, "h": 72, "text": "One more server to look after", "color": "ink", "style": "outline", "size": "m", "meaning": "pain", "z": 18, "by": "Script"},
+    {"id": "postgresql-rules-inside-the-datab", "kind": "arrow", "from": "postgresql", "to": "rules-inside-the-datab", "color": "ink", "style": "fill", "size": "m", "z": 19, "by": "Script"},
+    {"id": "sqlite-one-file-one-writer", "kind": "arrow", "from": "sqlite", "to": "one-file-one-writer", "color": "ink", "style": "fill", "size": "m", "z": 20, "by": "Script"},
+    {"id": "a-cloud-table-store-nothing-to-run-rules-o", "kind": "arrow", "from": "a-cloud-table-store", "to": "nothing-to-run-rules-o", "color": "ink", "style": "fill", "size": "m", "z": 21, "by": "Script"}
+  ],
+  "chat": []
+}

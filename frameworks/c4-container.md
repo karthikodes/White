@@ -3,6 +3,7 @@ name: Building blocks (C4 level 2)
 kind: architecture
 use: Show the apps, services and databases inside one system, and how they talk to each other
 words: c4 container, container diagram, architecture diagram, software architecture, technical design, system design, backend, frontend, services, microservices, components, how is it built, pieces, modules, parts of an app, deployable, api, how the parts talk, inside the system, tech stack
+rows: Users | Inside the system | Outside | Why like this, Weak spots
 source: White, after the C4 model by Simon Brown, https://c4model.com/diagrams/container (CC BY 4.0)
 licence: CC BY 4.0
 ---

@@ -1,9 +1,9 @@
 // One key to find an item by its words, or to do something by its name.
-import { SHAPES, type Item, type Rect } from "./look.ts";
+import { SHAPES, nameOf, type Item } from "./look.ts";
 import { about } from "./files.ts";
 import { fileOf, isPdf } from "./sharp.ts";
-import { fit, takeView } from "./motion.ts";
-import { app, boundsOf, items, select } from "./state.ts";
+import { showThem } from "./levels.ts";
+import { all, app } from "./state.ts";
 
 export interface Action {
   name: string;
@@ -55,7 +55,7 @@ function near(page: string, low: string, q: string): string {
 }
 /** What is written on the pages of a PDF is found, too. It is read the first time somebody searches. */
 async function addPages(): Promise<void> {
-  const sheets = [...items.values()].filter((i) => i.kind === "image" && isPdf(i.src));
+  const sheets = [...all.values()].filter((i) => i.kind === "image" && isPdf(i.src));
   for (const file of new Set(sheets.map((i) => fileOf(i.src)[0]))) {
     const k = await about(file, true);
     for (const i of sheets) {
@@ -66,13 +66,8 @@ async function addPages(): Promise<void> {
   if (sheets.length && dialog.open && field.value) draw();
 }
 function show(i: Item): void {
-  const r = boundsOf(i);
-  if (!r) return;
-  select([i.id]);
-  takeView();
   // Near enough to read it, with what is around it.
-  const room: Rect = { x: r.x - 260, y: r.y - 180, w: r.w + 520, h: r.h + 360 };
-  fit(true, room, 1);
+  showThem([i.id], 1, true);
 }
 
 function draw(): void {
@@ -102,9 +97,9 @@ function run(k: number): void {
 }
 export function openPalette(): void {
   if (dialog.open) return dialog.close();
-  hay = [...items.values()].filter((i) => i.text && i.kind !== "legend").map((i) => ({
+  hay = [...all.values()].filter((i) => i.text && i.kind !== "legend").map((i) => ({
     i, words: i.text.toLowerCase().replace(/\s+/g, " "),
-    more: `${i.meaning ?? (i.kind === "box" && i.shape !== SHAPES[0] ? (i.shape === "cylinder" ? "database" : i.shape) : i.kind)}${i.done ? ", done" : ""}| ${i.kind}`,
+    more: `${i.meaning ?? (i.kind === "box" && i.shape !== SHAPES[0] ? (i.shape === "cylinder" ? "database" : i.shape) : i.kind)}${i.done ? ", done" : ""}${i.inside ? `, in ${nameOf(all.get(i.inside) ?? i)}` : ""}| ${i.kind}`,
   }));
   void addPages();
   field.value = "";

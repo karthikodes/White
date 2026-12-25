@@ -61,7 +61,7 @@ export function part(i: Item, row: number, column: number, cell: string): Role {
   return row === 0 ? "head" : column === 0 ? "name" : tint(cell)[1] === "hurts" ? "hurts" : "words";
 }
 /** The name of a table is a heading over it. */
-const heading = (i: Item, name: string): Item => ({ ...probe(i, name), size: i.size === "s" ? "m" : i.size === "m" ? "l" : "xl" });
+const heading = (i: Item, name: string): Item => probe(i, name);
 const cent = (v: number) => Math.round(v * 100) / 100;
 
 const made = new WeakMap<Item, { key: string; grid: Grid }>();
@@ -73,7 +73,7 @@ export function grid(i: Item): Grid {
   const xs = [0];
   for (const w of given) xs.push(xs[xs.length - 1]! + Math.round((w / all) * i.w * 100) / 100);
   const title = name ? layout(heading(i, name), i.w, "heading") : [], size = fontSize(i.kind, i.size), bars = isBars(i);
-  const ys = [title.length ? cent(height(title) + size * 1.55) : 0], least = size * LINE;
+  const ys = [title.length ? up(height(title) + size * 0.9, 12) : 0], least = size * LINE;
   // Only a table has a head whose colours count for the whole column.
   const columns = rows[0]!.map((c) => (bars || tint(c)[1] === "hurts" ? null : tint(c)[1]));
   const laid = rows.map((row, n) => {

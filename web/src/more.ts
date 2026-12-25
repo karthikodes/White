@@ -4,11 +4,11 @@ import { blank, onGrid, outer, type Fields, type Item, type Point } from "./look
 import { overlay } from "./draw.ts";
 import { readyField, startEditing, stopEditing } from "./edit.ts";
 import { adding, hit, pick } from "./input.ts";
-import { arrive, reveal, slideFrom } from "./motion.ts";
+import { arrive, reveal, slideAll, slideFrom } from "./motion.ts";
 import { copyText, note } from "./dom.ts";
 import { LANGUAGE } from "./name.ts";
 import { now } from "./key.ts";
-import { app, around, ask, boundsOf, commit, hooks, items, newId, selection, send, tell, touched, touches, type Change, type Op } from "./state.ts";
+import { app, around, ask, boundsOf, commit, here, hooks, isDeep, items, keep, newId, opened, refold, selection, send, tell, touched, touches, type Change, type Op } from "./state.ts";
 
 // Branches: Tab grows a new item from the chosen one, Enter one beside it
 
@@ -145,6 +145,13 @@ export async function tidy(ids: string[] = [...selection], how = "flow"): Promis
   const a = await ask({ t: "tidy", ids: chosen, as: how });
   const to = new Map(Object.entries(a.places as Record<string, Fields>).filter(([id]) => items.has(id)));
   const was = new Map([...to].map(([id, f]) => [id, some(items.get(id)!, Object.keys(f))]));
+  if (opened.size) {
+    // Where boxes stand open the rest makes room at once, so there is nothing to try first.
+    const old = new Map([...items].map(([id, i]) => [id, { ...i }]));
+    keep([...to].map(([set, f]) => ({ set, to: f })));
+    slideAll(old, () => null, 340);
+    return hooks.note("Tidied.", 5000, ["Undo", () => send({ t: "undo" })]);
+  }
   tidying.trial = { ids: chosen, how, was, to };
   put(to);
   tidying.changed();
@@ -180,7 +187,7 @@ export function showBefore(on: boolean): void {
   if (on === (present !== null)) return;
   if (!on) return showInstead(null);
   const next = new Map(items);
-  for (const [id, i] of lastStep.was) i ? next.set(id, i) : next.delete(id);
+  for (const [id, i] of lastStep.was) i ? (i.inside ?? null) === here.inside && next.set(id, i) : next.delete(id);
   showInstead(next);
 }
 /** Shows other items in place of the board's own, or the board again. Nothing is changed by looking. */
@@ -190,9 +197,12 @@ export function showInstead(other: Map<string, Item> | null): void {
   present = other ? (present ?? new Map(items)) : null;
   const on = !!other;
   if (!on) hooks.shown();
-  items.clear();
-  for (const [id, i] of next) items.set(id, i);
-  touched();
+  if (!on && isDeep()) refold();
+  else {
+    items.clear();
+    for (const [id, i] of next) items.set(id, i);
+    touched();
+  }
   document.body.classList.toggle("before", on);
   tell("paint", "items");
 }

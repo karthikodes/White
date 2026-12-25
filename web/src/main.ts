@@ -7,6 +7,7 @@ import "./voice.ts";
 import { rememberBefore } from "./more.ts";
 import { search } from "./palette.ts";
 import { legends } from "./legend.ts";
+import { enter as goInside, onScreen, toLevel } from "./levels.ts";
 import { placePointer, rememberStep } from "./chat.ts";
 import { faceOf } from "./paint.ts";
 import { dress } from "./ui.ts";
@@ -51,4 +52,4 @@ if (may === "in") connect();
 ask();
 
 // For the browser tests.
-Object.assign(window, { whiteboard: { items, all, selection, view, app, search, render, legends } });
+Object.assign(window, { whiteboard: { items, all, selection, view, app, search, render, legends, onScreen, level: toLevel, enter: (id: string) => goInside(all.get(id)!) } });

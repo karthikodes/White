@@ -3,6 +3,7 @@ name: System context (C4 level 1)
 kind: architecture
 use: Show one system, who uses it and which other systems it talks to, for everybody
 words: c4, context diagram, system context, architecture overview, big picture, system landscape, interfaces, integrations, external systems, who uses the system, neighbours, in the middle, outside systems, connected systems, surrounding systems, talks to
+rows: People | The system | Other systems | What it does not do, Open
 source: White, after the C4 model by Simon Brown, https://c4model.com/diagrams/system-context (CC BY 4.0)
 licence: CC BY 4.0
 ---

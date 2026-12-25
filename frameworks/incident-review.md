@@ -3,6 +3,7 @@ name: Incident review
 kind: problem
 use: Learn from an outage or accident without blaming anybody
 words: postmortem, post-mortem, post mortem, incident report, incident review, incident timeline, outage, downtime, system was down, data breach, blameless, what went wrong, prevent it, accident, broke, went down, failure report, near miss, happened yesterday, never happens again
+rows: In short, Who was hurt | Timeline | Causes and changes | What helped, What was in the way | Next steps
 source: White, after the postmortem guide of PagerDuty, https://github.com/PagerDuty/postmortem-docs (Apache 2.0)
 licence: Apache-2.0
 ---

@@ -3,6 +3,7 @@ name: Product brief
 kind: product
 use: Explain on one page what to make, for whom and why, before anybody designs or builds
 words: product brief, prd, product requirements, one pager, feature idea, feature brief, what should we build, build an app, build a product, spec, requirements, target users, success metrics, key features, summarise a feature, describe a product, new feature, explain to developers
+rows: Problem, How we know | What we make, First version, Not now | It works when, Risks, Open
 source: White, from common practice
 licence: MIT
 ---

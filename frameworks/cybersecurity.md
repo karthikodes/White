@@ -3,6 +3,7 @@ name: Cybersecurity check (NIST CSF 2.0)
 kind: risk
 use: See how well an organisation protects itself today, and choose the next steps
 words: cybersecurity, cyber security, nist csf, security framework, information security, ransomware, it security, security posture, iso 27001, are we safe, protect the company, security maturity, security controls, scorecard, how well protected, phishing, security gaps, security check, passwords, backups
+rows: What must not stop | Govern, Identify, Protect | Detect, Respond, Recover | Next steps
 source: White, after the NIST Cybersecurity Framework 2.0, https://doi.org/10.6028/NIST.CSWP.29 (public domain in the US)
 licence: MIT
 ---

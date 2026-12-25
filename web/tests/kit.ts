@@ -12,8 +12,11 @@ import { type Browser, type Page, chromium } from "playwright-core";
 
 /** Everything a test started, so that it is stopped even when the test fails half way. */
 const started: (() => unknown)[] = [];
+/** What went wrong inside a page. One frame that is not drawn is easily missed, so any of these fails the file. */
+const wrong: string[] = [];
 export async function stopAll(): Promise<void> {
   for (const stop of started.splice(0).reverse()) await Promise.race([Promise.resolve().then(stop).catch(() => {}), pause(3000)]);
+  if (wrong.length) throw new Error(`${wrong.length} errors in the page, the first: ${wrong[0]}`);
 }
 
 const root = new URL("../../", import.meta.url).pathname;
@@ -172,7 +175,7 @@ export async function open(b: Browser, address: string, how: { w?: number; h?: n
   });
   const p = await c.newPage();
   p.setDefaultTimeout(5000);
-  p.on("pageerror", (e) => console.error("PAGE ERROR", e.stack ?? e.message));
+  p.on("pageerror", (e) => (wrong.push(e.stack ?? e.message), console.error("PAGE ERROR", e.stack ?? e.message)));
   p.on("console", (m) => m.type() === "error" && console.error("PAGE SAYS", m.text()));
   await enter(p, address);
   await p.waitForFunction(() => (window as any).whiteboard?.app.ready);

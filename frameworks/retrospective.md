@@ -3,6 +3,7 @@ name: Retrospective
 kind: problem
 use: Look back as a team and change one or two things for next time
 words: retrospective, retro, lessons learned, look back, what went well, sprint review, after action review, project end, team feedback, reflect, reflection, improve as a team, what to improve, rough month, end of term, how did it go, debrief, do better next time
+rows: What happened | Last time we wanted to | Keep, Slowed us down, Learned | We try
 source: White, from common practice
 licence: MIT
 ---

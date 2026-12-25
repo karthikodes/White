@@ -3,6 +3,7 @@ name: Process with lanes
 kind: work
 use: Show who does what in which order, and where work waits when it goes from one to the next
 words: process, swimlane, swim lane, workflow, process map, flowchart, bpmn, handover, sipoc, business process, how does it work, step by step, approval process, order process, departments, who hands over, from request to, moves between, handoffs, order to delivery, sign-off steps, passes between people
+rows: Starts and ends with | <Who> stacked | Where it waits, Make it better
 source: White, from common practice
 licence: MIT
 ---

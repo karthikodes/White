@@ -33,7 +33,7 @@ fn draw(hub: &Hub, v: Value) -> Result<change::Report, Vec<String>> {
     hub.agent(&claude(), Mood::Working, "");
     hub.agent_change(&claude(), "", |b, c| change::change(b, &args, c)).map(|r| r.0)
 }
-fn person(hub: &Hub, ops: Value) {
+pub fn person(hub: &Hub, ops: Value) {
     hub.person_change(1, 1, ops.as_array().unwrap(), None);
 }
 fn rect(hub: &Hub, id: &str) -> Rect {
@@ -412,7 +412,7 @@ fn new_items_never_land_on_others() {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (seed >> 33) as usize % n
     };
-    for round in 0..60 {
+    for round in 0..1000 {
         let mut b = Board::default();
         for call in 0..6 {
             let ids: Vec<String> = b.solids().map(|i| i.id.clone()).collect();

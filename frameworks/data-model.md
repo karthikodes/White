@@ -3,6 +3,7 @@ name: Data model
 kind: data
 use: Agree which things a system keeps data about, and how they belong together
 words: data model, entity relationship, erd, er diagram, database design, database schema, tables, entities, relations, star schema, conceptual model, keys, columns, schema diagram, primary key, foreign key, one to many, relationships, what tables do we need
+rows: Things | Fields, Rules | Changes over time, Personal data | Words we agreed on, Open
 source: White, from common practice
 licence: MIT
 ---

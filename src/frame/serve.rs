@@ -106,6 +106,18 @@ pub fn left(hub: &Hub, who: &Who) -> Option<String> {
     Some(line)
 }
 
+/// The rows of every form, for the layout. Those that this agent has asked for, or that the board follows, are sure.
+pub fn rows(hub: &Hub, who: &str) -> Vec<crate::page::Rows> {
+    if !on() {
+        return vec![];
+    }
+    let library = Library::of_page(hub);
+    let s = hub.state();
+    let asked = s.agents.get(who).map(|a| a.forms.clone()).unwrap_or_default();
+    let sure = |f: &Form| asked.contains(&f.key) || s.board.form == f.key;
+    library.forms.iter().filter(|f| !f.rows.is_empty()).map(|f| crate::page::Rows { sure: sure(f), rows: f.rows.clone() }).collect()
+}
+
 /// For `look` at a board that follows a form.
 pub fn words(s: &State, hub: &Hub) -> Option<String> {
     if s.board.form.is_empty() || !on() {

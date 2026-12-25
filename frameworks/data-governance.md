@@ -3,6 +3,7 @@ name: Data governance basics
 kind: data
 use: Settle who is responsible for data, who may use it and how it stays right, without a big programme
 words: data governance, data ownership, data owner, data steward, data quality, data policy, data catalog, master data, data management, who owns the data, data rules, data policies, rules for handling data, who may use data, data responsibilities, data everywhere, messy data
+rows: Why we do it | Data that matters most, Who is responsible | Words we agree on, Quality, Access | Keep and delete, When people disagree | First 90 days
 source: White, from common practice
 licence: MIT
 ---

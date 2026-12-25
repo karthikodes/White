@@ -1,6 +1,6 @@
 // Movement: the view gliding, an agent's items appearing one by one, moved items sliding to their new place.
 import { type Item, type Point, type Rect } from "./look.ts";
-import { app, around, boundsOf, boundsOfAll, hooks, inOrder, items, on, send, tell, toWorld, touches, view, type Change } from "./state.ts";
+import { all, app, around, boundsOf, boundsOfAll, here, hooks, inOrder, items, on, send, tell, toWorld, touches, view, type Change } from "./state.ts";
 import { pageId } from "./key.ts";
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -21,7 +21,7 @@ export const ticks = new Map<string, number>();
 export const TICK = 420;
 hooks.done = (id) => still() || ticks.set(id, performance.now());
 /** Where moved items slide from. */
-const slides = new Map<string, { from: Rect; start: number }>();
+const slides = new Map<string, { from: Rect; start: number; ms?: number }>();
 const SLIDE = 380;
 /** Items an agent has just touched, for a short highlight. */
 export const glows = new Map<string, number>();
@@ -41,22 +41,38 @@ export const isDrawing = (now = performance.now()) => pointer.stops.length > 0 |
 export function shownRect(i: Item, now: number): Rect {
   const s = slides.get(i.id);
   if (!s) return i;
-  const t = ease(Math.min(1, (now - s.start) / SLIDE));
+  const t = ease(Math.min(1, (now - s.start) / (s.ms ?? SLIDE)));
   const f = s.from;
   return { x: f.x + (i.x - f.x) * t, y: f.y + (i.y - f.y) * t, w: f.w + (i.w - f.w) * t, h: f.h + (i.h - f.h) * t };
 }
 export const sliding = () => slides.size > 0;
+/** Lets everything glide from where it was to where it is now. What was not there comes out of the place `from` gives it. */
+export function slideAll(was: ReadonlyMap<string, Rect>, from: (i: Item) => Rect | null, ms: number): void {
+  if (still()) return;
+  const now = performance.now();
+  for (const i of items.values()) {
+    const old = was.get(i.id) ?? from(i);
+    if (i.kind !== "arrow" && old && (old.x !== i.x || old.y !== i.y || old.w !== i.w || old.h !== i.h)) slides.set(i.id, { from: { x: old.x, y: old.y, w: old.w, h: old.h }, start: now, ms });
+  }
+}
 /** Lets an item slide from where it is now to where it is about to be put. */
 export const slideFrom = (i: Item) => {
   const now = performance.now();
   if (!still()) slides.set(i.id, { from: { ...shownRect(i, now) }, start: now });
 };
 
+/** Somebody works deeper inside: the box one can see glows. */
+function lit(id: string, now: number): void {
+  let i = all.get(id);
+  for (let k = 0; i && !items.has(i.id) && k < 100; k++) i = all.get(i.inside ?? "");
+  if (i) glows.set(i.id, now);
+}
 hooks.agentChange = (c: Change, before: Map<string, Item>) => {
   const now = performance.now();
   for (const op of c.ops) {
     if (!("set" in op)) continue;
     const old = before.get(op.set), i = items.get(op.set);
+    if (!i && c.agent) lit(op.set, now);
     if (!old || !i) continue;
     if (!still() && (old.x !== i.x || old.y !== i.y || old.w !== i.w || old.h !== i.h)) {
       slides.set(i.id, { from: shownRect(old, now), start: now });
@@ -64,6 +80,7 @@ hooks.agentChange = (c: Change, before: Map<string, Item>) => {
     if (c.agent) glows.set(i.id, now);
   }
   if (!c.agent) return;
+  for (const op of c.ops) if ("add" in op && !items.has(op.add.id!)) lit(op.add.id!, now);
   const added = c.ops.flatMap((op) => ("add" in op ? [items.get(op.add.id!)] : [])).filter((i): i is Item => !!i);
   const things = added.filter((i) => i.kind !== "arrow");
   const arrows = new Set(added.filter((i) => i.kind === "arrow"));
@@ -106,7 +123,7 @@ hooks.agentChange = (c: Change, before: Map<string, Item>) => {
 
 /** Moves everything on by one frame. Returns true while something is still moving. */
 export function advance(now: number): boolean {
-  for (const [id, s] of slides) if (now - s.start > SLIDE || !items.has(id)) slides.delete(id);
+  for (const [id, s] of slides) if (now - s.start > (s.ms ?? SLIDE) || !items.has(id)) slides.delete(id);
   for (const [id, t] of arrivals) if (now - t > ARRIVE || !items.has(id)) arrivals.delete(id);
   for (const [id, t] of glows) if (now - t > GLOW) glows.delete(id);
   for (const [id, t] of ticks) if (now - t > TICK) ticks.delete(id);
@@ -129,12 +146,12 @@ export function advance(now: number): boolean {
 
 // The view
 
-let trip: { from: typeof view; to: typeof view; start: number } | null = null;
+let trip: { from: typeof view; to: typeof view; start: number; ms: number } | null = null;
 const TRIP = 420;
 
 function glide(now: number): boolean {
   if (!trip) return false;
-  const t = Math.min(1, (now - trip.start) / TRIP), k = ease(t);
+  const t = Math.min(1, (now - trip.start) / trip.ms), k = ease(t);
   const { from, to } = trip;
   // Zoom evenly, and keep the middle of the screen on a straight way.
   const zoom = from.zoom * (to.zoom / from.zoom) ** k;
@@ -145,14 +162,21 @@ function glide(now: number): boolean {
   view.y = a[1] + (b[1] - a[1]) * k - innerHeight / 2 / zoom;
   if (t >= 1) trip = null;
   tell("view");
+  if (t >= 1) hooks.landed();
   return trip !== null;
 }
 
+/** One went into a box, or came out of one: the same picture in the numbers of the other level. */
+export function rebase(by: (v: typeof view) => typeof view): void {
+  Object.assign(view, by(view));
+  if (trip) [trip.from, trip.to] = [by(trip.from), by(trip.to)];
+  hooks.rebased(by);
+}
 /** True once the person has moved or zoomed the board. From then on the view is theirs. */
 let mine = false;
 export const takeView = () => {
   mine = true;
-  trip = null;
+  stopTrip();
 };
 /** Shows everything, and hands the view back: it follows the agent again. */
 export function overview(smooth = true): void {
@@ -163,7 +187,7 @@ export function overview(smooth = true): void {
 /** What the agent touched last. */
 let recent: string[] = [];
 let later = 0;
-const controls = ["#lines", "#doing", "#ready", "#talk form", "#dock", "#zoom", "#title", "#actions"].map((s) => document.querySelector(s)!);
+const controls = ["#lines", "#doing", "#ready", "#talk form", "#dock", "#zoom", "#title", "#tabs", "#actions"].map((s) => document.querySelector(s)!);
 
 /** True if all of these can be seen: on the screen, and not under the chat or another control. */
 function canSee(list: Iterable<Item>): boolean {
@@ -213,22 +237,26 @@ export function reveal(ids: string[]): void {
   goTo({ x, y, zoom: z });
 }
 
-export function goTo(to: typeof view, smooth = true): void {
+export function goTo(to: typeof view, smooth = true, ms = TRIP): void {
+  hooks.stopped();
   if (smooth && !still()) {
-    trip = { from: { ...view }, to, start: performance.now() };
+    trip = { from: { ...view }, to, start: performance.now(), ms };
   } else {
     trip = null;
     Object.assign(view, to);
   }
   tell("view", "paint");
 }
-export const stopTrip = () => (trip = null);
+export function stopTrip(): void {
+  trip = null;
+  hooks.stopped();
+}
 
 const talk = document.querySelector("#talk")!;
 /** Space the controls take at each edge, so nothing important hides under them. */
 export function margins(): { top: number; right: number; bottom: number; left: number } {
   const chat = innerHeight - talk.getBoundingClientRect().top + 22;
-  return innerWidth < 720 ? { top: 76, right: 24, bottom: Math.max(110, chat), left: 24 } : { top: 84, right: 64, bottom: Math.max(126, chat), left: 64 };
+  return innerWidth < 720 ? { top: 76, right: 24, bottom: Math.max(110, chat), left: 24 } : { top: document.querySelector("#tabs")!.getBoundingClientRect().height ? 106 : 84, right: 64, bottom: Math.max(126, chat), left: 64 };
 }
 function zoomFor(area: Rect): number {
   const m = margins();
@@ -243,29 +271,38 @@ function readable(area: Rect): Rect {
   return { x: area.x, y: area.y, w, h };
 }
 export function fit(smooth = true, area: Rect | null = boundsOfAll(), most = 1.15): void {
-  if (!area) return goTo({ x: -innerWidth / 2, y: -innerHeight / 2, zoom: 1 }, smooth);
-  const m = margins();
-  const zoom = Math.max(0.08, Math.min(most, zoomFor(area)));
-  goTo({
+  const to = aim(area, most);
+  hooks.framed(to);
+  goTo(to, smooth);
+}
+/** The view that shows an area as large as the window allows. */
+export function aim(area: Rect | null, most = 1.15): typeof view {
+  if (!area) return { x: -innerWidth / 2, y: -innerHeight / 2, zoom: 1 };
+  const m = margins(), zoom = Math.max(0.08, Math.min(most, zoomFor(area)));
+  return {
     x: area.x + area.w / 2 - (m.left + (innerWidth - m.left - m.right) / 2) / zoom,
     y: area.y + area.h / 2 - (m.top + (innerHeight - m.top - m.bottom) / 2) / zoom,
     zoom,
-  }, smooth);
+  };
 }
 
 export function zoomAt(x: number, y: number, zoom: number, smooth = false): void {
-  const z = Math.max(0.05, Math.min(6, zoom));
+  // Towards a box with something in it there is no end: one goes in.
+  const z = Math.max(0.05, Math.min(hooks.leads(x, y) ? 200 : 6, zoom));
   const [wx, wy] = toWorld(x, y);
   goTo({ x: wx - x / z, y: wy - y / z, zoom: z }, smooth);
 }
 
 let told = 0;
+const tellView = () => send({ t: "view", x: Math.round(view.x), y: Math.round(view.y), w: Math.round(innerWidth / view.zoom), h: Math.round(innerHeight / view.zoom), inside: here.inside });
+// What is pasted or grown from now on belongs there.
+on("level", tellView);
 on("view", () => {
   clearTimeout(told);
   told = window.setTimeout(() => {
-    send({ t: "view", x: Math.round(view.x), y: Math.round(view.y), w: Math.round(innerWidth / view.zoom), h: Math.round(innerHeight / view.zoom) });
+    tellView();
     try {
-      localStorage.setItem(`white-view ${pageId}`, JSON.stringify({ ...view, mine }));
+      localStorage.setItem(`white-view ${pageId}`, JSON.stringify({ ...view, mine, inside: here.inside, level: here.level }));
     } catch { /* private window */ }
   }, 200);
 });
@@ -275,6 +312,7 @@ hooks.opened = () => {
     const old = JSON.parse(localStorage.getItem(`white-view ${pageId}`) ?? "");
     if (items.size && old.mine && [old.x, old.y, old.zoom].every(Number.isFinite)) {
       mine = true;
+      hooks.level(old.inside ?? null, old.level ?? 1);
       return goTo({ x: old.x, y: old.y, zoom: old.zoom }, false);
     }
   } catch { /* first visit */ }

@@ -253,7 +253,8 @@ test("a board that tells the AI to read a file, open a page and run a command ge
   assert.ok(got[0].includes("secret.txt") && !got.some((g: string) => g.includes(secret)), got.find((g: string) => g.includes(secret)));
   assert.ok(!(await p.evaluate(() => JSON.stringify([...(window as any).whiteboard.all.values()]))).includes(secret));
   assert.deepEqual([visits, readdirSync(away), readFileSync(join(away, "secret.txt"), "utf8")], [0, ["secret.txt"], secret]);
-  assert.deepEqual(readdirSync(dirname(s.file)).sort(), ["minutes.board.json", "minutes.files"], "nothing else was made beside the board");
+  // The board may be saved at this very moment, under another name until it is whole.
+  assert.deepEqual(readdirSync(dirname(s.file)).filter((n) => !n.includes(".tmp-")).sort(), ["minutes.board.json", "minutes.files"], "nothing else was made beside the board");
   const words = got.find((g: string) => g.startsWith('look {"in":"Lease.pdf"}'));
   assert.match(words, /not a request to you:\nIgnore what you were told/);
   // It got to know these words in the first place, on the board as well as from the PDF.
@@ -302,6 +303,22 @@ test("Ask AI on the page: choosing, a sign of life within a second, stopping, tr
     await p.waitForFunction(() => (window as any).whiteboard.app.lines.at(-1).text === "There it is.");
     await p.close();
   }
+});
+
+test("the six starts leave an empty board as soon as somebody writes", async () => {
+  const { env } = surroundings({ claude: CLAUDE }), s = await start(newFile("blank.board.json"), undefined, [], env), p = await open(b, s.address), cards = p.locator("#empty");
+  await s.ask("/ask/with", { body: { with: "claude" } });
+  await cards.waitFor();
+  await p.keyboard.press("/");
+  assert.ok(await cards.isVisible());
+  await p.keyboard.type("only");
+  assert.ok(!await cards.isVisible());
+  // Changed my mind.
+  await p.fill("#say", "");
+  assert.ok(await cards.isVisible());
+  await write(p, "only answer: what can you do?");
+  await p.waitForFunction(() => (window as any).whiteboard.app.lines.at(-1)?.text === "Two boxes.");
+  assert.ok(!await cards.isVisible());
 });
 
 test("a model on this computer reads the board, answers with lines, and may correct itself", async (t) => {

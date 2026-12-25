@@ -3,6 +3,7 @@ name: User journey
 kind: product
 use: Follow one person through an experience and find where it hurts
 words: journey map, customer journey, experience map, user experience, ux, touchpoints, patient journey, onboarding, how customers go through, feelings, emotions, pain points, frustrating, every step a customer takes, first visit, sign up to first success, touch points
+rows: Who and why | <Stage> | Where it hurts most, What we try, Only a guess
 source: White, from common practice. Seen: https://www.gov.uk/service-manual/user-research/creating-an-experience-map (OGL 3.0)
 licence: MIT
 ---

@@ -23,14 +23,14 @@ pub struct Edge {
     pub to_at: (f64, f64),
 }
 
-const GAP: f64 = 96.0;
-const SIDE: f64 = 48.0;
+pub const GAP: f64 = 96.0;
+pub const SIDE: f64 = 48.0;
 
 pub fn label_width(text: &str, size: f64) -> f64 {
     text.split('\n').map(|l| text_width(l, size, Role::Label)).fold(0.0, f64::max)
 }
 
-fn is_heading(desk: &Desk, id: &str) -> bool {
+pub fn is_heading(desk: &Desk, id: &str) -> bool {
     desk.board.get(id).is_some_and(|t| t.kind == Kind::Text && matches!(t.size, Size::L | Size::Xl))
 }
 
@@ -99,7 +99,7 @@ pub fn lay(
 }
 
 /// One part: units joined by arrows with `how`, headings on top, and everything else without arrows in rows underneath.
-fn part(
+pub fn part(
     desk: &Desk, units: &[(Vec<String>, Rect)], edges: &[Edge], how: &dyn Fn(&[(f64, f64)], &[Edge]) -> Vec<(f64, f64)>,
 ) -> Vec<(f64, f64)> {
     let size = |i: usize| (units[i].1.w, units[i].1.h);
@@ -431,7 +431,7 @@ fn tree(sizes: &[(f64, f64)], edges: &[Edge], down: bool) -> Vec<(f64, f64)> {
     out
 }
 
-fn grid(sizes: &[(f64, f64)], columns: usize) -> Vec<(f64, f64)> {
+pub fn grid(sizes: &[(f64, f64)], columns: usize) -> Vec<(f64, f64)> {
     let mut wide = vec![0.0f64; columns];
     let mut tall = vec![0.0f64; sizes.len().div_ceil(columns)];
     for (i, s) in sizes.iter().enumerate() {
@@ -489,10 +489,16 @@ pub fn arrange(desk: &mut Desk, ids: Vec<String>, mode: Mode, down: Option<bool>
         row.sort_by(|a, b| desk.rect(a).x.total_cmp(&desk.rect(b).x));
     }
     let mut ids: Vec<String> = rows.concat();
+    let whole = inside.is_none() && desk.board.solids().filter(|i| i.kind != Kind::Pen && desk.parent.get(&i.id) == desk.parent.get(&ids[0])).count() == ids.len();
     let sizes = |desk: &Desk, ids: &[String]| ids.iter().map(|i| (desk.rect(i).w, desk.rect(i).h)).collect::<Vec<_>>();
     let before = Rect::around(&ids.iter().map(|i| desk.rect(i)).collect::<Vec<_>>()).unwrap();
-    let units: Vec<(Vec<String>, Rect)> = ids.iter().map(|i| (vec![i.clone()], desk.rect(i))).collect();
+    let mut units: Vec<(Vec<String>, Rect)> = ids.iter().map(|i| (vec![i.clone()], desk.rect(i))).collect();
     let places = match mode {
+        // The whole board, with sections: it becomes a page. Their insides have just been tidied, too.
+        Mode::Flow if whole && !down.unwrap_or(false) && desk.parent.get(&ids[0]).is_none() => {
+            let own = ids.iter().cloned().collect();
+            crate::page::page(desk, &mut units, &own, false)
+        }
         Mode::Flow => lay(desk, &units, &edges_between(desk, &units), &|s, e| flow(s, e, down.unwrap_or(false))),
         Mode::Tree => lay(desk, &units, &edges_between(desk, &units), &|s, e| tree(s, e, down.unwrap_or(true))),
         Mode::Grid => {

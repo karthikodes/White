@@ -3,6 +3,7 @@ name: Five whys
 kind: problem
 use: Get from something that went wrong to a cause one can change
 words: five whys, keeps going down, keeps breaking, what to change so it stops, 5 whys, 5 why, root cause, root cause analysis, why did this happen, keeps happening, find the cause, ask why repeatedly, asking why, underlying cause, real reason, trace back, failed again, one problem, chain of causes, again and again
+rows: What happened | Why | How we know, What we change, It worked if
 source: White, from common practice. The method comes from Toyota
 licence: MIT
 ---

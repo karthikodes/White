@@ -3,6 +3,7 @@ name: Who does what (RACI)
 kind: agreement
 use: Make clear for each task who does it, who has the last word, who is asked and who is told
 words: raci, responsibilities, roles, responsibility matrix, who decides, who does what, who is responsible, ownership, accountable, team roles, who signs off, who approves, who is informed, who has the last word, who is in charge, roles in a team
+rows: What it is about | Decides, Does the work | Is asked before, Is told after, Not clear yet
 source: White, from common practice
 licence: MIT
 ---

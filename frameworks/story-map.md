@@ -3,6 +3,7 @@ name: Story map
 kind: product
 use: Cut a product into a first version and later ones, along what a person does
 words: story map, user stories, backlog, mvp, release plan, first version, slice, epics, what to build first, releases, user activities, arrange requirements, sort features, split into releases, pile of requirements, features by step
+rows: Who | What they do | First version | Next version | Later, What we will learn
 source: White, from common practice. The idea is from Jeff Patton, https://www.jpattonassociates.com/story-mapping/
 licence: MIT
 ---

@@ -3,6 +3,7 @@ name: Decision record (ADR)
 kind: decision
 use: Write down a decision that was made, why, and what follows from it. Not decided yet: take Options compared
 words: adr, architecture decision record, decision log, why did we choose, record a decision, technical decision, we decided, reasoning, rationale, picked, document the choice, choice we made, context and consequences, why we went with
+rows: Why we had to decide, What matters | Options | Decision, What follows | How we will know, Status
 source: White, after MADR https://adr.github.io/madr/ (MIT or CC0) and Michael Nygard's idea of 2011
 licence: MIT
 ---

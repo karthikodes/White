@@ -3,10 +3,12 @@
 //!
 //! An opened box needs more room and pushes the others away. Left stays left, above stays above, no gap gets smaller, and a
 //! row stays a row: what could move or stay takes the middle. If nothing opens, nothing moves. It returns an ordinary flat board in which opened boxes are sections, so
-//! pictures and exports need nothing else. The page does the same; `web/tests/inside-cases.json` keeps the two equal.
+//! pictures and exports need nothing else. When all of it gets too wide to be read at once, a row with an opened box in it, or
+//! one inside an opened box, goes on in a second line. The page does the same; `web/tests/inside-cases.json` keeps the two equal.
 
 use crate::inside::Tree;
 use crate::model::{Board, Item, Kind, Rect};
+use crate::page::{CLEAR, LINES, MANY, fits};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The name of an opened box stands in a band at the top. There is some air around what is inside.
@@ -23,12 +25,17 @@ pub struct View {
     pub count: BTreeMap<String, usize>,
 }
 
-/// One thing on one axis: where it starts, how long it is, and how much longer it gets.
+/// How wide rows may be on the level itself, and in the boxes that are open on it.
+type Shape = (f64, f64);
+const ONE_LINE: Shape = (f64::INFINITY, f64::INFINITY);
+
+/// One thing on one axis: where it starts, how long it is, and how much longer it gets. Some keep the edge they have.
 #[derive(Clone, Copy, Debug)]
 struct Span {
     start: f64,
     size: f64,
     more: f64,
+    edge: bool,
 }
 
 /// How far each thing moves so that everything that came before another one still does, with the same gap at least.
@@ -38,6 +45,8 @@ fn spread(spans: &[Span]) -> (Vec<f64>, f64) {
     let start: Vec<i64> = spans.iter().map(|s| tenth(s.start)).collect();
     let end: Vec<i64> = spans.iter().map(|s| tenth(s.start + s.size)).collect();
     let n = spans.len();
+    let mut begin: HashMap<i64, usize> = HashMap::new();
+    start.iter().for_each(|s| *begin.entry(*s).or_default() += 1);
     let sorted = |key: &dyn Fn(usize) -> (i64, i64)| {
         let mut all: Vec<usize> = (0..n).collect();
         all.sort_by_key(|&k| key(k));
@@ -63,7 +72,7 @@ fn spread(spans: &[Span]) -> (Vec<f64>, f64) {
             least = least.min(high[by_start[done - 1]]);
             done -= 1;
         }
-        high[a] = least - spans[a].more;
+        high[a] = if spans[a].edge && begin[&start[a]] > 1 { low[a] } else { least - spans[a].more };
     }
     ((0..n).map(|k| (low[k] + high[k]) / 2.0).collect(), all)
 }
@@ -73,6 +82,10 @@ fn spread(spans: &[Span]) -> (Vec<f64>, f64) {
 struct Thing<'a>(&'a str, Option<usize>);
 
 struct Unfolding<'a> {
+    board: &'a Board,
+    shape: Shape,
+    /// How often a row goes on in another line, on the level itself and deeper.
+    breaks: (i32, i32),
     levels: HashMap<Option<&'a str>, Vec<&'a Item>>,
     level: usize,
     chosen: &'a HashMap<String, bool>,
@@ -145,8 +158,14 @@ impl<'a> Unfolding<'a> {
                 more[k] = ((inner.w + 2.0 * SIDE - r.w).max(0.0), (inner.h + BAND + SIDE - r.h).max(0.0));
             }
         }
+        if let Some((at, w, h)) = self.lines(things, &more, depth) {
+            shifts.extend(things.iter().map(|t| t.0).zip(at));
+            return (w, h);
+        }
+        // The parts of a page keep the edge they share.
+        let edge = |t: &Thing| t.1.is_none() && matches!(self.board.items[t.0].kind, Kind::Section | Kind::Table | Kind::Text);
         let axis = |start: &dyn Fn(&Rect) -> f64, size: &dyn Fn(&Rect) -> f64, m: &dyn Fn(&(f64, f64)) -> f64| {
-            spread(&things.iter().zip(&more).map(|((_, r), g)| Span { start: start(r), size: size(r), more: m(g) }).collect::<Vec<_>>())
+            spread(&things.iter().zip(&more).map(|((t, r), g)| Span { start: start(r), size: size(r), more: m(g), edge: edge(t) }).collect::<Vec<_>>())
         };
         let (x, w) = axis(&|r| r.x, &|r| r.w, &|g| g.0);
         let (y, h) = axis(&|r| r.y, &|r| r.h, &|g| g.1);
@@ -154,6 +173,104 @@ impl<'a> Unfolding<'a> {
             shifts.insert(*t, (x[k], y[k], r.w + more[k].0, r.h + more[k].1));
         }
         (w, h)
+    }
+
+    /// Boxes in one row that would get too wide go on in lines below, each from the left, as few as will do and about equally
+    /// long. Returns how far each thing moves and how large it is, and how much more room all of them need.
+    fn lines(&mut self, things: &[(Thing<'a>, Rect)], more: &[(f64, f64)], depth: usize) -> Option<(Vec<(f64, f64, f64, f64)>, f64, f64)> {
+        let most = if depth == 0 { self.shape.0 } else { self.shape.1 };
+        let plain = |t: &Thing| t.1.is_none() && matches!(self.board.items[t.0].kind, Kind::Box | Kind::Note | Kind::Image);
+        if most.is_infinite() || things.len() < 2 || depth == 0 && more.iter().all(|m| m.0 <= 0.0) || !things.iter().all(|t| plain(&t.0)) {
+            return None;
+        }
+        let mut row: Vec<usize> = (0..things.len()).collect();
+        row.sort_by(|a, b| things[*a].1.x.total_cmp(&things[*b].1.x).then_with(|| things[*a].0.0.cmp(things[*b].0.0)));
+        let r = |k: usize| &things[row[k]].1;
+        let n = row.len();
+        if (1..n).any(|k| r(k).x < r(k - 1).right() || (r(k).cy() - r(k - 1).cy()).abs() * 2.0 > r(k).h.min(r(k - 1).h)) {
+            return None;
+        }
+        let wide: Vec<f64> = (0..n).map(|k| r(k).w + more[row[k]].0).collect();
+        let gap: Vec<f64> = (0..n).map(|k| if k == 0 { 0.0 } else { r(k).x - r(k - 1).right() }).collect();
+        let was = r(n - 1).right() - r(0).x;
+        let widest = wide.iter().copied().fold(0.0, f64::max);
+        let most = most.max(widest).max(if depth == 0 { was } else { 0.0 });
+        // Where each line begins, when none may be wider than this.
+        let begins = |most: f64| {
+            let (mut out, mut x) = (vec![0], wide[0]);
+            for k in 1..n {
+                x += gap[k] + wide[k];
+                if x > most + 0.01 {
+                    out.push(k);
+                    x = wide[k];
+                }
+            }
+            out
+        };
+        let mut first = begins(most);
+        if first.len() < 2 {
+            return None;
+        }
+        if n <= 40 {
+            let mut widths: Vec<f64> = vec![];
+            for a in 0..n {
+                let mut x = wide[a];
+                widths.push(x);
+                for b in a + 1..n {
+                    x += gap[b] + wide[b];
+                    widths.push(x);
+                }
+            }
+            widths.retain(|w| *w >= widest && *w < most);
+            widths.sort_by(f64::total_cmp);
+            if let Some(even) = widths.into_iter().map(begins).find(|f| f.len() == first.len()) {
+                first = even;
+            }
+        }
+        let top = (0..n).map(|k| r(k).y).fold(f64::INFINITY, f64::min);
+        let high = (0..n).map(|k| r(k).bottom()).fold(f64::NEG_INFINITY, f64::max) - top;
+        let mut at = vec![(0.0, 0.0, 0.0, 0.0); n];
+        let (mut y, mut all) = (top, 0.0f64);
+        for (l, a) in first.iter().enumerate() {
+            let line = *a..first.get(l + 1).copied().unwrap_or(n);
+            let tall = line.clone().map(|k| r(k).h + more[row[k]].1).fold(0.0, f64::max);
+            let mut x = r(0).x;
+            for k in line.clone() {
+                x += if k == *a { 0.0 } else { gap[k] };
+                let h = r(k).h + more[row[k]].1;
+                at[row[k]] = (x - r(k).x, y + (tall - h) / 2.0 - r(k).y, wide[k], h);
+                x += wide[k];
+            }
+            all = all.max(x - r(0).x);
+            y += tall + LINES;
+        }
+        let breaks = if depth == 0 { &mut self.breaks.0 } else { &mut self.breaks.1 };
+        *breaks += first.len() as i32 - 1;
+        Some((at, (all - was).max(0.0), (y - LINES - top - high).max(0.0)))
+    }
+
+    /// The widths of rows at which all of it can be shown the largest. As long as everything can be read, nothing breaks.
+    fn best(&mut self, start: Option<&'a str>) {
+        let size = |all: &mut Unfolding<'a>, shape: Shape| {
+            (all.shape, all.breaks) = (shape, (0, 0));
+            all.level(start, 0).map_or(1.0, |r| fits(r.w, r.h))
+        };
+        let mut most = size(self, ONE_LINE);
+        if most >= CLEAR || self.open.is_empty() || self.places.len() > MANY {
+            return;
+        }
+        let mut best = ONE_LINE;
+        for outer in [f64::INFINITY, 2400.0, 2000.0, 1600.0, 1200.0] {
+            for inner in [f64::INFINITY, 1100.0, 800.0, 500.0] {
+                let mut worth = size(self, (outer, inner)).min(CLEAR);
+                (0..self.breaks.0).for_each(|_| worth *= 0.95);
+                (0..self.breaks.1).for_each(|_| worth *= 0.98);
+                if worth > most * 1.02 {
+                    (most, best) = (worth, (outer, inner));
+                }
+            }
+        }
+        size(self, best);
     }
 }
 
@@ -165,8 +282,8 @@ pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, ch
         levels.entry(i.inside.as_deref()).or_default().push(i);
     }
     let start = inside.and_then(|b| board.items.get_key_value(b)).map(|(k, _)| k.as_str());
-    let mut all = Unfolding { levels, level, chosen, places: HashMap::new(), open: HashSet::new() };
-    all.level(start, 0);
+    let mut all = Unfolding { board, shape: ONE_LINE, breaks: (0, 0), levels, level, chosen, places: HashMap::new(), open: HashSet::new() };
+    all.best(start);
 
     // From the outside in, each level gets its place in the box around it.
     let mut view = View { board: Board { form: board.form.clone(), ..Default::default() }, ..Default::default() };
@@ -196,6 +313,7 @@ pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, ch
         }
     }
     arrows(board, tree, &mut view);
+    view.board.inner = board.counts(tree).into_iter().filter(|(id, _)| view.board.items.contains_key(id) && !view.open.contains(id)).collect();
     view
 }
 

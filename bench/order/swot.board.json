@@ -1,0 +1,20 @@
+{
+  "format": "board 1",
+  "id": "33e2a972546531d1",
+  "title": "SWOT: bakery web shop",
+  "items": [
+    {"id": "strengths", "kind": "section", "x": 0, "y": 24, "w": 456, "h": 120, "text": "Strengths", "color": "ink", "style": "fill", "size": "m", "z": 1, "by": "Script"},
+    {"id": "known-in-the-whole-qua", "kind": "note", "x": 24, "y": 48, "w": 192, "h": 72, "text": "Known in the whole quarter", "color": "ink", "style": "outline", "size": "m", "z": 2, "by": "Script"},
+    {"id": "bread-that-lasts-four", "kind": "note", "x": 240, "y": 48, "w": 192, "h": 72, "text": "Bread that lasts four days", "color": "ink", "style": "outline", "size": "m", "z": 3, "by": "Script"},
+    {"id": "weaknesses", "kind": "section", "x": 0, "y": 216, "w": 456, "h": 120, "text": "Weaknesses", "color": "ink", "style": "fill", "size": "m", "z": 4, "by": "Script"},
+    {"id": "nobody-writes-software", "kind": "note", "x": 24, "y": 240, "w": 192, "h": 72, "text": "Nobody writes software", "color": "ink", "style": "outline", "size": "m", "z": 5, "by": "Script"},
+    {"id": "one-oven", "kind": "note", "x": 240, "y": 240, "w": 192, "h": 72, "text": "One oven", "color": "ink", "style": "outline", "size": "m", "z": 6, "by": "Script"},
+    {"id": "opportunities", "kind": "section", "x": 0, "y": 408, "w": 456, "h": 120, "text": "Opportunities", "color": "ink", "style": "fill", "size": "m", "z": 7, "by": "Script"},
+    {"id": "offices-order-for-meet", "kind": "note", "x": 24, "y": 432, "w": 192, "h": 72, "text": "Offices order for meetings", "color": "ink", "style": "outline", "size": "m", "meaning": "idea", "z": 8, "by": "Script"},
+    {"id": "pick-up-before-work", "kind": "note", "x": 240, "y": 432, "w": 192, "h": 72, "text": "Pick up before work", "color": "ink", "style": "outline", "size": "m", "meaning": "idea", "z": 9, "by": "Script"},
+    {"id": "threats", "kind": "section", "x": 0, "y": 600, "w": 456, "h": 120, "text": "Threats", "color": "ink", "style": "fill", "size": "m", "z": 10, "by": "Script"},
+    {"id": "two-chains-deliver-alr", "kind": "note", "x": 24, "y": 624, "w": 192, "h": 72, "text": "Two chains deliver already", "color": "ink", "style": "outline", "size": "m", "meaning": "pain", "z": 11, "by": "Script"},
+    {"id": "flour-got-a-third-dear", "kind": "note", "x": 240, "y": 624, "w": 192, "h": 72, "text": "Flour got a third dearer", "color": "ink", "style": "outline", "size": "m", "meaning": "pain", "z": 12, "by": "Script"}
+  ],
+  "chat": []
+}

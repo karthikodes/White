@@ -20,6 +20,7 @@ pub enum Dir {
     Any,
 }
 
+#[derive(Clone)]
 pub struct Desk<'a> {
     pub board: Board,
     pub held: &'a HashSet<String>,
@@ -33,6 +34,10 @@ pub struct Desk<'a> {
     pub pushed: BTreeSet<String>,
     /// New things that have a line across the board above them.
     pub rules: HashSet<String>,
+    /// Rows of forms this board may follow.
+    pub forms: Vec<crate::page::Rows>,
+    /// What an agent said about where new sections stand to each other.
+    pub hints: Vec<(String, Dir, String)>,
 }
 
 impl<'a> Desk<'a> {
@@ -48,7 +53,7 @@ impl<'a> Desk<'a> {
                 parent.insert(item.id.clone(), s.id.clone());
             }
         }
-        Desk { board: board.clone(), held, kept, sized, parent, pushed: BTreeSet::new(), rules: HashSet::new() }
+        Desk { board: board.clone(), held, kept, sized, parent, pushed: BTreeSet::new(), rules: HashSet::new(), forms: vec![], hints: vec![] }
     }
 
     /// The room an item takes, a section with the name above it.
@@ -264,7 +269,7 @@ impl<'a> Desk<'a> {
         let first = self.unit(section).into_iter().skip(1);
         let inside: Vec<Rect> = first.filter_map(|c| self.board.get(&c).filter(|i| i.is_solid()).map(outer)).collect();
         let (Some(all), Some(s)) = (Rect::around(&inside), self.board.items.get_mut(section)) else { return };
-        let title = crate::look::text_width(&s.text, crate::look::font_size(s.kind, s.size), crate::look::Role::Label) + 12.0;
+        let title = crate::look::text_width(&s.text, crate::look::font_size(s.kind, s.size), crate::look::Role::Heading) + 12.0;
         let r = all.grow(pad(s));
         (s.x, s.y, s.w, s.h) = (r.x, r.y, r.w.max(crate::look::up(title.min(320.0), 24.0)), r.h);
     }

@@ -6,7 +6,7 @@ import { withAll } from "./input.ts";
 import { api } from "./key.ts";
 import { linesNow } from "./more.ts";
 import { paint } from "./paint.ts";
-import { app, items, selection } from "./state.ts";
+import { app, here, items, selection } from "./state.ts";
 
 type What = "page" | "chosen" | "all";
 type How = "png" | "pdf" | "svg" | "copy";
@@ -27,7 +27,7 @@ const MOST = 16_000;
 /** The pages of this project, counted when the window opens. */
 let pages = 1;
 const what = (): What => (choice.what === "chosen" && selection.size ? "chosen" : choice.what === "all" && pages > 1 && choice.how === "pdf" ? "all" : "page");
-const asked = () => ({ look: paint.key, ground: choice.ground, ...(what() === "chosen" ? { ids: withAll(selection).map((i) => i.id) } : {}), ...(what() === "all" ? { all: true } : {}) });
+const asked = () => ({ look: paint.key, ground: choice.ground, inside: here.inside, level: here.level, open: Object.fromEntries(here.open), ...(what() === "chosen" ? { ids: withAll(selection).map((i) => i.id) } : {}), ...(what() === "all" ? { all: true } : {}) });
 async function made(ask: object): Promise<Response> {
   const r = await api("/export", { method: "POST", body: JSON.stringify(ask), headers: { "content-type": "application/json" } }).catch(() => null);
   if (!r) throw new Error("Not connected to the board program.");

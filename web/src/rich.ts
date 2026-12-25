@@ -1,6 +1,6 @@
 // Words with a little Markdown in them: **bold**, ~~strike~~, ==highlight==, `code`, [links](https://example.com),
 // bullets, numbers and checkboxes. Works out the rows and where each piece of text stands. Mirrors src/rich.rs.
-import { LINE, LOOK, fontSize, iconLetter, isIcon, plainFace, role, type Item, type Role } from "./look.ts";
+import { LINE, LOOK, iconLetter, isIcon, plainFace, role, sizeAs, type Item, type Role } from "./look.ts";
 
 export interface Mark {
   bold: boolean;
@@ -96,7 +96,7 @@ interface Paragraph {
   role: Role;
 }
 function paragraphs(i: Item, first: Role): Paragraph[] {
-  const size = fontSize(i.kind, i.size), box = i.kind === "box";
+  const size = sizeAs(i, first), box = i.kind === "box";
   const none: Mark = { bold: false, strike: false, high: false, code: false, link: null };
   let named = box;
   return i.text.split("\n").map((t, n) => {

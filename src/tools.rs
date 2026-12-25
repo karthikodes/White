@@ -244,6 +244,10 @@ impl Hands {
         if let Some(told) = inside.as_deref().and_then(|id| self.file_says(id)) {
             return Ok(self.with_news(who, vec![told]));
         }
+        if yes(["order", "tidy"]) {
+            let board = self.hub.state().board.clone();
+            return Ok(crate::order::order(&crate::unfold::unfold(&board, &board.tree(), inside.as_deref(), level_in(args), &Default::default()).board).words());
+        }
         let (lines, changes) = self.hub.news(&who.key);
         let s = self.hub.state();
         let what = Look { only_open: yes(["open", "only_open"]), inside: inside.as_deref(), level: level_in(args), places: yes(["places", "place"]) };

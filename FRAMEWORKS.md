@@ -12,6 +12,7 @@ name: Statement of work
 kind: agreement
 use: Agree what gets built, for whom, by when and for how much, before the work starts
 words: sow, scope, contract, proposal, client project, freelance, deliverables
+rows: Goal, Deliverables | Not included, Who does what | Timeline | Price and payment, Accepted when, Risks
 source: White, from common practice. Not legal advice
 licence: MIT
 ---
@@ -34,8 +35,11 @@ Risks (optional):
 ```
 
 - **Header:** name, kind, use (one sentence), words people would say, source, licence. Many good words cost nothing: they are only for finding.
+- **Rows** say which parts stand next to each other, from top to bottom, with `|` between rows. A part that is missing leaves no hole, and a section that the form
+  does not know goes into the next row with room. `<Who> stacked` puts sections with an open name under each other, like lanes. Without `rows` the board
+  finds its own.
 - **Parts** are sections. The number in brackets says how many items make the part complete: `(1)` and `(2+)` at least, `(3 to 7)` also not more. `joined`
-  means arrows are expected. `optional` is never counted as missing. Details of the section come after it: `Threats (2 to 5) [right of Opportunities]:`.
+  means arrows are expected. `optional` is never counted as missing. Details of the section can come after it in square brackets.
   Colours are possible, but the built-in forms have none: colour stays for what notes mean.
 - **`//` lines** in a part are the question it answers. An agent reads them, the board shows them pale in an empty part. Above the first part they hold for all.
 - `<project>` is a gap to fill in. A part with a gap as its name, `<Who> (2 to 5):`, stands for several sections: lanes, options, stages.

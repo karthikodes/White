@@ -3,6 +3,7 @@ name: Runbook
 kind: work
 use: Help somebody who is tired and new to it do a task or repair something, step by step
 words: runbook, run book, playbook, sop, standard operating procedure, on-call, on call, instructions, checklist, how to restart, operations manual, emergency steps, how-to, how to guide, what to do when, goes down, night shift, manual, new colleague, exact steps, routine task, recover
+rows: When to use it, Before you start, Look first | Steps | If it does not help, Done when, Kept up by
 source: White, from common practice. Seen: https://github.com/SkeltonThatcher/run-book-template (CC BY-SA 4.0, nothing taken over)
 licence: MIT
 ---

@@ -1,6 +1,6 @@
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/night.png">
-<img src="docs/day.png" width="100%" alt="A board in White: how a coffee order travels, with what is still open and what it costs.">
+<img src="docs/day.png" width="100%" alt="A board in White: how a coffee shop works, how it gets better, where it stands and what is open. Three boxes show that there is more inside.">
 </picture>
 
 # White
@@ -40,33 +40,39 @@ Then it works from both sides:
 - **From your AI:** say *Draw how our checkout works on the whiteboard, then wait for me there.*
 - **From the board:** press **Ask AI** and write. White starts the Claude Code or Codex you already have, on your own plan, and gives it the drawing tools only. It cannot open your files or run anything.
 
+## Every box can hold a board
+
+Keep the first picture simple and put the detail inside. Double click a box to go in, Escape to come out. Or press 2, and all boxes open where they stand while the rest makes room.
+
+![The same board with its boxes open](docs/open.png)
+
 ## What the AI writes
 
-Most tools make an AI write long JSON. White has its own small language, [Chalk](LANGUAGE.md). These lines are half of the picture above:
+Most tools make an AI write long JSON. White has its own small language, [Chalk](LANGUAGE.md). These lines are part of the pictures above:
 
 ```
-# Coffee to your door
-You [pill] -> Web shop: orders
-Web shop -> Checkout
-Roastery:
-  Green beans: from three farms
-  Green beans -> Roast -> Pack
-Still open:
-  ! Beans go stale in summer
+Web shop -> Checkout -> Roastery -> Riders -> Your door
+inside Roastery:
+  Green beans -> Roast -> Cool -> Pack
+  ! One roaster, no spare
+Next and open:
   ? Do we ship abroad?
+  [ ] Order tins, by Friday
 ```
+
+Nobody says where things go. White lays them out: from top to bottom, on one left edge, with as few crossing arrows as it can.
 
 The board answers in the same lines, so an AI reads a board as easily as it draws one. In my test, Claude Sonnet drew a shop with 16 things and 9 arrows in 4.3 seconds. One run, numbers in the [guide](GUIDE.md#how-fast).
 
 ## Also in it
 
-- **A whole project from one sentence:** tell your AI *map this project on the whiteboard*. White knows what such a map needs: what it does, how it works, where it stands, what is open.
+- **A whole project from one sentence:** tell your AI *map this project on the whiteboard*. White knows what such a map needs: what it does, how it works, where it stands, what is open. Check the numbers: an AI can pick an old note.
 - **Thirty more forms like that:** a statement of work, a decision record, a risk check. The board tells you what is still missing.
 - **Drop anything on it:** PDF pages, pictures, tables from CSV, notes from text. Any other file becomes a card that opens it.
 - **Take it out again:** PNG up to 16,000 pixels, PDF with text you can select, SVG.
 - **Your code as a picture:** `white map ~/code/my-project` draws which files use which. No AI needed.
 - **Talk to it:** hold a button and speak. The words are made on your computer by whisper.cpp.
-- **Many boards:** pages, search over all of them, earlier versions and a trash.
+- **Many boards:** press G for all projects as pictures, tabs for the pages of one, search over everything, earlier versions and a trash.
 
 ![The same board in the notebook look](docs/notebook.png)
 
@@ -74,8 +80,8 @@ More in the [guide](GUIDE.md).
 
 ## Not there yet
 
-- Boxes you can open, with a board inside. An AI can already fill them, the page cannot open them yet.
-- A calmer layout for big boards. Sections do not always line up.
+- On very big boards arrows between sections still cross.
+- Going into a box with two fingers is tested with simulated fingers only, not on a real phone.
 - Your own notes with your own code in them.
 - A Mac app. For now it opens in the browser, or in its own window with `white --app`.
 - Windows and Linux: it should build there, but nobody has tried.

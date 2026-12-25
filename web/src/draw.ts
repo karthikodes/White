@@ -1,6 +1,6 @@
 // Draws the board on the canvas. The SVG export in src/draw.rs draws the same shapes.
 import {
-  ICON, ICONS, LINE, LOOK, iconOf, isIcon, fontSize, insets, isOpen, labelOf, lid, penWidth, title,
+  ICON, ICONS, LINE, LOOK, between, iconOf, isIcon, fontSize, insets, isOpen, labelOf, lid, nameOf, penWidth, textWidth, title,
   type Face, type Item, type Kind, type Point, type Rect, type Role, type Shape,
 } from "./look.ts";
 import { CODE, height, rows, type Row, type Run } from "./rich.ts";
@@ -9,8 +9,9 @@ import { badgeOf, bodyOf, chipInks, faceOf, full, inLine, inWords, paint, tickIn
 import { legends } from "./legend.ts";
 import { ARRIVE, GLOW, TICK, arrivals, ease, glows, hasArrived, landing, shownRect, sliding, ticks } from "./motion.ts";
 import { isPdf, sharp } from "./sharp.ts";
-import type { Route } from "./route.ts";
-import { allRoutes, app, around, inOrder, items, routesWith, selection, tell, touches, view } from "./state.ts";
+import { insideOf, levelItems, roomOf, viewAround, wallOf, way, type Inside } from "./levels.ts";
+import { routes, type Route } from "./route.ts";
+import { allRoutes, app, around, has, here, inner, inOrder, items, opened, ordered, routesWith, selection, tell, touches, view } from "./state.ts";
 
 export const canvas = document.querySelector<HTMLCanvasElement>("#board")!;
 /** Where everything is drawn: the board, or for a moment a small picture of it. */
@@ -32,6 +33,8 @@ export const overlay = {
   dot: -1,
   /** No marks around what is selected, to see the board itself. */
   quiet: false,
+  /** What is dragged is over a box and would go into it. */
+  sinks: false,
 };
 export const personColor = () => paint.me;
 
@@ -442,7 +445,7 @@ function body(kind: Kind, shape: Shape, r: Rect, b: Body, id: string): void {
       outline(kind, shape, r, 0);
       c.fill();
     }
-    if (rich && b.light && (kind !== "box" || shape === "rounded" || shape === "rectangle" || shape === "pill")) {
+    if (rich && b.light && Math.min(r.w, r.h) > 6 && (kind !== "box" || shape === "rounded" || shape === "rectangle" || shape === "pill")) {
       const q = Math.min(radius(kind, shape, r.h), r.w / 2, r.h / 2);
       c.beginPath();
       c.moveTo(r.x + 1.5, r.y + q);
@@ -495,7 +498,7 @@ function picture(i: Item, r: Rect): void {
 function table(i: Item, r: Rect): void {
   const g = grid(i), near = view.zoom > 0.2, writing = app.editing === i.id, all = read(i.text).rows;
   const first = i.color === "ink" ? paint.text : inWords(i.color), plain: Inks = { first: paint.text, second: paint.second, plate: true };
-  if (!(writing && cell.row < 0)) for (const row of g.name) writeRow(i, row, r.x, r.y + row.y, r.w, false, { ...plain, first });
+  if (!(writing && cell.row < 0) && g.name.length && !grown(i, g.name.map((l) => l.runs.map((t) => t.text).join("")).join(" "), r.x, r.y + 21.3, r.w, r.h, first)) for (const row of g.name) writeRow(i, row, r.x, r.y + row.y, r.w, false, { ...plain, first });
   if (isBars(i)) {
     const high = fontSize(i.kind, i.size) * BAR[0], most = Math.max(1e-9, ...all.map((row) => number(row[1] ?? ""))), room = r.w - g.xs[1]!;
     all.forEach((row, n) => {
@@ -547,6 +550,27 @@ function line(id: string, w: number): Path2D {
   return old;
 }
 
+/** No name of a section, a table or an open box is smaller than this on the screen, as long as there is room for it. */
+const READ = 12;
+/** A name as large as one can still read it, growing upwards from where it stands. False if it is large enough as it is. */
+function grown(i: Item, words: string, x: number, base: number, room: number, high: number, color: string): boolean {
+  const z = view.zoom, size = READ / z;
+  if (fontSize("section", i.kind === "section" || i.kind === "table" ? i.size : "m") >= size || room * z < 40 || high * z < 14) return false;
+  const [f, k] = faceOf(i.font, "heading", false);
+  c.font = f.css(size * k);
+  c.textAlign = "left";
+  c.fillStyle = color;
+  let t = words.replaceAll("\n", " ");
+  while (t.length > 1 && c.measureText(t).width > room) t = `${t.slice(0, -2).trimEnd()}\u2026`;
+  c.fillText(t, x, base);
+  return true;
+}
+/** Where the name of a section is on the board now, for whoever wants to press it. */
+export function nameBox(i: Item): Rect {
+  const t = title(i), size = READ / view.zoom;
+  if (fontSize("section", i.size) >= size || i.w * view.zoom < 40) return t;
+  return { x: i.x + 4, y: i.y - 14 - size, w: Math.min(i.w - 8, textWidth(i.text, size, "heading")), h: size + 12 };
+}
 function section(i: Item, r: Rect): void {
   const f = paint.section, color = i.color === "ink" ? f.edge : inLine(i.color).slice(0, 7) + (paint.drawn ? "" : "A6");
   if (i.style !== "bare") {
@@ -566,24 +590,234 @@ function section(i: Item, r: Rect): void {
     c.restore();
   }
   if (app.editing === i.id || !i.text.trim()) return;
-  const name = i.color === "ink" ? paint.label : inWords(i.color), top = r.y - (i.y - title(i).y);
+  const name = i.color === "ink" ? paint.text : inWords(i.color), top = r.y - (i.y - title(i).y);
+  if (grown(i, i.text, r.x + 4, r.y - Math.max(14.7, (READ / view.zoom) * 0.32), r.w - 8, r.h, name)) return;
   for (const row of rowsOf(i, Math.max(60, r.w - 8)).rows) writeRow(i, row, r.x + 4, top + row.y, Math.max(76, r.w), false, { first: name, second: name, plate: true });
 }
 
 function thing(i: Item, r: Rect): void {
   const alpha = c.globalAlpha;
   if (i.done) c.globalAlpha = alpha * 0.6;
+  const n = inner.get(i.id);
+  if (opened.has(i.id)) wall(i, r);
+  else if (n) closed(i, r, n);
+  else front(i, r);
+  c.globalAlpha = alpha;
+  badges(i, r);
+}
+/** `only` the words, because the body is there. */
+function front(i: Item, r: Rect, only = false): void {
   if (i.kind === "section") section(i, r);
   else if (i.kind === "box" || i.kind === "note") {
     const b = bodyOf(i);
-    if (i.style !== "bare") body(i.kind, i.shape, r, b, i.id);
+    if (i.style !== "bare" && !only) body(i.kind, i.shape, r, b, i.id);
     words(i, r, { first: b.text, second: b.second, plate: i.style !== "fill" });
   } else if (i.kind === "table") table(i, r);
   else if (i.kind === "text") words(i, r, { first: inWords(i.color), second: paint.second, plate: true });
   else if (i.kind === "pen") stroke(i, r, i.color === "ink" ? paint.text : inLine(i.color));
   else if (i.kind === "image") picture(i, r);
+}
+
+// Boxes with something in them
+
+/** A name on one line, as large as it is on the board or as one can still read it, if there is room for that. */
+function nameIn(i: Item, x: number, y: number, room: number, size: number, color: string): void {
+  const [f, k] = faceOf(i.font, "name", false), words = nameOf(i).replace(/\*\*|==|~~|`|:[\w-]+:/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+  c.font = f.css(size * k);
+  const w = c.measureText(words).width, high = Math.min(Math.max(size, 11.5 / view.zoom), size * Math.max(1, room / Math.max(1, w)), size * 3.2);
+  if (high * view.zoom < 4) return;
+  c.font = f.css(high * k);
+  c.textAlign = "left";
+  c.textBaseline = "middle";
+  c.fillStyle = color;
+  let t = words;
+  while (t.length > 1 && c.measureText(t).width > room) t = `${t.slice(0, -2)}\u2026`;
+  c.fillText(t, x, y);
+  c.textBaseline = "alphabetic";
+}
+/** A box one looks into where it stands: a thin wall with its name at the top left. */
+function wall(i: Item, r: Rect): void {
+  const b = bodyOf(i), hurts = i.meaning === "pain", color = hurts ? b.edge : i.color === "ink" ? paint.section.edge : inLine(i.color);
+  outline("section", "rounded", r, 0);
+  if (paint.section.fill) c.fillStyle = paint.section.fill, c.fill();
+  c.strokeStyle = color;
+  c.lineWidth = Math.max(paint.section.width, 0.8 / view.zoom);
+  if (i.state === "later" || i.style === "dashed") c.setLineDash([6, 5]);
+  if (paint.drawn && view.zoom > 0.25) {
+    c.save();
+    c.translate(r.x, r.y);
+    c.stroke(pen("section", "rounded", r.w, r.h, i.id).edge);
+    c.restore();
+  } else c.stroke();
+  c.setLineDash([]);
+  if (app.editing === i.id) return;
+  const ink = i.color === "ink" ? paint.text : inWords(i.color), name = { ...i, kind: "section", size: "m", text: nameOf(i) } as Item;
+  if (!grown(i, name.text, r.x + 26, r.y + 34.7, r.w - 36, r.h, ink)) for (const row of rowsOf(name, 1e6).rows.slice(0, 1)) writeRow(name, row, r.x + 26, r.y + 13, r.w - 52, false, { first: ink, second: ink, plate: true });
+}
+/** How much of the window something covers. */
+const covers = (r: Rect) => Math.max((r.w * view.zoom) / innerWidth, (r.h * view.zoom) / innerHeight);
+/** What lies around a box steps back the more of the window that box takes. The same before and after one is in. */
+const back = (share: number) => 1 - 0.6 * between(0.62, 1.1, share);
+
+/** The small sign on the lower edge of a closed box: how many parts are in it. Pressed, it goes in. */
+export function doorOf(i: Item, r: Rect = i): Rect | null {
+  const n = inner.get(i.id);
+  if (!n || opened.has(i.id) || view.zoom < 0.3) return null;
+  // Coming near, the box grows and its sign does not.
+  const k = Math.min(1, 1.5 / view.zoom), w = (27 + 7.5 * String(n.all).length) * k, middle = i.shape === "ellipse" || i.shape === "diamond" || r.w < w + 40;
+  return { x: middle ? r.x + (r.w - w) / 2 : r.x + r.w - w - 14, y: r.y + r.h - 8 * k, w, h: 22 * k };
+}
+function door(i: Item, r: Rect, n: { all: number; open: number }): void {
+  const d = doorOf(i, r);
+  if (!d) return;
+  const b = badgeOf({ ...i, meaning: null, state: null, done: null }), [f, k] = faceOf("plain", "name", false), size = d.h / 22, w = d.w / size;
+  c.save();
+  c.translate(d.x, d.y);
+  c.scale(size, size);
+  c.beginPath();
+  c.roundRect(0, 0, w, 22, 11);
+  c.fillStyle = paint.dark ? "#262B3D" : "#FFFFFF";
+  c.fill();
+  c.strokeStyle = b.ring || paint.line;
+  c.lineWidth = paint.drawn ? 1.6 : 1.1;
+  c.stroke();
+  c.font = f.css(12.5 * k);
+  c.textAlign = "left";
+  c.fillStyle = paint.text;
+  c.fillText(String(n.all), 9, 15.4);
+  icon("M9.5 6l6 6-6 6", w - 11.5, 11, 12, paint.text);
+  if (n.open) {
+    // Something in there still waits for an answer.
+    c.beginPath();
+    c.arc(w - 2, 2, 3.6, 0, 7);
+    c.fillStyle = paint.accent.top.slice(0, 7);
+    c.fill();
+  }
+  c.restore();
+}
+/** How far into boxes one is while drawing. */
+let depth = 0;
+/**
+ * A closed box is a name. Two thin edges below and the number of its parts say that there is more behind it. From near its
+ * body gives way to the ground, the name goes to the top left, and the inside appears. `within` is for the box one is in.
+ */
+function closed(i: Item, r: Rect, n: { all: number; open: number }, within = false): void {
+  const z = view.zoom, share = covers(r), near = within ? 1 : Math.max(between(0.45, 0.6, share), here.preview && !depth && r.h * z > 38 ? 1 : 0), cut = within ? 1 : between(0.5, 0.74, share), alpha = c.globalAlpha, bare = i.style === "bare" || i.kind === "text";
+  if (!bare && z > 0.12 && cut < 1) {
+    c.strokeStyle = paint.drawn ? paint.text : paint.line;
+    c.lineWidth = Math.min(Math.max(1.2, 0.8 / z), 2.4 / z);
+    const down = Math.min(4.5, 9 / z);
+    for (const [k, much] of [[1, 0.8], [2, 0.45]] as const) {
+      const less = i.shape === "ellipse" || i.shape === "diamond" ? r.w * 0.3 : 12 + k * 7;
+      c.globalAlpha = alpha * much * (1 - cut);
+      c.beginPath();
+      c.moveTo(r.x + less, r.y + r.h + k * down);
+      c.lineTo(r.x + r.w - less, r.y + r.h + k * down);
+      c.stroke();
+    }
+    c.globalAlpha = alpha;
+  }
+  const solid = !bare && i.kind !== "image";
+  if (solid && cut < 1) {
+    c.globalAlpha = alpha * (1 - cut);
+    body(i.kind, i.shape, r, bodyOf(i), i.id);
+  }
+  // One name goes before the other one comes.
+  if (near < 0.5) {
+    c.globalAlpha = alpha * (1 - 2 * near);
+    front(i, r, solid);
+  }
+  if (cut > 0) {
+    const b = bodyOf(i);
+    c.save();
+    outline(i.kind === "text" ? "section" : i.kind, i.shape, r, 0);
+    c.clip();
+    c.globalAlpha = cut;
+    c.globalCompositeOperation = "destination-out";
+    c.fillRect(r.x, r.y, r.w, r.h);
+    c.globalCompositeOperation = "source-over";
+    if (!within) as(i, r, () => (c.globalAlpha = alpha * cut, dots([])));
+    c.restore();
+    // What was a body is a thin wall now, and none at all once one is in.
+    outline(i.kind === "text" ? "section" : i.kind, i.shape, r, 0);
+    c.globalAlpha = alpha * cut * wallOf(i, share);
+    c.strokeStyle = i.color === "ink" ? paint.line : inLine(i.color);
+    c.lineWidth = Math.min(b.width, 1.6 / z);
+    c.stroke();
+  }
+  if (near > 0) {
+    c.globalAlpha = alpha * Math.max(0, 2 * near - 1);
+    const text = cut > 0.5 || i.kind === "text" || i.kind === "image" ? paint.text : bodyOf(i).text;
+    nameIn(i, r.x + r.w * 0.05, r.y + Math.max(r.h * 0.15, Math.min(14, r.h * 0.24)), r.w * 0.9, Math.min(r.h * 0.15, 16, 30 / z), text);
+    if (!within && r.h * z > 9 && depth < 6) {
+      c.save();
+      outline(i.kind === "text" ? "section" : i.kind, i.shape, r, 1);
+      c.clip();
+      as(i, r, () => level(insideOf(i.id), alpha * near));
+      c.restore();
+    }
+  }
   c.globalAlpha = alpha;
-  badges(i, r);
+  if (near < 0.5 || here.preview && share < 0.5) door(i, r, n);
+}
+/** Draws with the numbers of the inside of a box. */
+function as(i: Item, r: Rect, draw: () => void): void {
+  const t = roomOf({ ...i, x: r.x, y: r.y, w: r.w, h: r.h }), old = { ...view };
+  c.save();
+  Object.assign(view, { zoom: old.zoom * t.scale, x: (old.x - t.x) / t.scale, y: (old.y - t.y) / t.scale });
+  place();
+  depth++;
+  draw();
+  depth--;
+  Object.assign(view, old);
+  c.restore();
+}
+const place = () => {
+  const k = (c.canvas.width / innerWidth) * view.zoom;
+  c.setTransform(k, 0, 0, k, -view.x * k, -view.y * k);
+};
+/** Another level than the one somebody is on, with the view set for it. */
+function level(l: Inside, alpha: number, but = ""): void {
+  l.order ??= ordered(l.items.values());
+  l.ways ??= routes(l.items);
+  const z = view.zoom, seen = { x: view.x - 40, y: view.y - 40, w: innerWidth / z + 80, h: innerHeight / z + 80 };
+  for (const i of l.order) {
+    if (i.id === but) continue;
+    c.globalAlpha = alpha;
+    if (i.kind === "arrow") {
+      const w = l.ways.get(i.id);
+      if (w && z > 0.04 && touches(around(w.points.map(([x, y]) => ({ x: x - 100, y: y - 40, w: 200, h: 80 })))!, seen)) arrow(i, w);
+    } else if (!touches(i, seen)) continue;
+    // From far away: a small lit window. Coral hurts, the accent is open, the rest is quiet.
+    else if (z < 0.13 && i.kind !== "section" && i.kind !== "text") {
+      c.fillStyle = i.meaning === "pain" && !i.done ? paint.coral : isOpen(i) ? paint.accent.top.slice(0, 7) : paint.text;
+      c.globalAlpha = alpha * (i.done ? 0.15 : i.meaning ? 0.9 : 0.3);
+      c.fillRect(i.x, i.y, i.w, i.h);
+    } else thing(i, i);
+  }
+  c.globalAlpha = alpha;
+}
+/** What lies around the box one is in, two levels of it, each stepping back. Leaves the room of the box free for what is in it. */
+function outside(): void {
+  const boxes = way().slice(-2), own = { ...view }, views: (typeof view)[] = [];
+  [...boxes].reverse().reduce((v, b) => { const o = viewAround(b, v); views.unshift(o); return o; }, own);
+  boxes.forEach((b, k) => {
+    Object.assign(view, views[k]);
+    place();
+    const l = levelItems(b.inside), dim = back(covers(b)) * (k < boxes.length - 1 ? 0.5 : 1);
+    // The dots outside go with the wall. Inside, those of the inside are everywhere.
+    c.globalAlpha = dim * wallOf(b, covers(b));
+    dots(l.order ?? []);
+    if (k === boxes.length - 1) as(b, b, () => (c.globalAlpha = 1 - wallOf(b, covers(b)), dots([])));
+    level(l, dim, b.id);
+    c.globalAlpha = 1;
+    closed(b, b, { all: 0, open: 0 }, true);
+  });
+  const b = boxes[boxes.length - 1]!;
+  outline(b.kind === "text" ? "section" : b.kind, b.shape, b, b.kind === "text" ? 0 : bodyOf(b).width);
+  c.clip();
+  Object.assign(view, own);
+  place();
 }
 
 function stroke(i: Item, r: Rect, color: string): void {
@@ -736,24 +970,23 @@ function legend(): void {
 
 /** The colours of the ground lie behind the canvas, see `dress` in ui.ts. Here are only the dots, which move with the board:
  * 24 apart, every fourth a little stronger. On the screen they stay between 18 and 36 apart, because a finer set fades in. */
-function ground(w: number, h: number): void {
-  const z = view.zoom, d = c.canvas.width / innerWidth, x = -view.x * z, y = -view.y * z, W = w * z, H = h * z;
+function dots(behind: Item[]): void {
+  const z = view.zoom, w = innerWidth / z, h = innerHeight / z, much = c.globalAlpha, d = c.canvas.width / innerWidth, x = -view.x * z, y = -view.y * z, W = w * z, H = h * z;
   const deep = Math.log2((z * 24) / 18), step = 24 * z * 2 ** -Math.floor(deep), part = deep - Math.floor(deep);
   c.save();
   c.setTransform(d, 0, 0, d, 0, 0);
-  c.clearRect(0, 0, innerWidth, innerHeight);
   c.fillStyle = paint.dots;
   for (const [apart, alpha, size] of [[step * 4, 0.85, 1.8], [step, 1, 1.5], [step / 2, part * part, 1.5]] as const) {
     if (alpha < 0.06) continue;
-    c.globalAlpha = alpha;
+    c.globalAlpha = alpha * much;
     c.beginPath();
     // On whole pixels of the screen, so all are equally sharp.
     for (let u = ((x % apart) + apart) % apart; u < W; u += apart) for (let v = ((y % apart) + apart) % apart; v < H; v += apart) c.rect(Math.round((u - size / 2) * d) / d, Math.round((v - size / 2) * d) / d, size, size);
     c.fill();
   }
   // None behind words that stand on the ground itself.
-  if (z > 0.27) for (const i of inOrder()) {
-    const r = i.kind === "text" || i.kind === "table" ? i : i.kind === "section" && i.text ? title(i) : null;
+  if (z > 0.27) for (const i of behind) {
+    const r = i.kind === "text" || i.kind === "table" ? i : i.kind === "section" && i.text ? nameBox(i) : null;
     if (r) c.clearRect((r.x - 3 - view.x) * z, (r.y - 3 - view.y) * z, (r.w + 6) * z, (r.h + 6) * z);
   }
   c.restore();
@@ -905,8 +1138,17 @@ export function render(now: number): void {
   const w = innerWidth / z, h = innerHeight / z;
   c.setTransform(d, 0, 0, d, 0, 0);
   c.globalAlpha = 1;
-  c.setTransform(d * z, 0, 0, d * z, -view.x * d * z, -view.y * d * z);
-  ground(w, h);
+  c.clearRect(0, 0, innerWidth, innerHeight);
+  c.save();
+  place();
+  if (here.inside) outside();
+  // Coming near to a box with something in it, everything else steps back, and the dots of its inside take over.
+  const ahead = opened.size ? undefined : [...items.values()].find((i) => inner.has(i.id) && covers(i) > 0.62 && has(i, view.x + w / 2, view.y + h / 2)), dim = ahead ? back(covers(ahead)) : 1, walled = ahead ? wallOf(ahead, covers(ahead)) : 1;
+  c.globalAlpha = walled;
+  dots(inOrder());
+  if (ahead) as(ahead, ahead, () => (c.globalAlpha = 1 - walled, dots([])));
+  c.restore();
+  place();
 
   let ways = allRoutes();
   if (sliding() || overlay.draft) {
@@ -924,7 +1166,7 @@ export function render(now: number): void {
     const start = arrivals.get(i.id);
     if (start !== undefined && start > now) return;
     const part = start === undefined ? 1 : ease(Math.min(1, (now - start) / ARRIVE));
-    c.globalAlpha = app.onlyOpen && !isOpen(i) ? 0.16 : 1;
+    c.globalAlpha = (app.onlyOpen && !isOpen(i) && !inner.get(i.id)?.open ? 0.16 : 1) * (i === ahead ? 1 : dim) * (overlay.sinks && selection.has(i.id) ? 0.3 : 1);
     if (i.kind === "arrow") {
       const r = ways.get(i.id);
       const box = r && around(r.points.map(([x, y]) => ({ x: x - 100, y: y - 40, w: 200, h: 80 })));
@@ -941,6 +1183,14 @@ export function render(now: number): void {
       c.scale(s, s);
       c.translate(-cx, -cy);
       thing(i, r);
+      c.restore();
+    } else if (r !== i && Math.abs(r.w / i.w - r.h / i.h) < 0.02 && r.w < i.w * 0.98) {
+      // It grows out of its box: as a whole, so that its words do not run anew in every frame.
+      c.save();
+      c.translate(r.x, r.y);
+      c.scale(r.w / i.w, r.h / i.h);
+      c.translate(-i.x, -i.y);
+      thing(i, i);
       c.restore();
     } else thing(i, r);
     const glow = glows.get(i.id);
@@ -965,7 +1215,7 @@ export function render(now: number): void {
     } else thing(overlay.draft, overlay.draft);
   }
   c.globalAlpha = 1;
-  if (!overlay.quiet) chosen(now, ways);
+  if (!overlay.quiet && !overlay.sinks) chosen(now, ways);
   const target = overlay.target && items.get(overlay.target);
   if (target) {
     c.strokeStyle = personColor();
@@ -974,7 +1224,7 @@ export function render(now: number): void {
     outline(target.kind === "text" || row ? "box" : target.kind, row ? "rectangle" : target.shape, row ?? target, row ? 0 : -5 / z);
     c.stroke();
   }
-  if (overlay.guides.length) {
+  if (overlay.guides.length && !overlay.sinks) {
     c.strokeStyle = paint.coral;
     c.lineWidth = 1.2 / z;
     c.beginPath();

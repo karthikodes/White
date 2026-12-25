@@ -3,6 +3,7 @@ name: Privacy impact check
 kind: risk
 use: Find out what a plan with personal data means for the people concerned, before it starts
 words: dpia, pia, privacy impact assessment, data protection, gdpr, personal data, privacy, collect data about people, customer data, health data, employee data, collect personal information, people concerned, patient data, tracking, consent, sensitive data, cameras, survey answers, legal ground
+rows: What we want to do, Why we need it | Data and its way | Harm to people | Their rights, Who was asked, Decision
 source: White, after article 35(7) of the GDPR, https://eur-lex.europa.eu/eli/reg/2016/679/oj
 licence: MIT
 ---

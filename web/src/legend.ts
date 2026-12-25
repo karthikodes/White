@@ -3,17 +3,17 @@
 // board itself. Mirrors `legends` in src/draw.rs.
 import { LOOK, STATES, outer, textWidth, type Item, type Point, type Rect } from "./look.ts";
 import { natural } from "./rich.ts";
-import { around, commit, items, on, touches } from "./state.ts";
+import { all, around, commit, items, on, touches } from "./state.ts";
 
 const ID = "legend";
-const named = () => (items.get(ID)?.text ?? "").split("\n").filter((l) => l.includes(": ")).map((l) => [l.slice(0, l.indexOf(": ")), l.slice(l.indexOf(": ") + 2)] as [string, string]);
+const named = () => (all.get(ID)?.text ?? "").split("\n").filter((l) => l.includes(": ")).map((l) => [l.slice(0, l.indexOf(": ")), l.slice(l.indexOf(": ") + 2)] as [string, string]);
 /** What a colour or a state means on this board, if somebody said it. */
 export const meansNow = (what: string): string => named().find(([c]) => c === what)?.[1] ?? "";
 export function sayMeans(what: string, words: string): void {
   const list = named().filter(([c]) => c !== what);
   if (words.trim()) list.push([what, words.trim()]);
   const text = list.map(([c, w]) => `${c}: ${w}`).join("\n");
-  commit(items.has(ID) ? [{ set: ID, to: { text } }] : [{ add: { id: ID, kind: "legend", text } }]);
+  commit(all.has(ID) ? [{ set: ID, to: { text } }] : [{ add: { id: ID, kind: "legend", text } }]);
 }
 
 export interface Legend {
@@ -25,12 +25,12 @@ let made: Legend[] | null = null;
 on("items", () => (made = null));
 export function legends(): Legend[] {
   if (made) return made;
-  const names = named(), all = [...items.values()].filter((i) => i.kind !== "legend"), solids = all.filter((i) => i.kind !== "arrow");
+  const names = named(), every = [...items.values()].filter((i) => i.kind !== "legend"), solids = every.filter((i) => i.kind !== "arrow");
   const heads = solids.filter((i) => i.kind === "text" && (i.size === "l" || i.size === "xl")).sort((a, b) => a.y - b.y || a.x - b.x);
   // A thing belongs to the lowest heading above it, and of several beside each other to the last one that begins before it.
   const headOf = (i: Item) => heads.filter((h) => h.y <= i.y && h.x <= i.x + i.w / 2).reduce<Item | null>((a, b) => (a && (Math.abs(a.y - b.y) < 30 ? a.x > b.x : a.y > b.y) ? a : b), null);
   const groups = new Map<Item | null, Item[]>([[null, []], ...heads.map((h) => [h, []] as [Item, Item[]])]), told = new Set<string>(), out: Legend[] = [];
-  for (const i of all) groups.get(headOf(i))!.push(i);
+  for (const i of every) groups.get(headOf(i))!.push(i);
   for (const [head, under] of groups) {
     const words = (key: string, usual: string) => names.find(([c]) => c === key)?.[1] ?? usual;
     let list = STATES.filter((s) => under.some((i) => i.state === s)).map((s) => [s, words(s, LOOK.states[s])] as [string, string]);

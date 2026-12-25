@@ -2,7 +2,7 @@
 //! bullets, numbers and checkboxes. Works out the rows and where each piece of text stands.
 //! `web/src/rich.ts` does the same; a test keeps the two equal.
 
-use crate::look::{Role, font_size, look, plain_face, role};
+use crate::look::{Role, look, plain_face, role, size_as};
 use crate::model::{Font, Item, Kind};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -150,7 +150,7 @@ fn plain(kind: Kind) -> bool {
 }
 
 fn paragraphs(item: &Item, first: Role) -> Vec<Paragraph> {
-    let size = font_size(item.kind, item.size);
+    let size = size_as(item, first);
     let mut named = item.kind == Kind::Box;
     item.text
         .split('\n')

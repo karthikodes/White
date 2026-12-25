@@ -6,6 +6,7 @@ import { $, copyRow, h, close, icon, narrow, note, pop } from "./dom.ts";
 import { ART, LINES } from "./icons.ts";
 import { extraKeys, pick, pointing, tool } from "./input.ts";
 import { forget, lastStep as stepBefore, pointed, showBefore } from "./more.ts";
+import { showThem } from "./levels.ts";
 import { fit, follow, isDrawing, pointer, takeView } from "./motion.ts";
 import { post } from "./key.ts";
 import { SERVER } from "./name.ts";
@@ -184,11 +185,7 @@ function sayRow(l: Line, last: boolean): HTMLElement {
 }
 function stepRow(l: Line): HTMLElement {
   const where = h("button", { type: "button", title: "Show it on the board", on: () => {
-    const ids = (shownSteps.get(l.step!) ?? []).filter((i) => items.has(i));
-    const r = around(ids.map((i) => boundsOf(items.get(i)!)).filter((r) => r !== null));
-    if (!r) return;
-    takeView();
-    fit(true, r);
+    showThem(shownSteps.get(l.step!) ?? [], 1.15);
   } }, `${l.who}: ${l.text}`);
   return h("div", { class: `step${l.undone ? " undone" : ""}` }, where, h("span", { class: "turns" }, beforeButton(l), turnButton(l)));
 }

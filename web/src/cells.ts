@@ -4,7 +4,7 @@ import { startEditing } from "./edit.ts";
 import { freeRoom } from "./more.ts";
 import { arrive } from "./motion.ts";
 import { at, cells, grid, key, line, read, text, tint, tinted, usual } from "./table.ts";
-import { commit, items, newId, select, toWorld, type Op } from "./state.ts";
+import { all, commit, items, newId, select, toWorld, type Op } from "./state.ts";
 
 export function enter(id: string, row: number, column: number): void {
   Object.assign(at, { id, row, column });
@@ -30,7 +30,7 @@ export function renamed(id: string, was: string, now: string): Op[] {
   return a!.flatMap((old, k) => {
     if (a!.length !== b!.length || key(old) === key(b![k]!)) return [];
     const words = tint(b![k]!)[0];
-    return [...items.values()].filter((i) => i.kind === "arrow").flatMap((i): Op[] => [
+    return [...all.values()].filter((i) => i.kind === "arrow").flatMap((i): Op[] => [
       ...(i.from === id && i.from_row && key(i.from_row) === key(old) ? [{ set: i.id, to: { from_row: words } }] : []),
       ...(i.to === id && i.to_row && key(i.to_row) === key(old) ? [{ set: i.id, to: { to_row: words } }] : []),
     ]);

@@ -84,6 +84,18 @@ original moves. The same file twice is kept once.
 **Export** shows what you will get: this page, what you selected, or all pages of the project as one PDF. PNG goes up to 16,000 pixels on the long side.
 PDF and SVG stay sharp at every size. With or without the background.
 
+## Boxes inside boxes
+
+Any box can hold a board of its own, and boxes in there can, too. A closed one shows two thin edges and a small sign with the number of parts. A dot on
+the sign means that something in there is still open.
+
+- **Go in:** double click, Enter, a click on the sign, or zoom in. Escape comes out. The way stands next to the title.
+- **Open them in place:** Levels 1, 2, 3 and All, at the bottom right or on the keys. The rest makes room, and long rows break into a second line. That is only
+  your view: nothing on the board changes, and others see their own.
+- **The eye** shows a small preview of what is inside.
+- **Put things in:** drag them onto a box, or select them and choose "Put in a box" under More. "Take out of ..." brings them back.
+- **For your AI:** `inside Roastery:` and the lines indented under it. `look` shows the first level, and more when it asks.
+
 ## See a codebase
 
 ```
@@ -132,9 +144,11 @@ Chrome sends the sound to Google.
 
 ## Many boards
 
-Click the name at the top left, or press G. There you find every board with a small picture, when it was changed and how much on it is
-still open. The search looks through all words on all boards and takes you to the item. "Add a second page" puts one next to this
-board, for a subject that belongs to it but wants its own space.
+Press G, or click the sign at the top left. There you find every board as a picture, by project, the last used first, with its size and how much on it is
+still open. The search looks through all words on all boards and takes you to the item. Drag a page to put it elsewhere, also into another project: its
+file moves with it. A board you opened from a folder of your own is never moved.
+
+A project with more than one page has tabs under its title. Page Down and Page Up go on and back, and so does Ctrl Tab where the browser allows it.
 
 **Nothing gets lost.** The trash keeps boards until you put them back. "Earlier versions" has up to twenty for each board: look at one,
 close it, or go back to it, which can be undone like anything else. What you did can still be undone after a restart. Trash and

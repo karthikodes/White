@@ -3,6 +3,7 @@ name: Options compared
 kind: decision
 use: Choose between a few ways with the same yardstick for each, and say what you advise
 words: compare, comparison, options, alternatives, pros and cons, versus, vs, which one should we take, buy or build, vendor choice, trade-offs, evaluate tools, side by side, recommendation, recommend, best option, shortlist, weigh up, decision to make, help us decide, make a decision, cannot agree, undecided, choose between
+rows: Advice, The choice, Must have | What matters most | <Name of an option> | Try it first, What would change it
 source: White, from common practice
 licence: MIT
 ---

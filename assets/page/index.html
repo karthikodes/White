@@ -30,10 +30,13 @@
 
 <header>
   <button id="back" class="round" aria-label="Back" title="Back to the board before" hidden></button>
-  <img id="logo" src="/icon.svg" alt="" width="34" height="34">
+  <button id="logo" aria-label="All boards" title="All boards (G)"><img src="/icon.svg" alt="" width="34" height="34"></button>
   <button id="title" class="sign station" title="All boards (G)" aria-haspopup="true"></button>
+  <nav id="path" class="sign" aria-label="Where you are" hidden></nav>
   <span id="state" role="status"></span>
 </header>
+
+<nav id="tabs" aria-label="Pages of this project" hidden></nav>
 
 <div id="actions">
   <button id="open" class="sign" hidden aria-pressed="false" title="Show what is still open"></button>
@@ -46,6 +49,7 @@
   <button id="menu" class="round" aria-label="Menu" title="Menu" aria-haspopup="true"></button>
 </div>
 
+<div id="levels" class="sign" role="group" aria-label="Levels" hidden></div>
 <div id="zoom" class="sign" role="group" aria-label="Zoom">
   <button id="less" aria-label="Smaller" title="Smaller (-)"></button>
   <button id="all" title="Show everything (1)"></button>
@@ -71,6 +75,7 @@
 <div id="pop" class="sign" hidden></div>
 <div id="notes" role="status"></div>
 <span id="spot" aria-hidden="true"></span>
+<dialog id="wall" aria-label="All boards"></dialog>
 <dialog id="keys" class="sign" aria-label="Shortcuts"></dialog>
 <dialog id="find" class="sign" aria-label="Find or do something">
   <input type="text" placeholder="Find an item, or do something" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="found">

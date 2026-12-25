@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { room, unfold, type Rect, type Thing } from "./unfold.ts";
+import { room, unfold, type Rect, type Thing } from "../src/unfold.ts";
 
 type Four = [number, number, number, number];
 const cases = JSON.parse(readFileSync(new URL("./inside-cases.json", import.meta.url), "utf8")) as {
@@ -21,7 +21,7 @@ test("the inside of a box is drawn at the same place by both", () => {
 });
 
 test("levels open to the same places in the page and in the program", () => {
-  let places = 0, open = 0;
+  let places = 0, open = 0, broken = 0;
   for (const [n, c] of cases.unfold.entries()) {
     const got = unfold(new Map(c.items.map((i) => [i.id, i])), c.inside, c.level, new Map(Object.entries(c.chosen)));
     assert.deepEqual([...got.open].sort(), c.open, `case ${n}`);
@@ -34,8 +34,13 @@ test("levels open to the same places in the page and in the program", () => {
     assert.deepEqual(arrows, c.arrows, `case ${n}`);
     places += got.places.size;
     open += got.open.size;
+    broken += Number(got.shape[0] < Infinity || got.shape[1] < Infinity);
+    // With the widths it found, it comes to the same without looking for them.
+    const again = unfold(new Map(c.items.map((i) => [i.id, i])), c.inside, c.level, new Map(Object.entries(c.chosen)), got.shape);
+    assert.deepEqual(again.places, got.places, `case ${n}`);
   }
-  assert.ok(places > 300 && open > 30, `${places} places, ${open} open`);
+  assert.ok(places > 300 && open > 30 && broken > 2, `${places} places, ${open} open, ${broken} with broken rows`);
+  console.log(`# ${broken} of ${cases.unfold.length} boards have rows that go on below`);
 });
 
 test("five thousand items on sixty levels open quickly", () => {

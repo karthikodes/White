@@ -1,6 +1,6 @@
 // Where arrows go. The same algorithm as src/route.rs, which explains it; a test keeps the two equal.
 import { key, rowRect } from "./table.ts";
-import { labelOf, lid, title, type Item, type Point, type Rect, type Shape } from "./look.ts";
+import { labelOf, lid, title, wallName, type Item, type Point, type Rect, type Shape } from "./look.ts";
 
 export interface Route {
   points: Point[];
@@ -12,6 +12,8 @@ const TIP = 1;
 const DIRS: Point[] = [[1, 0], [0, 1], [-1, 0], [0, -1], [0, 0]];
 const TURNED = 48;
 const LANE = 11;
+/** A line so close to a frame looks like a part of it. */
+const NEAR = 5, ALONG = 160;
 const FREE = 4;
 const ALL = [0, 1, 2, 3];
 const NONE = [FREE];
@@ -85,8 +87,8 @@ function tidy(points: Point[]): [Point[], number] {
   return [out, back];
 }
 
-/** An opened box nearby, and how often the arrow has to go through its wall. */
-type Wall = [Rect, 0 | 1];
+/** A section or an opened box nearby, how often the arrow has to go through its frame, and what each time more costs. */
+type Wall = [Rect, 0 | 1, number];
 /** How often a way goes through a wall. */
 function crossings(points: Point[], r: Rect): number {
   const inside = (p: Point) => p[0] > r.x && p[0] < r.x + r.w && p[1] > r.y && p[1] < r.y + r.h;
@@ -96,6 +98,18 @@ function crossings(points: Point[], r: Rect): number {
     count += a !== b ? 1 : !a && crosses(points[k - 1]!, points[k]!, r) ? 2 : 0;
   }
   return count;
+}
+
+/** How far a way runs on one of the edges of a frame, or so near that it looks like it. */
+function along(points: Point[], r: Rect): number {
+  const shared = (a: number, b: number, from: number, to: number) => Math.max(Math.min(Math.max(a, b), to) - Math.max(Math.min(a, b), from), 0);
+  let sum = 0;
+  for (let k = 1; k < points.length; k++) {
+    const p = points[k - 1]!, q = points[k]!;
+    if (Math.abs(p[1] - q[1]) < 0.5 && (Math.abs(p[1] - r.y) < NEAR || Math.abs(p[1] - r.y - r.h) < NEAR)) sum += shared(p[0], q[0], r.x, r.x + r.w);
+    else if (Math.abs(p[0] - q[0]) < 0.5 && (Math.abs(p[0] - r.x) < NEAR || Math.abs(p[0] - r.x - r.w) < NEAR)) sum += shared(p[1], q[1], r.y, r.y + r.h);
+  }
+  return sum;
 }
 
 function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend: Bend, blocks: Rect[], walls: Wall[], beat: number): Path | null {
@@ -152,7 +166,7 @@ function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend
         }
       }
     }
-    for (const [r, free] of walls) cost += 900 * Math.max(crossings(points, r) - free, 0);
+    for (const [r, free, each] of walls) cost += each * Math.max(crossings(points, r) - free, 0) + (along(points, r) > 24 ? ALONG : 0);
     if (cost < limit) found = { points, cost };
   }
   return found;
@@ -198,7 +212,7 @@ const SHAPE_NUMBER: Record<string, number> = { rounded: 1, rectangle: 2, ellipse
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-/** `open`: boxes that are open in this view. An arrow crosses their walls as seldom as it can. */
+/** `open`: boxes that are open in this view. Their walls weigh more than the frame of a section. */
 export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Map(), open: ReadonlySet<string> = new Set()): Map<string, Route> {
   const out = new Map<string, Route>();
   const plans: Plan[] = [];
@@ -209,13 +223,15 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
   }
   arrows.sort(byId);
   walls.sort(byId);
-  const rooms = walls.map((i) => ({ id: i.id, r: i.kind === "section" ? title(i) : grow(i, 8) }));
+  const rooms = walls.map((i) => ({ id: i.id, r: open.has(i.id) ? wallName(i) : i.kind === "section" ? title(i) : grow(i, 8) }));
   const end = (id: string | null, row: string, p: Point | null): End | null => {
     const i = id ? items.get(id) : undefined, part = i && row ? rowRect(i, row) : null;
     if (part) return { r: part, shape: "rectangle", row: `|${key(row)}` };
-    if (i && i.kind !== "arrow") return { r: i, shape: i.kind === "box" ? i.shape : "rectangle" };
+    if (i && i.kind !== "arrow") return { r: i, shape: i.kind === "box" && !open.has(i.id) ? i.shape : "rectangle" };
     return p ? { r: { x: p[0], y: p[1], w: 0, h: 0 }, shape: null } : null;
   };
+  // Going through a section one has nothing to do with is bad, but better than a way around the whole board.
+  const frames = [...items.values()].filter((i) => i.kind === "section" || open.has(i.id)).sort((p, q) => (p.id < q.id ? -1 : 1));
   const between = new Map<string, [number, number]>();
   for (const w of arrows) {
     const a = end(w.from, w.from_row, w.start), b = end(w.to, w.to_row, w.end);
@@ -237,12 +253,12 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
       }
     }
     const passes: Wall[] = [];
-    for (const id of [...open].sort()) {
-      const r = items.get(id);
-      if (!r || id === w.from || id === w.to || !(r.x < right && x < r.x + r.w && r.y < bottom && y < r.y + r.h)) continue;
+    for (const r of frames) {
+      const id = r.id;
+      if (id === w.from || id === w.to || !(r.x < right && x < r.x + r.w && r.y < bottom && y < r.y + r.h)) continue;
       const within = (e: End) => { const cx = e.r.x + e.r.w / 2, cy = e.r.y + e.r.h / 2; return cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h; };
       const free = within(a) !== within(b) ? 1 : 0;
-      passes.push([{ x: r.x, y: r.y, w: r.w, h: r.h }, free]);
+      passes.push([{ x: r.x, y: r.y, w: r.w, h: r.h }, free, open.has(id) ? 900 : 260]);
       around.push(r.x, r.y, r.w, r.h, free);
     }
     const kept = memory.get(w.id);
@@ -331,21 +347,24 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
     const path = best(p.a, sa, pa, p.b, sb, pb, { atStart: p.back, by: LANE * (p.back ? most - lane : most + lane) }, p.blocks, p.walls, Infinity);
     if (path) out.set(p.id, { points: path.points, label: labelAt(path.points) });
   }
-  placeLabels(items, walls, out);
+  placeLabels(items, walls, open, out);
   return out;
 }
 
 const touches = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-/** Moves labels that would cover another arrow, another label or an item. */
-function placeLabels(items: ReadonlyMap<string, Item>, walls: Item[], routes: Map<string, Route>): void {
+const holds = (a: Rect, b: Rect) => a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h;
+
+/** Moves labels that would cover another arrow, another label, an item or the frame of a section. */
+function placeLabels(items: ReadonlyMap<string, Item>, walls: Item[], open: ReadonlySet<string>, routes: Map<string, Route>): void {
   const ids = [...routes.keys()].sort((a, b) => (a < b ? -1 : 1));
   const lines: { id: string; p: Point; q: Point }[] = [];
   for (const id of ids) {
     const { points } = routes.get(id)!;
     for (let k = 1; k < points.length; k++) lines.push({ id, p: points[k - 1]!, q: points[k]! });
   }
-  const rooms = walls.map((i): Rect => (i.kind === "section" ? title(i) : i));
+  const framed = (i: Item) => i.kind === "section" || open.has(i.id);
+  const rooms = walls.map((i): Rect => (framed(i) ? grow(open.has(i.id) ? wallName(i) : title(i), 6) : i)), frames = walls.filter(framed);
   const taken: Rect[] = [];
   for (const id of ids) {
     const l = labelOf(items.get(id)!), route = routes.get(id)!;
@@ -361,7 +380,7 @@ function placeLabels(items: ReadonlyMap<string, Item>, walls: Item[], routes: Ma
     const x0 = Math.min(...xs) - more, y0 = Math.min(...ys) - more;
     const reach = { x: x0, y: y0, w: Math.max(...xs) + more - x0, h: Math.max(...ys) + more - y0 };
     const nearLines = lines.filter((n) => crosses(n.p, n.q, reach)), nearRooms = rooms.filter((r) => touches(r, reach));
-    const nearTaken = taken.filter((r) => touches(r, reach));
+    const nearTaken = taken.filter((r) => touches(r, reach)), nearFrames = frames.filter((r) => touches(r, reach));
     search: for (const { p, q, weight } of parts) {
       const dx = Math.abs(p[0] - q[0]), dy = Math.abs(p[1] - q[1]);
       const flat = dx > dy;
@@ -385,6 +404,7 @@ function placeLabels(items: ReadonlyMap<string, Item>, walls: Item[], routes: Ma
           }
           for (const o of nearTaken) if (touches(o, wide)) cost += 400;
           for (const o of nearRooms) if (touches(o, near)) cost += 300;
+          for (const o of nearFrames) if (touches(o, near) && !holds(o, near)) cost += 120;
           if (cost < least) {
             least = cost;
             found = c;

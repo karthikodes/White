@@ -3,6 +3,7 @@ name: Data contract
 kind: data
 use: Agree between the team that makes a data set and those who use it what is in it and what one can rely on
 words: data contract, odcs, open data contract standard, data product, schema agreement, data sla, data quality agreement, producer and consumer, share data between teams, feed, freshness, promises, fields and types, breaking changes, upstream team, downstream, schema change, expectations between teams
+rows: What it is, Owner and help | Fields | Quality, Service | Where and who, When it changes, Price
 source: White, after the Open Data Contract Standard 3.2 by Bitol, https://bitol-io.github.io/open-data-contract-standard/latest/ (Apache 2.0)
 licence: Apache-2.0
 ---

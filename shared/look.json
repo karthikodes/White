@@ -3,7 +3,8 @@
   "sizes": {
     "box": {"s": 14, "m": 16.5, "l": 24, "xl": 40},
     "text": {"s": 14, "m": 15.5, "l": 29, "xl": 44},
-    "label": {"s": 13, "m": 14.5, "l": 19, "xl": 26}
+    "label": {"s": 13, "m": 14.5, "l": 19, "xl": 26},
+    "title": {"s": 18, "m": 22, "l": 30, "xl": 40}
   },
   "under": {"s": 12.5, "m": 14.5, "l": 18, "xl": 26},
   "colors": ["ink", "red", "orange", "yellow", "green", "teal", "blue", "violet"],

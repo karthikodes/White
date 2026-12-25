@@ -74,8 +74,10 @@ fn made_up(name: &str, seed: u64) -> Board {
     b2
 }
 
-/// Whether what came before another thing on the same level, in the same section, still does, with no smaller gap.
-fn keeps_order(b: &Board, v: &View) {
+/// Whether what came before another thing on the same level, in the same section, still does, with no smaller gap. A row may
+/// go on in the next line. Returns how often one does.
+fn keeps_order(b: &Board, v: &View) -> usize {
+    let mut below = 0;
     let section = |i: &Item| b.parent(&i.id).map(|s| s.id.clone());
     let all: Vec<&Item> = b.solids().filter(|i| v.board.get(&i.id).is_some()).collect();
     for a in &all {
@@ -83,18 +85,21 @@ fn keeps_order(b: &Board, v: &View) {
             let (p, q) = (v.board.items[&a.id].rect(), v.board.items[&o.id].rect());
             let sections = a.kind == Kind::Section || o.kind == Kind::Section;
             if a.rect().right() <= o.x && !sections {
-                assert!(q.x - p.right() >= o.x - a.rect().right() - 0.01, "{} and {}: {p:?} {q:?}", a.id, o.id);
+                let next = q.y >= p.bottom() + crate::page::LINES - 0.01;
+                assert!(next || q.x - p.right() >= o.x - a.rect().right() - 0.01, "{} and {}: {p:?} {q:?}", a.id, o.id);
+                below += usize::from(next && q.x < p.right());
             }
             if a.rect().bottom() <= o.y && !sections {
                 assert!(q.y - p.bottom() >= o.y - a.rect().bottom() - 0.01, "{} above {}", a.id, o.id);
             }
         }
     }
+    below
 }
 
 #[test]
 fn every_level_keeps_order_and_gaps_and_lays_nothing_on_anything() {
-    let mut opened = 0;
+    let (mut opened, mut below) = (0, 0);
     for seed in 0..80 {
         let b = made_up(&format!("u-{seed}"), seed);
         let tree = b.tree();
@@ -106,7 +111,7 @@ fn every_level_keeps_order_and_gaps_and_lays_nothing_on_anything() {
         for level in [2, 3, 1000] {
             let v = at(&b, level);
             no_overlaps(&v.board);
-            keeps_order(&b, &v);
+            below += keeps_order(&b, &v);
             opened += v.open.len();
             for i in b.solids() {
                 let depth = tree.depth(&i.id);
@@ -130,7 +135,32 @@ fn every_level_keeps_order_and_gaps_and_lays_nothing_on_anything() {
             assert!(a.text.is_empty() && all.board.arrows().any(|o| within(&o.from, f) && within(&o.to, t)), "{f} -> {t}");
         }
     }
-    assert!(opened > 400, "{opened}");
+    assert!(opened > 400 && below > 20, "{opened} {below}");
+}
+
+#[test]
+fn a_page_with_open_boxes_can_be_read_at_once() {
+    let h = hub("u-page");
+    draw(&h, "In short:\n  Fresh bread: At the door by seven\n  Goal: No street without us\nHow it works [below In short]:\n  Order -> Plan -> Knead -> Bake -> Load -> Hand over\n\
+        How it gets better [below How it works]:\n  Ask people -> Try a recipe -> Taste it -> Keep the best\nWhere it stands [below How it gets better]:\n  | Street | Now | Goal |\n  | Mill Lane | 12 | 30 |\n  | Long Road | 4 | 30 |\n\
+        Next and open [right of Where it stands]:\n  ! The oven is old\n  [ ] Ask the baker\nKeep the best -> Bake: best recipe\ninside Bake:\n  Warm up -> Fill -> Wait -> Turn -> Look -> Take out");
+    let b = h.state().board.clone();
+    let id = |w: &str| b.items.values().find(|i| i.text.split('\n').next() == Some(w)).unwrap().id.clone();
+    for level in [1, 2] {
+        let v = at(&b, level);
+        no_overlaps(&v.board);
+        let r = |w: &str| v.board.items[&id(w)].rect();
+        let all = Rect::around(&v.board.solids().map(crate::look::outer).collect::<Vec<_>>()).unwrap();
+        assert!((1.3..=2.05).contains(&(all.w / all.h)), "level {level}: {all:?}");
+        // Places that somebody gave hold on both levels, and so does the left edge.
+        let parts = ["In short", "How it works", "How it gets better", "Where it stands"];
+        assert!(parts.windows(2).all(|w| r(w[0]).bottom() < r(w[1]).y), "level {level}");
+        assert!(parts.iter().all(|p| r(p).x == r("In short").x), "level {level}");
+        assert!(r("Next and open").x > r("Where it stands").right() && (r("Next and open").y - r("Where it stands").y).abs() < 40.0);
+    }
+    // From inside, that row is as it is stored.
+    let v = unfold(&b, &b.tree(), Some(&id("Bake")), 1, &HashMap::new());
+    assert!(v.board.solids().all(|i| i.rect() == b.items[&i.id].rect()));
 }
 
 #[test]

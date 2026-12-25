@@ -3,6 +3,7 @@ name: RAID log
 kind: plan
 use: Keep risks, assumptions, issues and dependencies of a running project in one place
 words: raid, risks and issues, risk log, risk register, assumptions, dependencies, issue list, project risks, status meeting, blockers, tracker, derail, what might go wrong in the project, open points, running project, launch risks, mitigation
+rows: Risks, Assumptions | Issues, Dependencies | Decide this week, Closed
 source: White, from common practice
 licence: MIT
 ---

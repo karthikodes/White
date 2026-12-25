@@ -7,7 +7,7 @@ mod serve;
 mod tests;
 
 pub use find::find;
-pub use serve::{command, left, look, offer, routes, words};
+pub use serve::{command, left, look, offer, routes, rows, words};
 
 use crate::chalk::{Line, norm, read_line};
 use crate::change::{distance, short, slug};
@@ -72,6 +72,8 @@ pub struct Form {
     /// What holds for the whole form.
     pub rules: Vec<String>,
     pub parts: Vec<Part>,
+    /// Which parts stand in which row, from top to bottom.
+    pub rows: Vec<Vec<String>>,
     /// Arrows between parts.
     pub links: Vec<String>,
     /// "built in", or the path of the file.
@@ -83,7 +85,7 @@ pub struct Form {
 /// What is wrong, with its line. Zero when it is about the whole file.
 pub type Wrong = Vec<(usize, String)>;
 
-fn has_gap(name: &str) -> bool {
+pub fn has_gap(name: &str) -> bool {
     name.starts_with('<') && name.ends_with('>')
 }
 
@@ -127,7 +129,7 @@ fn read_part(line: &str) -> Result<Part, String> {
     Ok(part)
 }
 
-const KEYS: &[&str] = &["name", "kind", "use", "words", "source", "licence"];
+const KEYS: &[&str] = &["name", "kind", "use", "words", "rows", "source", "licence"];
 
 /// Reads one file, or says everything that is wrong with it.
 pub fn read(key: &str, text: &str) -> Result<Form, Wrong> {
@@ -139,6 +141,7 @@ pub fn read(key: &str, text: &str) -> Result<Form, Wrong> {
         return Err(vec![(1, "the file must start with a line ---, then name, kind and use, then --- again".into())]);
     }
     let mut closed = false;
+    let mut rows_at = 0;
     for (n, l) in lines.by_ref() {
         if l == "---" {
             closed = true;
@@ -156,6 +159,12 @@ pub fn read(key: &str, text: &str) -> Result<Form, Wrong> {
             "kind" => form.kind = v.to_lowercase(),
             "use" => form.about = v,
             "words" => form.words = v.split(',').map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect(),
+            // `rows: In short | How it works | Where it stands, Next`
+            "rows" => {
+                rows_at = n;
+                let names = |r: &str| r.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect::<Vec<_>>();
+                form.rows = v.split('|').map(names).filter(|r| !r.is_empty()).collect();
+            }
             "source" => form.source = v,
             "licence" | "license" => form.licence = v,
             _ => {
@@ -207,6 +216,9 @@ pub fn read(key: &str, text: &str) -> Result<Form, Wrong> {
     }
     if form.title.is_empty() {
         form.title = form.name.clone();
+    }
+    for name in form.rows.iter().flatten().map(|r| r.trim_end_matches(crate::page::STACKED)).filter(|r| !form.parts.iter().any(|p| norm(&p.name) == norm(r))) {
+        wrong.push((rows_at, format!("the rows name \"{name}\", but there is no such part")));
     }
     form.weights = find::weigh(&form);
     if wrong.is_empty() { Ok(form) } else { Err(wrong) }
@@ -437,7 +449,7 @@ pub struct Standing {
 }
 
 /// The name of a section without what people like to add: "1. Goal (one sentence)".
-fn bare(words: &str) -> String {
+pub fn bare(words: &str) -> String {
     let low = norm(words);
     let t = low.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches(['.', ')']).trim();
     let t = if t.is_empty() { low.as_str() } else { t };
@@ -446,13 +458,15 @@ fn bare(words: &str) -> String {
 }
 
 /// "Goal" and "Goal of the project", or a typing mistake.
-fn alike(a: &str, b: &str) -> bool {
+pub fn alike(a: &str, b: &str) -> bool {
     let starts = |long: &str, short: &str| long.strip_prefix(short).is_some_and(|r| r.starts_with([' ', ':', ',']));
     starts(a, b) || starts(b, a) || a.chars().count().min(b.chars().count()) > 5 && distance(a, b) <= 2
 }
 
 pub fn standing(form: &Form, board: &Board, title: &str) -> Standing {
-    let sections: Vec<(&Item, String)> = board.in_order().into_iter().filter(|i| i.kind == Kind::Section).map(|i| (i, bare(&i.text))).collect();
+    // A table with the name of a part is that part. In a section it is one of the things there.
+    let holds = |i: &&Item| i.kind == Kind::Section || i.kind == Kind::Table && !crate::chalk::called(i).is_empty() && board.parent(&i.id).is_none();
+    let sections: Vec<(&Item, String)> = board.in_order().into_iter().filter(holds).map(|i| (i, bare(i.text.split('\n').next().unwrap_or("")))).collect();
     let mut taken: HashSet<&str> = HashSet::new();
     let mut found: Vec<Vec<&Item>> = vec![vec![]; form.parts.len()];
     // Exact names first, so a similar one cannot take the place of the right one.
@@ -472,17 +486,20 @@ pub fn standing(form: &Form, board: &Board, title: &str) -> Standing {
     if let Some(open) = form.parts.iter().position(|p| has_gap(&p.name)) {
         let inside: HashSet<String> = found.iter().flatten().flat_map(|s| board.contents(&s.id)).collect();
         let left = sections.iter().filter(|(i, _)| !taken.contains(i.id.as_str()) && !inside.contains(&i.id));
-        found[open] = left.filter(|(i, _)| board.contents(&i.id).iter().any(|c| board.items[c].is_solid())).map(|(i, _)| *i).collect();
+        found[open] = left.filter(|(i, _)| i.kind == Kind::Table || board.contents(&i.id).iter().any(|c| board.items[c].is_solid())).map(|(i, _)| *i).collect();
     }
     let parts = form.parts.iter().zip(&found).enumerate().map(|(n, (p, found))| {
-        let inside: HashSet<String> = found.iter().flat_map(|s| board.contents(&s.id)).collect();
+        let itself = found.iter().filter(|s| s.kind == Kind::Table).map(|s| s.id.clone());
+        let inside: HashSet<String> = found.iter().flat_map(|s| board.contents(&s.id)).chain(itself).collect();
         let solid = inside.iter().filter_map(|i| board.get(i)).filter(|i| i.is_solid() && i.kind != Kind::Section && !i.text.trim().is_empty());
         let wants_questions = p.lines.iter().any(|l| l.trim_start().starts_with("? "));
         let (open, items): (Vec<&Item>, Vec<&Item>) =
             solid.partition(|i| i.kind == Kind::Note && i.meaning == Some(Meaning::Question) && i.done != Some(true) && !wants_questions);
         let touches = |e: &Option<String>| e.as_ref().is_some_and(|e| inside.contains(e) || found.iter().any(|s| s.id == *e));
         let joined = !p.joined || board.arrows().any(|a| touches(&a.from) || touches(&a.to));
-        let count = if has_gap(&p.name) { found.len() } else { items.len() };
+        // Each row of a table says one thing.
+        let says = |i: &&Item| if i.kind == Kind::Table { i.text.split('\n').count().saturating_sub(2).max(1) } else { 1 };
+        let count = if has_gap(&p.name) { found.len() } else { items.iter().map(says).sum() };
         let is = match (count, open.len()) {
             (0, 0) => Is::Empty,
             (c, _) if c >= p.least && joined => Is::Done,
@@ -537,6 +554,23 @@ impl Standing {
 
 // Save as framework
 
+/// Which sections stand next to each other, if that can be said in a line.
+fn rows_of(sections: &[&Item], flat: &dyn Fn(&str) -> String) -> Option<String> {
+    let mut all: Vec<&&Item> = sections.iter().collect();
+    all.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let mut rows: Vec<(f64, Vec<&&Item>)> = vec![];
+    for s in all {
+        match rows.last_mut().filter(|r| (s.y - r.0).abs() < 40.0) {
+            Some(r) => r.1.push(s),
+            None => rows.push((s.y, vec![s])),
+        }
+    }
+    rows.iter_mut().for_each(|r| r.1.sort_by(|a, b| a.x.total_cmp(&b.x)));
+    let names: Vec<Vec<String>> = rows.iter().map(|r| r.1.iter().map(|s| flat(&s.text)).collect()).collect();
+    let plain = names.iter().flatten().all(|n| !n.contains([',', '|', '(', '[', '<', ':'])) && names.iter().flatten().map(|n| norm(n)).collect::<HashSet<_>>().len() == sections.len();
+    plain.then(|| names.iter().map(|r| r.join(", ")).collect::<Vec<_>>().join(" | "))
+}
+
 /// A new form from a good board: sections become parts, items become the questions. `form` is what the board was made with.
 pub fn from_board(board: &Board, title: &str, name: &str, form: Option<&Form>) -> Result<String, String> {
     let sections: Vec<&Item> = board.in_order().into_iter().filter(|i| i.kind == Kind::Section && !i.text.trim().is_empty() && board.parent(&i.id).is_none()).collect();
@@ -555,6 +589,9 @@ pub fn from_board(board: &Board, title: &str, name: &str, form: Option<&Form>) -
         "---".into(),
         format!("# {name}: <what it is about>"),
     ];
+    if let Some(rows) = rows_of(&sections, &flat) {
+        out.insert(5, format!("rows: {rows}"));
+    }
     let known = form.map(|f| (f, standing(f, board, title)));
     let mut seen: HashSet<String> = HashSet::new();
     for s in sections {

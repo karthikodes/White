@@ -4,13 +4,15 @@ import { stopEditing } from "./edit.ts";
 import { extraKeys } from "./input.ts";
 import { api, pageId, post } from "./key.ts";
 import { showInstead } from "./more.ts";
-import { fit, goTo as glideTo, takeView } from "./motion.ts";
+import { showThem, visit } from "./levels.ts";
+import { fit, goTo as glideTo } from "./motion.ts";
 import { actions } from "./palette.ts";
 import { close as closePop, h, icon, note, pop } from "./dom.ts";
 import { size } from "./files.ts";
-import { app, boundsOf, hooks, items, on, select, send, settled, view } from "./state.ts";
+import { openWall } from "./wall.ts";
+import { app, fold, here, hooks, on, opened, send, settled, view } from "./state.ts";
 
-interface Listed {
+export interface Listed {
   id: string;
   title: string;
   items: number;
@@ -19,12 +21,17 @@ interface Listed {
   mini: string;
   trouble: string | null;
   agents: string[];
+  /** The board and its files, in bytes. */
+  size: number;
 }
-interface Project {
+export interface Project {
   id: string;
   name: string;
   folder: string;
   here: boolean;
+  /** One file that somebody opened where it lies. */
+  alone: boolean;
+  used: number;
   pages: Listed[];
 }
 interface Found {
@@ -34,7 +41,7 @@ interface Found {
   text: string;
   what: string;
 }
-interface All {
+export interface All {
   projects: Project[];
   found: Found[];
   trash: number;
@@ -58,11 +65,7 @@ export async function goTo(id: string, item = ""): Promise<void> {
   location.href = `/p/${id}`;
 }
 function show(id: string): void {
-  const r = items.has(id) ? boundsOf(items.get(id)!) : null;
-  if (!r) return;
-  select([id]);
-  takeView();
-  fit(true, { x: r.x - 260, y: r.y - 180, w: r.w + 520, h: r.h + 360 }, 1);
+  showThem([id], 1, true);
 }
 back.append(icon("M12.2 4.5 6.7 10l5.5 5.5"));
 back.hidden = !trail().length;
@@ -84,7 +87,7 @@ on("link", () => {
 
 // The list
 
-const ago = (then: number, now: number) => {
+export const ago = (then: number, now: number) => {
   const s = Math.max(0, now - then), d = new Date(then * 1000);
   if (s < 90) return "just now";
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
@@ -94,7 +97,7 @@ const ago = (then: number, now: number) => {
   if (days === 1) return `yesterday ${time}`;
   return days < 7 ? `${d.toLocaleDateString([], { weekday: "long" })} ${time}` : d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 };
-const TRASH = "M4 5.5h12M8 5.5V3.8h4v1.7M5.5 5.5l.8 11h7.4l.8-11";
+export const TRASH = "M4 5.5h12M8 5.5V3.8h4v1.7M5.5 5.5l.8 11h7.4l.8-11";
 
 function row(p: Listed, now: number): HTMLElement {
   const small = h("span", { class: "mini" });
@@ -106,11 +109,11 @@ function row(p: Listed, now: number): HTMLElement {
   return h("div", { class: "pagerow" }, go, !p.trouble && h("button", { class: "drop", title: "Move to the trash", "aria-label": `Move ${p.title} to the trash`, on: () => void drop(p) }, icon(TRASH)));
 }
 
-async function fetchAll(find = ""): Promise<All> {
+export async function fetchAll(find = ""): Promise<All> {
   return (await api("/list", {}, find ? { find } : {})).json();
 }
 
-let showAll = false;
+/** What this board is called, its pages, and what else belongs to it alone. All others are on the wall. */
 async function open(): Promise<void> {
   stopEditing();
   const all = await fetchAll().catch(() => null);
@@ -129,63 +132,84 @@ async function open(): Promise<void> {
       closePop();
     }
   });
-  const find = h("input", { type: "search", placeholder: "Search all boards", "aria-label": "Search all boards", spellcheck: false }) as HTMLInputElement;
-  const list = h("div", { class: "pages" });
-  let asked = 0;
-  find.addEventListener("input", async () => {
-    const n = ++asked, q = find.value.trim(), a = await fetchAll(q);
-    if (n === asked) draw(q ? a : all, q);
-  });
-  const draw = (a: All, q: string) => {
-    if (q) {
-      const titles = a.projects.flatMap((p) => p.pages).filter((p) => p.title.toLowerCase().includes(q.toLowerCase()));
-      list.replaceChildren(
-        ...titles.slice(0, 6).map((p) => row(p, a.now)),
-        ...a.found.map((f) => h("button", { class: "row found", on: () => void goTo(f.page, f.item) }, h("span", {}, h("b", {}, f.text), h("small", {}, `${f.what} on ${f.title}`)))),
-        ...(titles.length + a.found.length ? [] : [h("p", {}, "Nothing with these words.")]),
-      );
-      return;
-    }
-    const here = a.projects.find((p) => p.here), rest = a.projects.filter((p) => !p.here);
-    const many = (here?.pages.length ?? 0) > 1, few = showAll ? rest.length : 6;
-    list.replaceChildren(
-      ...(many ? [h("h3", {}, here!.name), ...here!.pages.map((p) => row(p, a.now))] : []),
-      h("button", { class: "row add", on: () => void add(here!) }, icon("M10 4v12M4 10h12"), many ? "Another page here" : "Add a second page to this board"),
-      ...(rest.length ? [h("h3", {}, "Other boards")] : []),
-      ...rest.slice(0, few).flatMap((p) => (p.pages.length > 1 ? [h("h4", {}, p.name), ...p.pages.slice(0, showAll ? 99 : 4).map((x) => row(x, a.now))] : p.pages.map((x) => row(x, a.now)))),
-      ...(rest.length > few ? [h("button", { class: "row", on: () => { showAll = true; draw(a, ""); } }, `Show all ${rest.length}`)] : []),
-    );
-  };
-  draw(all, "");
+  const here = all.projects.find((p) => p.here);
   pop(title, [
     name,
-    ...(all.projects.length > 1 || (all.projects[0]?.pages.length ?? 0) > 1 ? [find] : []),
-    list,
+    h("div", { class: "pages" },
+      ...((here?.pages.length ?? 0) > 1 ? here!.pages.map((p) => row(p, all.now)) : []),
+      h("button", { class: "row add", on: () => void add(here!) }, icon("M10 4v12M4 10h12"), (here?.pages.length ?? 0) > 1 ? "Another page here" : "Add a second page to this board")),
     h("hr"),
-    h("div", { class: "foot" },
-      h("button", { class: "yes", on: () => void add() }, icon("M10 4v12M4 10h12"), NEW),
-      h("button", { on: () => void versions() }, "Earlier versions"),
-      ...(all.trash ? [h("button", { on: () => void trash() }, `Trash (${all.trash})`)] : [])),
+    h("button", { class: "row", on: () => (closePop(), void openWall()) }, "All boards", h("kbd", {}, "G")),
+    h("button", { class: "row", on: () => void add() }, NEW),
+    h("button", { class: "row", on: () => void versions() }, "Earlier versions"),
   ]);
   // A board without a name wants one. Otherwise nothing takes the keyboard, and a phone keeps its screen.
   if (app.title === NEW) name.select();
 }
-title.onclick = () => void open();
+// In a box the title is the way back to the page.
+title.onclick = () => (here.inside ? visit(null) : void open());
 
-async function add(to?: Project): Promise<void> {
+// The pages of this project, as small tabs under the title. In a box the way inside stands there instead, and on a phone
+// the title says which one of how many this is.
+
+const tabs = document.querySelector<HTMLElement>("#tabs")!;
+let beside: Listed[] = [], known = "";
+export async function drawTabs(anew = true): Promise<void> {
+  if (anew) {
+    const all = await fetchAll().catch(() => null);
+    if (!all) return;
+    beside = all.projects.find((p) => p.here)?.pages.filter((p) => !p.trouble) ?? [];
+  }
+  const at = beside.findIndex((p) => p.id === pageId), many = beside.length > 1 && at >= 0;
+  title.toggleAttribute("data-many", many);
+  if (many) title.dataset.many = `${at + 1} of ${beside.length}`;
+  tabs.hidden = !many;
+  // Under the title, wherever that stands.
+  tabs.style.left = `${title.getBoundingClientRect().left}px`;
+  const key = JSON.stringify(beside.map((p) => [p.id, p.id === pageId ? app.title : p.title]));
+  if (key === known || !many) return;
+  known = key;
+  tabs.replaceChildren(
+    ...beside.map((p) => h("button", { ...(p.id === pageId ? { "aria-current": "page" } : {}), title: p.id === pageId ? "This page" : `Go to ${p.title}`, on: () => (p.id === pageId ? void open() : void goTo(p.id)) }, p.id === pageId ? app.title : p.title)),
+    h("button", { class: "plus", title: "Another page", "aria-label": "Another page", on: () => void fetchAll().then((a) => add(a.projects.find((p) => p.here))) }, icon("M10 5v10M5 10h10")),
+  );
+  tabs.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+/** The page after this one, or before it. After the last one comes the first. */
+function turn(by: number): void {
+  const at = beside.findIndex((p) => p.id === pageId);
+  if (at < 0 || beside.length < 2) return note("This board has one page. Press G for all boards.", 3000);
+  void goTo(beside[(at + by + beside.length) % beside.length]!.id);
+}
+addEventListener("keydown", (e) => {
+  // A browser keeps Ctrl Tab for its own tabs. In a window of its own White gets it.
+  const tab = e.key === "Tab" && e.ctrlKey, page = (e.key === "PageDown" || e.key === "PageUp") && !(document.activeElement instanceof HTMLTextAreaElement) && !document.querySelector("dialog[open]");
+  if (!tab && !page) return;
+  e.preventDefault();
+  turn(tab ? (e.shiftKey ? -1 : 1) : e.key === "PageDown" ? 1 : -1);
+}, true);
+let others = "";
+on("agents", () => {
+  // An agent may have made a page beside this one.
+  const now = JSON.stringify(app.elsewhere);
+  if (now !== others) others = now, void drawTabs();
+});
+document.addEventListener("visibilitychange", () => !document.hidden && void drawTabs());
+
+export async function add(to?: Project): Promise<void> {
   const { page } = await post("/new", to ? { project: to.id } : {});
   if (page === pageId) return closePop(), note("This one is new and empty already.");
   await goTo(page);
 }
 
-async function drop(p: Listed): Promise<void> {
+export async function drop(p: Listed, then: () => unknown = open): Promise<void> {
   if (p.id === pageId) await settled();
   const r = await api("/trash", { method: "POST" }, { page: p.id });
   if (!r.ok) return note(await r.text());
   const { name, next } = await r.json();
   const undo = async () => {
     const { page } = await post("/restore", { name });
-    p.id === pageId ? void (location.href = `/p/${page}`) : void open();
+    p.id === pageId ? void (location.href = `/p/${page}`) : void then();
   };
   if (p.id === pageId) {
     sessionStorage.setItem("white-dropped", JSON.stringify({ title: p.title, name }));
@@ -193,7 +217,8 @@ async function drop(p: Listed): Promise<void> {
     return;
   }
   closePop();
-  await open();
+  await then();
+  void drawTabs();
   note(`"${p.title}" is in the trash.`, 9000, name ? ["Put it back", undo] : undefined);
 }
 /** The page this tab showed was moved to the trash, here or in another tab. */
@@ -207,7 +232,7 @@ if (dropped) {
   note(`"${dropped.title}" is in the trash.`, 9000, dropped.name ? ["Put it back", async () => void (location.href = `/p/${(await post("/restore", { name: dropped.name })).page}`)] : undefined);
 }
 
-async function trash(): Promise<void> {
+export async function trash(by: HTMLElement = title): Promise<void> {
   const all = (await (await api("/trash")).json()) as { name: string; title: string; at: number; size: number }[];
   const now = Date.now() / 1000;
   closePop();
@@ -224,7 +249,7 @@ async function trash(): Promise<void> {
   };
   const empty = h("button", { type: "button", class: "row", on: ask }, "Empty trash", h("kbd", {}, `${boards}, ${weight}`));
   foot.append(empty);
-  pop(title, [
+  pop(by, [
     h("h2", {}, "Trash"),
     ...all.map((t) => h("button", { class: "row", on: async () => goTo((await post("/restore", { name: t.name })).page) }, t.title || "Without a name", h("kbd", {}, `${ago(t.at, now)}, ${size(t.size)}`))),
     h("p", {}, "A click puts a board back where it was. White deletes nothing here by itself."),
@@ -251,7 +276,9 @@ async function look(at: number, when: string): Promise<void> {
   const r = await api("/version", {}, { at: String(at) });
   if (!r.ok) return note(await r.text());
   const old = (await r.json()) as { items: Item[] };
-  showInstead(new Map(old.items.map((i) => [i.id, { ...blank(i.id, i.kind), ...i }])));
+  // The page itself, whatever box one is in.
+  if (here.inside || opened.size) visit(null, undefined, false);
+  showInstead(fold(new Map(old.items.map((i) => [i.id, { ...blank(i.id, i.kind), ...i }])), null).items);
   looking = { ...view };
   const close = () => showInstead(null);
   trial.replaceChildren(h("span", {}, `As it was ${when}`), h("button", { on: close }, "Close"), h("button", { class: "yes", on: () => { close(); send({ t: "back", at }); } }, "Go back to this"));
@@ -270,10 +297,12 @@ hooks.shown = () => {
 on("title", () => {
   title.textContent = app.title;
   document.title = app.title;
+  void drawTabs();
 });
-extraKeys["g"] = () => void open();
+extraKeys["g"] = () => void openWall();
 actions.push(
-  { name: "All boards", key: "G", also: "pages projects list open switch go", run: () => void open() },
+  { name: "All boards", key: "G", also: "pages projects list open switch go wall", run: () => void openWall() },
+  { name: "Next page", key: "Page Down", also: "tab switch go", when: () => beside.length > 1, run: () => turn(1) },
   { name: "New board", also: "page create", run: () => void add() },
   { name: "Earlier versions", also: "history back undo", run: () => void versions() },
   { name: "Rename the board", also: "title name", run: () => void open().then(() => document.querySelector<HTMLInputElement>("#pop .name")?.select()) },

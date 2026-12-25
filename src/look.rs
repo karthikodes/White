@@ -122,16 +122,22 @@ pub fn plain_face(font: Font, role: Role, bold: bool) -> &'static Face {
 pub fn font_size(kind: Kind, size: Size) -> f64 {
     let list = match kind {
         Kind::Box => "box",
-        Kind::Section | Kind::Arrow => "label",
+        Kind::Section => "title",
+        Kind::Arrow => "label",
         _ => "text",
     };
     look().sizes[list][size.word()]
+}
+/// The names of sections, of tables and of boxes that stand open have one size, so that they are on one line beside each other.
+pub fn size_as(item: &Item, first: Role) -> f64 {
+    font_size(if first == Role::Heading && item.id == crate::table::CELL { Kind::Section } else { item.kind }, item.size)
 }
 /// What the first words of an item are.
 pub fn role(item: &Item) -> Role {
     match item.kind {
         Kind::Box => Role::Name,
-        Kind::Section | Kind::Arrow => Role::Label,
+        Kind::Section => Role::Heading,
+        Kind::Arrow => Role::Label,
         Kind::Text if matches!(item.size, Size::L | Size::Xl) => Role::Heading,
         _ => Role::Words,
     }
@@ -198,7 +204,14 @@ pub fn over(item: &Item) -> f64 {
         return 0.0;
     }
     let size = font_size(item.kind, item.size);
-    up(wrap(&item.text, (item.w - 8.0).max(60.0), size, Role::Label).len() as f64 * size * look().line_height + 5.0, 12.0)
+    up(wrap(&item.text, (item.w - 8.0).max(60.0), size, Role::Heading).len() as f64 * size * look().line_height + 5.0, 12.0)
+}
+/// How high the name of a section or a table is, over its frame or over its first row. Beside each other the two are on one line.
+pub fn named(item: &Item) -> f64 {
+    match item.kind {
+        Kind::Table if !crate::table::read(&item.text).0.is_empty() => up(font_size(Kind::Section, item.size) * look().line_height + 5.0, 12.0),
+        _ => over(item),
+    }
 }
 /// Room a section keeps clear around what is in it. One without a line needs little.
 pub fn pad(section: &Item) -> f64 {
@@ -212,8 +225,14 @@ pub fn outer(item: &Item) -> Rect {
 /// The words over a section.
 pub fn title(item: &Item) -> Rect {
     let size = font_size(item.kind, item.size);
-    let wide = wrap(&item.text, (item.w - 8.0).max(60.0), size, Role::Label).iter().map(|l| text_width(l, size, Role::Label)).fold(0.0, f64::max);
+    let wide = wrap(&item.text, (item.w - 8.0).max(60.0), size, Role::Heading).iter().map(|l| text_width(l, size, Role::Heading)).fold(0.0, f64::max);
     Rect::new(item.x + 4.0, item.y - over(item), wide, (over(item) - 6.0).max(0.0))
+}
+
+/// The name of a box that stands open: inside its wall, at the top left. look.ts has the same.
+pub fn wall_name(item: &Item) -> Rect {
+    let size = font_size(Kind::Section, Size::M);
+    Rect::new(item.x + 26.0, item.y + 12.0, text_width(item.text.split('\n').next().unwrap_or(""), size, Role::Heading).min(item.w - 52.0), 30.0)
 }
 
 pub fn lid(rect: &Rect) -> f64 {

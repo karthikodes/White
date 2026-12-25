@@ -86,14 +86,21 @@ export function blank(id: string, kind: Kind): Item {
   };
 }
 
+/** From 0 to 1 between two values, softly at both ends. */
+export const between = (from: number, to: number, v: number) => { const t = Math.max(0, Math.min(1, (v - from) / (to - from))); return t * t * (3 - 2 * t); };
+/** What an item is called: the first line in a box and a table, all words elsewhere. */
+export const nameOf = (i: Item) => (i.kind === "box" || i.kind === "table" ? i.text.split("\n", 1)[0]! : i.text);
 export const isOpen = (i: Item) => (i.done === null ? i.meaning !== null && data.open.includes(i.meaning) : !i.done);
 
-export const fontSize = (kind: Kind, size: Size): number => data.sizes[kind === "box" ? "box" : kind === "section" || kind === "arrow" ? "label" : "text"][size];
+export const fontSize = (kind: Kind, size: Size): number => data.sizes[kind === "box" ? "box" : kind === "section" ? "title" : kind === "arrow" ? "label" : "text"][size];
+/** The names of sections, of tables and of boxes that stand open have one size, so that they are on one line beside each other. */
+export const sizeAs = (i: Item, first: Role): number => fontSize(first === "heading" && i.id === "cell" ? "section" : i.kind, i.size);
 /** What some words are for. The look decides which letters they get. */
 export type Role = "name" | "under" | "words" | "heading" | "label" | "head" | "hurts";
 export function role(i: Item): Role {
   if (i.kind === "box") return "name";
-  if (i.kind === "section" || i.kind === "arrow") return "label";
+  if (i.kind === "section") return "heading";
+  if (i.kind === "arrow") return "label";
   return i.kind === "text" && (i.size === "l" || i.size === "xl") ? "heading" : "words";
 }
 
@@ -199,11 +206,13 @@ const names = new WeakMap<Item, { key: string; r: Rect }>();
 export function title(i: Item): Rect {
   const key = `${i.x}|${i.y}|${i.w}|${i.size}|${i.text}`, old = names.get(i);
   if (old?.key === key) return old.r;
-  const size = fontSize(i.kind, i.size), lines = i.text.trim() ? wrap(i.text, Math.max(60, i.w - 8), size, "label") : [], high = lines.length ? up(lines.length * size * LINE + 5, 12) : 0;
-  const r = { x: i.x + 4, y: i.y - high, w: Math.max(0, ...lines.map((t) => textWidth(t, size, "label"))), h: Math.max(0, high - 6) };
+  const size = fontSize(i.kind, i.size), lines = i.text.trim() ? wrap(i.text, Math.max(60, i.w - 8), size, "heading") : [], high = lines.length ? up(lines.length * size * LINE + 5, 12) : 0;
+  const r = { x: i.x + 4, y: i.y - high, w: Math.max(0, ...lines.map((t) => textWidth(t, size, "heading"))), h: Math.max(0, high - 6) };
   names.set(i, { key, r });
   return r;
 }
+/** The name of a box that stands open: inside its wall, at the top left. src/look.rs has the same. */
+export const wallName = (i: Item): Rect => ({ x: i.x + 26, y: i.y + 12, w: Math.min(textWidth(i.text.split("\n", 1)[0]!, fontSize("section", "m"), "heading"), i.w - 52), h: 30 });
 /** All the room an item takes, a section with its name. */
 export const outer = (i: Item): Rect => {
   if (i.kind !== "section" || !i.text.trim()) return i;

@@ -1,0 +1,22 @@
+{
+  "format": "board 1",
+  "id": "8646af3382e46cef",
+  "title": "Notes from Tuesday",
+  "items": [
+    {"id": "customer-portal-is-the", "kind": "box", "shape": "rounded", "x": 0, "y": 0, "w": 264, "h": 120, "text": "Customer portal is the first thing people see and it has to work on old phones as well as on new ones", "color": "ink", "style": "outline", "size": "m", "z": 1, "by": "Script"},
+    {"id": "payments", "kind": "box", "shape": "rounded", "x": 360, "y": 36, "w": 264, "h": 48, "text": "Payments", "color": "ink", "style": "outline", "size": "m", "z": 2, "by": "Script"},
+    {"id": "billing-service-takes", "kind": "box", "shape": "rounded", "x": 0, "y": 312, "w": 264, "h": 120, "text": "Billing service takes the orders of the day and sends them on to the bank every night at two", "color": "ink", "style": "outline", "size": "m", "z": 3, "by": "Script"},
+    {"id": "nobody-knows-who-owns", "kind": "note", "x": 312, "y": 312, "w": 192, "h": 72, "text": "Nobody knows who owns the exports", "color": "ink", "style": "outline", "size": "m", "meaning": "pain", "z": 4, "by": "Script"},
+    {"id": "exports", "kind": "box", "shape": "rounded", "x": 720, "y": 36, "w": 264, "h": 48, "text": "Exports", "color": "ink", "style": "outline", "size": "m", "z": 5, "by": "Script"},
+    {"id": "data-team", "kind": "box", "shape": "rounded", "x": 360, "y": 192, "w": 264, "h": 48, "text": "Data team", "color": "ink", "style": "outline", "size": "m", "z": 6, "by": "Script"},
+    {"id": "do-we-need-the-old-rep", "kind": "note", "x": 552, "y": 312, "w": 192, "h": 72, "text": "Do we need the old reports at all", "color": "ink", "style": "outline", "size": "m", "meaning": "question", "z": 7, "by": "Script"},
+    {"id": "reports", "kind": "box", "shape": "rounded", "x": 0, "y": 192, "w": 264, "h": 48, "text": "Reports", "color": "ink", "style": "outline", "size": "m", "z": 8, "by": "Script"},
+    {"id": "ask-the-data-team-firs", "kind": "note", "x": 792, "y": 312, "w": 192, "h": 72, "text": "Ask the data team first", "color": "ink", "style": "outline", "size": "m", "meaning": "idea", "z": 9, "by": "Script"},
+    {"id": "archive", "kind": "box", "shape": "rounded", "x": 0, "y": 480, "w": 264, "h": 48, "text": "Archive", "color": "ink", "style": "outline", "size": "m", "z": 10, "by": "Script"},
+    {"id": "search", "kind": "box", "shape": "rounded", "x": 312, "y": 480, "w": 264, "h": 48, "text": "Search", "color": "ink", "style": "outline", "size": "m", "z": 11, "by": "Script"},
+    {"id": "payments-exports", "kind": "arrow", "from": "payments", "to": "exports", "color": "ink", "style": "fill", "size": "m", "z": 12, "by": "Script"},
+    {"id": "reports-data-team", "kind": "arrow", "from": "reports", "to": "data-team", "color": "ink", "style": "fill", "size": "m", "z": 13, "by": "Script"},
+    {"id": "customer-portal-is-the-payments", "kind": "arrow", "from": "customer-portal-is-the", "to": "payments", "color": "ink", "style": "fill", "size": "m", "z": 14, "by": "Script"}
+  ],
+  "chat": []
+}

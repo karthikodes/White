@@ -1068,7 +1068,7 @@ impl Reader {
     }
     /// A row goes to the table named on the line before. One with the same first cell is replaced, others are added.
     fn row(&mut self, book: &mut Book, here: Option<&str>, cells: &[String]) -> Result<(), String> {
-        let named = self.table.clone().or(here.map(str::to_string));
+        let named = self.table.clone().or(here.map(str::to_string)).map(|t| self.table_in(book, &t).unwrap_or(t));
         let id = match named {
             Some(id) => id,
             None => {
@@ -1239,6 +1239,10 @@ impl Reader {
                 }
             } else if i.is_solid() && !i.text.is_empty() {
                 book.add_words(&i.id, if i.kind == Kind::Table { called(i) } else { &i.text }, i.kind == Kind::Box);
+                // "Where it stands: Ours and theirs" goes by either name.
+                if let Some((section, own)) = called(i).split_once(": ").filter(|_| i.kind == Kind::Table) {
+                    [section, own].iter().for_each(|w| book.add_words(&i.id, w, false));
+                }
             }
         }
         for (number, line) in lines {
@@ -1259,8 +1263,19 @@ impl Reader {
         }
         // As `change` wants it.
         let mut add: Vec<Value> = vec![];
+        let only_tables = self.only_tables(board, &work.again);
         for n in &self.new {
+            if only_tables.values().any(|s| *s == n.id) {
+                continue;
+            }
             let mut f = n.fields.clone();
+            let mut n = n;
+            // It takes the place of the section it was in, and both names.
+            if let Some(s) = only_tables.get(&n.id).and_then(|s| self.new.iter().find(|n| n.id == *s)) {
+                let words = f["text"].as_str().unwrap_or("").to_string();
+                f.insert("text".into(), json!(format!("{}: {words}", s.fields["text"].as_str().unwrap_or(""))));
+                n = s;
+            }
             f.insert("level".into(), json!(n.level));
             let home = n.section.as_ref().map_or("outside".into(), |s| format!("inside {s}"));
             let place: Vec<String> = [home].into_iter().chain(n.place.iter().cloned()).collect();
@@ -1285,6 +1300,65 @@ impl Reader {
             }
         }
         work
+    }
+
+    /// New tables with a name that are alone in a new section with a name: two titles for one thing. By the table's id.
+    fn only_tables(&self, board: &Board, again: &HashSet<String>) -> HashMap<String, String> {
+        let words = |n: &New| n.fields.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+        let kind = |n: &New, k: &str| n.fields.get("kind") == Some(&json!(k));
+        let mut out = HashMap::new();
+        for s in self.new.iter().filter(|n| kind(n, "section") && !words(n).is_empty() && !words(n).contains([':', '\n'])) {
+            let inside: Vec<&New> = self.new.iter().filter(|n| n.section.as_deref() == Some(&s.id)).collect();
+            let old = board.contents(&s.id).iter().any(|i| !again.contains(i));
+            let joined = self.arrows.iter().any(|a| ["from", "to"].iter().any(|e| a.fields.get(*e) == Some(&json!(s.id))));
+            if let ([one], false, false) = (&inside[..], old, joined) {
+                if kind(one, "table") && !words(one).starts_with('\n') && one.place.is_empty() {
+                    out.insert(one.id.clone(), s.id.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The table without a name in a section, if there is one: rows under the name of the section are meant for it.
+    fn table_in(&self, book: &Book, section: &str) -> Option<String> {
+        let mut all = book.all.iter().filter(|(id, (kind, home))| *kind == Kind::Table && home.as_deref() == Some(section) && self.text_of(book, id).starts_with('\n'));
+        all.next().map(|a| a.0.clone()).filter(|_| all.next().is_none())
+    }
+
+    /// `Apples | 3` without the outer strokes, where a table goes on or a section has nothing in it yet.
+    fn as_row(&self, book: &Book, read: &Read) -> Option<Read> {
+        let Line::Items(items, links) = &read.line else { return None };
+        let [m] = &items[..] else { return None };
+        if !links.is_empty() || m.exact || m.under.is_some() || m.details != Details::default() || !m.words.contains(" | ") {
+            return None;
+        }
+        let (at, home) = self.open.iter().rev().find(|(i, _)| *i < read.indent)?;
+        let empty = self.new.iter().any(|n| n.id == home.id()) && !self.new.iter().any(|n| n.section.as_deref() == Some(home.id()));
+        let known = book.by_words.contains_key(&norm(m.words.split(" | ").next().unwrap_or("")));
+        let fits = matches!(home, Open::Section(_)) && (self.table.is_some() || self.table_in(book, home.id()).is_some() || empty && !known);
+        fits.then(|| Read { indent: read.indent.max(at + 1), line: Line::Row(table::cells(&m.words)), notes: vec![] })
+    }
+
+    /// A new table that gets something else beside its rows becomes a section with both.
+    fn split(&mut self, book: &mut Book, id: &str) -> bool {
+        let Some(k) = self.new.iter().position(|n| n.id == id) else { return false };
+        let inner = (1..).map(|k| if k == 1 { "table".to_string() } else { format!("table-{k}") }).find(|i| !book.all.contains_key(i) && book.board.is_none_or(|b| !b.items.contains_key(i))).unwrap();
+        let words = self.text_of(book, id);
+        let (name, rows) = words.split_once('\n').unwrap_or((&words, ""));
+        let mut fields = self.new[k].fields.clone();
+        fields.insert("id".into(), json!(inner));
+        fields.insert("text".into(), json!(format!("\n{rows}")));
+        let n = &mut self.new[k];
+        n.fields.insert("kind".into(), json!("section"));
+        n.fields.insert("text".into(), json!(name));
+        n.fields.shift_remove("style");
+        let level = n.level.clone();
+        self.new.insert(k + 1, New { id: inner.clone(), fields, place: vec![], section: Some(id.into()), level: level.clone(), outside: false });
+        book.all.insert(id.into(), (Kind::Section, book.all[id].1.clone()));
+        book.all.insert(inner.clone(), (Kind::Table, Some(id.into())));
+        book.tree.put(&inner, level);
+        true
     }
 
     fn one(&mut self, book: &mut Book, read: &Read, work: &mut Work, notes: &mut Vec<String>) -> Result<(), String> {
@@ -1319,9 +1393,15 @@ impl Reader {
             }
             _ => {}
         }
+        let row = self.as_row(book, read);
+        let read = row.as_ref().unwrap_or(read);
         let under = self.under.take();
         if let Line::Row(cells) = &read.line {
-            self.last = None;
+            // Under a plain name, deeper than it: that is what the table is called.
+            if let Some((_, id)) = self.last.take().filter(|(indent, _)| *indent < read.indent) {
+                self.seen.clear();
+                self.table = Some(id);
+            }
             // Rows need not be indented, neither under a name nor right under a box they go into.
             self.open.retain(|(indent, o)| (*indent < read.indent || under == Some(*indent)) && !book.removed.iter().any(|r| r == o.id()));
             let here = self.whereabouts();
@@ -1341,7 +1421,12 @@ impl Reader {
             }
         }
         self.open.retain(|(indent, o)| *indent < read.indent && book.all.contains_key(o.id()));
-        let here = self.whereabouts();
+        let mut here = self.whereabouts();
+        if let Some(t) = here.clone().filter(|h| book.all[h].0 == Kind::Table) {
+            if matches!(read.line, Line::Items(..) | Line::Section(_)) && !self.split(book, &t) {
+                here = None;
+            }
+        }
         let here = here.as_deref();
         match &read.line {
             Line::Section(m) => {
@@ -1397,6 +1482,13 @@ impl Reader {
                     return Ok(());
                 }
                 let mut ids = vec![self.mention(book, &mentions[0], here, alone, notes)?];
+                // `Prices [table]`, or the name of one that is there: rows on the next lines are its rows.
+                let table = mentions[0].details.fields.get("kind") == Some(&json!("table")) || book.all[&ids[0]].0 == Kind::Table;
+                if table {
+                    self.seen.clear();
+                    self.table = Some(ids[0].clone());
+                    return Ok(());
+                }
                 if alone && mentions[0].details == Details::default() && self.new.iter().any(|n| n.id == ids[0]) {
                     self.last = Some((read.indent, ids.remove(0)));
                 }

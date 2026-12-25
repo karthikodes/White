@@ -193,7 +193,7 @@ pub fn trash(home: &Home) -> Vec<Value> {
 }
 
 /// How many bytes are in a folder. Links are not followed.
-fn size(folder: &Path) -> u64 {
+pub fn size(folder: &Path) -> u64 {
     let all = std::fs::read_dir(folder).into_iter().flatten().flatten();
     all.filter_map(|e| Some((e.metadata().ok()?, e.path()))).map(|(m, p)| if m.is_dir() { size(&p) } else { m.len() }).sum()
 }
@@ -227,8 +227,22 @@ pub fn free_name(file: &Path) -> PathBuf {
     (1..).map(|k| if k == 1 { file.to_path_buf() } else { file.with_file_name(format!("{stem} {k}.board.json")) }).find(|p| !p.exists() && !store::files_of(p).exists()).unwrap()
 }
 
+/// Whether both names lead to the same file or folder. On most Macs and on Windows "shop" and "Shop" do.
+pub fn is_same(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+        id(a).is_some() && id(a) == id(b)
+    }
+    #[cfg(not(unix))]
+    {
+        b.exists() && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    }
+}
+
 /// Also from one disk to another.
-fn move_over(from: &Path, to: &Path) -> io::Result<()> {
+pub fn move_over(from: &Path, to: &Path) -> io::Result<()> {
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }

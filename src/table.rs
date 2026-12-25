@@ -4,7 +4,7 @@
 //! column is drawn as boxes as long as their numbers. `web/src/table.ts` does the same; a test keeps the two equal.
 
 use crate::look::{Role, font_size, look};
-use crate::model::{Item, Kind, Rect, Size, Style, read_color};
+use crate::model::{Item, Kind, Rect, Style, read_color};
 use crate::rich::{self, Row};
 use serde_json::json;
 
@@ -104,13 +104,7 @@ fn part(item: &Item, row: usize, column: usize, cell: &str) -> Role {
 }
 /// The name of a table is a heading over it.
 fn heading(item: &Item, name: &str) -> Item {
-    let mut p = probe(item, name);
-    p.size = match item.size {
-        Size::S => Size::M,
-        Size::M => Size::L,
-        _ => Size::Xl,
-    };
-    p
+    probe(item, name)
 }
 
 pub fn grid(item: &Item) -> Grid {
@@ -122,7 +116,7 @@ pub fn grid(item: &Item) -> Grid {
     given.iter().for_each(|w| xs.push(xs[xs.len() - 1] + (w / all * item.w * 100.0).round() / 100.0));
     let name = if name.is_empty() { vec![] } else { rich::rows_as(&heading(item, &name), item.w, Role::Heading) };
     let size = font_size(item.kind, item.size);
-    let mut ys = vec![if name.is_empty() { 0.0 } else { ((rich::height(&name) + size * 1.55) * 100.0).round() / 100.0 }];
+    let mut ys = vec![if name.is_empty() { 0.0 } else { crate::look::up(rich::height(&name) + size * 0.9, 12.0) }];
     let least = size * look().line_height;
     // Only a table has a head whose colours count for the whole column.
     let columns: Vec<Option<String>> = rows[0].iter().map(|c| tint(c).1.filter(|c| !bars(item) && c != "hurts")).collect();

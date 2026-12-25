@@ -111,10 +111,13 @@ impl Scan {
 }
 
 /// One plain sentence without markup, or nothing if it is a licence or a heading.
-pub fn tidy(about: &str) -> String {
-    let flat: String = about.split_whitespace().collect::<Vec<_>>().join(" ");
+/// Without tags, and with single spaces.
+pub fn plain(text: &str) -> String {
     let mut tag = false;
-    let flat: String = flat.chars().filter(|c| { let hide = tag || *c == '<'; tag = hide && *c != '>'; !hide }).collect();
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| { let hide = tag || *c == '<'; tag = hide && *c != '>'; !hide }).collect()
+}
+pub fn tidy(about: &str) -> String {
+    let flat = plain(about);
     let flat = flat.trim_matches(|c: char| "#*/\"'`=-!<> ".contains(c));
     let low = flat.to_lowercase();
     let dull = ["copyright", "spdx", "license", "licence", "-*-", "http", "eslint", "vim:", "todo", "[!["];

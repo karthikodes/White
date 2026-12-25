@@ -1,0 +1,32 @@
+{
+  "format": "ai-whiteboard 1",
+  "title": "Shop.board",
+  "items": [
+    {"id": "customer", "kind": "box", "shape": "rounded", "x": 0, "y": 178, "w": 150, "h": 66, "text": "Customer", "color": "ink", "style": "outline", "size": "m", "z": 1, "by": "Claude"},
+    {"id": "storefront", "kind": "box", "shape": "rounded", "x": 240, "y": 178, "w": 150, "h": 66, "text": "Storefront", "color": "ink", "style": "outline", "size": "m", "z": 2, "by": "Claude"},
+    {"id": "backend", "kind": "section", "x": 495, "y": -0.5, "w": 964, "h": 414.5, "text": "Backend", "color": "ink", "style": "fill", "size": "m", "z": 3, "by": "Claude"},
+    {"id": "api", "kind": "box", "shape": "rounded", "x": 523, "y": 178, "w": 150, "h": 66, "text": "API", "color": "ink", "style": "outline", "size": "m", "z": 4, "by": "Claude"},
+    {"id": "queue", "kind": "box", "shape": "rounded", "x": 801, "y": 52, "w": 150, "h": 66, "text": "Order queue", "color": "ink", "style": "outline", "size": "m", "z": 5, "by": "Claude"},
+    {"id": "worker", "kind": "box", "shape": "rounded", "x": 1041, "y": 69, "w": 150, "h": 66, "text": "Worker", "color": "ink", "style": "outline", "size": "m", "z": 6, "by": "Claude"},
+    {"id": "payments", "kind": "box", "shape": "rounded", "x": 1281, "y": 82, "w": 150, "h": 66, "text": "Payments", "color": "ink", "style": "outline", "size": "m", "z": 7, "by": "Claude"},
+    {"id": "orders", "kind": "box", "shape": "cylinder", "x": 801, "y": 162, "w": 150, "h": 90, "text": "Orders", "color": "ink", "style": "outline", "size": "m", "z": 8, "by": "Claude"},
+    {"id": "products", "kind": "box", "shape": "cylinder", "x": 801, "y": 296, "w": 150, "h": 90, "text": "Products", "color": "ink", "style": "outline", "size": "m", "z": 9, "by": "Claude"},
+    {"id": "card", "kind": "box", "shape": "rounded", "x": 1567, "y": 131, "w": 150, "h": 66, "text": "Card provider", "color": "ink", "style": "outline", "size": "m", "z": 10, "by": "Claude"},
+    {"id": "email", "kind": "box", "shape": "rounded", "x": 1567, "y": 21, "w": 150, "h": 66, "text": "Email service", "color": "ink", "style": "outline", "size": "m", "z": 11, "by": "Claude"},
+    {"id": "open", "kind": "section", "x": 0, "y": 484.5, "w": 762, "h": 296.5, "text": "Still open", "color": "ink", "style": "fill", "size": "m", "z": 12, "by": "Claude"},
+    {"id": "slow", "kind": "note", "x": 28, "y": 537, "w": 200, "h": 84, "text": "Checkout is slow at noon", "color": "red", "style": "fill", "size": "m", "meaning": "pain", "z": 13, "by": "Claude"},
+    {"id": "double", "kind": "note", "x": 276, "y": 537, "w": 200, "h": 84, "text": "Double charges on retry", "color": "red", "style": "fill", "size": "m", "meaning": "pain", "z": 14, "by": "Claude"},
+    {"id": "stock", "kind": "note", "x": 28, "y": 669, "w": 200, "h": 84, "text": "Do we need stock per city?", "color": "orange", "style": "fill", "size": "m", "meaning": "question", "z": 15, "by": "Claude"},
+    {"id": "dbs", "kind": "box", "shape": "rounded", "x": 524, "y": 537, "w": 210, "h": 66, "text": "One database or two?", "color": "violet", "style": "outline", "size": "m", "meaning": "decision", "z": 16, "by": "Claude"},
+    {"id": "customer-storefront", "kind": "arrow", "from": "customer", "to": "storefront", "color": "ink", "style": "fill", "size": "m", "z": 17, "by": "Claude"},
+    {"id": "storefront-api", "kind": "arrow", "from": "storefront", "to": "api", "text": "HTTPS", "color": "ink", "style": "fill", "size": "m", "z": 18, "by": "Claude"},
+    {"id": "api-orders", "kind": "arrow", "from": "api", "to": "orders", "color": "ink", "style": "fill", "size": "m", "z": 19, "by": "Claude"},
+    {"id": "api-products", "kind": "arrow", "from": "api", "to": "products", "color": "ink", "style": "fill", "size": "m", "z": 20, "by": "Claude"},
+    {"id": "api-queue", "kind": "arrow", "from": "api", "to": "queue", "text": "new order", "color": "ink", "style": "fill", "size": "m", "z": 21, "by": "Claude"},
+    {"id": "queue-worker", "kind": "arrow", "from": "queue", "to": "worker", "color": "ink", "style": "fill", "size": "m", "z": 22, "by": "Claude"},
+    {"id": "worker-payments", "kind": "arrow", "from": "worker", "to": "payments", "color": "ink", "style": "fill", "size": "m", "z": 23, "by": "Claude"},
+    {"id": "payments-card", "kind": "arrow", "from": "payments", "to": "card", "text": "charge", "color": "ink", "style": "fill", "size": "m", "z": 24, "by": "Claude"},
+    {"id": "worker-email", "kind": "arrow", "from": "worker", "to": "email", "text": "receipt", "color": "ink", "style": "fill", "size": "m", "z": 25, "by": "Claude"}
+  ],
+  "chat": []
+}

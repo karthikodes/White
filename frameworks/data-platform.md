@@ -3,6 +3,7 @@ name: Data platform in layers
 kind: data
 use: Explain or plan a data platform from the sources to the people who use the data
 words: data platform, lakehouse, databricks, snowflake, fabric, medallion, bronze silver gold, data lake, data warehouse, data architecture, data pipeline, etl, data flow, unity catalog, raw data, cleaned data, layers, raw to report, analytics platform, reporting platform, ingestion, warehouse, dashboards from many sources
+rows: Sources, Bronze, Silver, Gold, Used by | Who may see what, Kept running, Words | Start with
 source: White, from common practice. Seen: https://docs.databricks.com/aws/en/lakehouse/medallion
 licence: MIT
 ---

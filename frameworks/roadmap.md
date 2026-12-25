@@ -3,6 +3,7 @@ name: Roadmap (now, next, later)
 kind: plan
 use: Show where a product or team is going without promising dates nobody can keep
 words: roadmap, now next later, priorities, product plan, quarter plan, what comes first, direction, strategy plan, plan for the year, initiatives, stages without dates, no deadlines, what comes later, vision, themes, coming months
+rows: Where we are going | Now, Next, Later | Not doing, What could change this
 source: White, from common practice. Seen: https://www.gov.uk/service-manual/agile-delivery/developing-a-roadmap (OGL 3.0)
 licence: MIT
 ---

@@ -470,8 +470,36 @@ fn table(out: &mut String, item: &Item, r: &Rect, paint: &Paint) {
     }
 }
 
-fn thing(out: &mut String, item: &Item, paint: &Paint, files: &Path) {
+/// A closed box with something in it: two thin edges below, before the box itself.
+fn more_behind(out: &mut String, item: &Item, r: &Rect, paint: &Paint) {
+    let round = matches!(item.shape, Shape::Ellipse | Shape::Diamond);
+    for (k, much) in [(1.0, 0.8), (2.0, 0.45)] {
+        let (less, y) = (if round { r.w * 0.3 } else { 12.0 + k * 7.0 }, r.bottom() + k * 4.5);
+        let color = if paint.drawn { &paint.text } else { &paint.line };
+        let _ = write!(out, "<path d=\"M{} {} H{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.2\" stroke-opacity=\"{much}\"/>", n(r.x + less), n(y), n(r.right() - less));
+    }
+}
+/// And how many parts that is, on its lower edge.
+fn door(out: &mut String, item: &Item, r: &Rect, (all, open): (usize, usize), paint: &Paint) {
+    let words = all.to_string();
+    let w = 27.0 + 7.5 * words.len() as f64;
+    let middle = matches!(item.shape, Shape::Ellipse | Shape::Diamond) || r.w < w + 40.0;
+    let (x, y) = (if middle { r.x + (r.w - w) / 2.0 } else { r.right() - w - 14.0 }, r.bottom() - 8.0);
+    let (back, face) = (if paint.dark { "#262B3D" } else { "#FFFFFF" }, paint.face_at(Font::Plain, Role::Name, false));
+    let _ = write!(out, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"22\" rx=\"11\" fill=\"{back}\" stroke=\"{}\" stroke-width=\"{}\"/>", n(x), n(y), n(w), if paint.drawn { &paint.text } else { &paint.line }, if paint.drawn { 1.6 } else { 1.1 });
+    let _ = write!(out, "<text x=\"{}\" y=\"{}\" {} font-size=\"{}\" fill=\"{}\">{words}</text>", n(x + 9.0), n(y + 15.4), family(face.0), n(12.5 * face.1), paint.text);
+    icon_path(out, "M9.5 6l6 6-6 6", x + w - 11.5, y + 11.0, 12.0, &paint.text);
+    if open > 0 {
+        let _ = write!(out, "<circle cx=\"{}\" cy=\"{}\" r=\"3.6\" fill=\"{}\"/>", n(x + w - 2.0), n(y + 2.0), paint.lit());
+    }
+}
+
+fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Path) {
     let r = item.rect();
+    let inner = board.inner.get(&item.id);
+    if inner.is_some() && item.style != Style::Bare && item.kind != Kind::Text {
+        more_behind(out, item, &r, paint);
+    }
     let _ = write!(out, "<g{}>", if item.done == Some(true) { " opacity=\"0.6\"" } else { "" });
     let words_in = if item.color == "ink" { paint.text.clone() } else { paint.words(&item.color) };
     match item.kind {
@@ -489,8 +517,18 @@ fn thing(out: &mut String, item: &Item, paint: &Paint, files: &Path) {
                 let fill = if f.fill.is_empty() { "none" } else { &f.fill };
                 let _ = write!(out, "<path d=\"{d}\" fill=\"{fill}\" stroke=\"{color}\" stroke-width=\"{}\"{dash}/>", f.width);
             }
+            if board.walls.contains(&item.id) {
+                // A box that stands open has its name inside, at the top left.
+                let name = Item { text: item.text.split('\n').next().unwrap_or("").into(), size: Size::M, ..item.clone() };
+                let color = if item.color == "ink" { &paint.text } else { &words_in };
+                if let Some(row) = rich::rows(&name, r.w - 52.0).first() {
+                    write_row(out, &name, row, (r.x + 26.0, r.y + 13.0, r.w - 52.0), false, Inks { first: color, second: color, plate: true }, paint);
+                }
+                out.push_str("</g>");
+                return;
+            }
             let size = font_size(item.kind, item.size);
-            let color = if item.color == "ink" { paint.label.clone() } else { words_in };
+            let color = if item.color == "ink" { paint.text.clone() } else { words_in };
             for row in rich::rows(item, (r.w - 8.0).max(60.0)) {
                 write_row(out, item, &row, (r.x + 4.0, r.y - over(item) + row.y, r.w.max(60.0 + size)), false, Inks { first: &color, second: &color, plate: true }, paint);
             }
@@ -527,6 +565,9 @@ fn thing(out: &mut String, item: &Item, paint: &Paint, files: &Path) {
         Kind::Arrow | Kind::Legend => {}
     }
     out.push_str("</g>");
+    if let Some(&n) = inner {
+        door(out, item, &r, n, paint);
+    }
     let (x, y) = badge_at(item);
     let size = if item.kind == Kind::Text { 26.0 } else { 32.0 };
     // Several stand beside each other, those of a section to the left of the corner.
@@ -812,9 +853,12 @@ pub fn svg_on(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, fil
     let explain = legends(board);
     let area = area.unwrap_or_else(|| {
         let mut all = board.bounds().unwrap_or(Rect::new(0.0, 0.0, 400.0, 240.0));
-        for r in routes.values() {
+        for (id, r) in &routes {
             for p in &r.points {
                 all = all.union(&Rect::new(p.0, p.1, 0.0, 0.0));
+            }
+            if let Some(l) = board.get(id).and_then(look::label) {
+                all = all.union(&Rect::new(r.label.0 - l.w / 2.0, r.label.1 - l.h / 2.0, l.w, l.h));
             }
         }
         for l in &explain {
@@ -836,7 +880,7 @@ pub fn svg_on(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, fil
     let mut sections: Vec<&Item> = board.solids().filter(|i| i.kind == Kind::Section && i.rect().touches(&near)).collect();
     sections.sort_by(|a, b| (b.w * b.h).total_cmp(&(a.w * a.h)).then_with(|| a.id.cmp(&b.id)));
     for s in sections {
-        thing(&mut out, s, paint, files);
+        thing(&mut out, s, board, paint, files);
     }
     for i in board.in_order() {
         match i.kind {
@@ -846,7 +890,7 @@ pub fn svg_on(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, fil
                     arrow(&mut out, i, r, paint);
                 }
             }
-            _ if i.rect().touches(&near) => thing(&mut out, i, paint, files),
+            _ if i.rect().touches(&near) => thing(&mut out, i, board, paint, files),
             _ => {}
         }
     }
