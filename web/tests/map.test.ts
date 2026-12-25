@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright-core";
 import { type AgentHands, browser, newFile, open, overHttp, type Running, start, stopAll } from "./kit.ts";
+import { fileURLToPath } from "node:url";
 
-const project = new URL("../../", import.meta.url).pathname;
+const project = fileURLToPath(new URL("../../", import.meta.url));
 let b: Browser, board: Running, page: Page, agent: AgentHands;
 before(async () => {
   [b, board] = await Promise.all([browser(), start(undefined, 5700 + Math.floor(Math.random() * 400))]);

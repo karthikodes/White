@@ -224,14 +224,18 @@ header > * { pointer-events: auto; }
 #pop p { margin: 0 6px 8px; color: var(--soft); line-height: 1.4; }
 #pop p b { color: var(--text); }
 #pop p.small { margin: 9px 10px 2px; font-size: 13px; overflow-wrap: anywhere; }
-.way { padding-top: 11px; }
+.way { width: min(368px, calc(100vw - 44px)); padding-top: 11px; }
 /* Export: a small picture of what one gets. Behind one without a ground, one sees that nothing is there. */
-.shot { display: grid; place-items: center; width: min(360px, calc(100vw - 52px)); height: 200px; margin: 2px 4px 0; border-radius: 14px; background: var(--hover); overflow: hidden; }
+.shot { display: grid; grid-template: 100% / 100%; place-items: center; width: min(360px, calc(100vw - 52px)); height: 200px; margin: 2px 4px 0; border-radius: 14px; background: var(--hover); overflow: hidden; }
 .shot img { max-width: calc(100% - 20px); max-height: calc(100% - 20px); border-radius: 6px; box-shadow: 0 6px 18px -9px rgb(0 0 0 / .5), 0 0 0 1px var(--faint); transition: opacity .15s; }
 .shot img:not([src]) { visibility: hidden; }
 .shot.waits img { opacity: .5; }
 .shot.bare img { box-shadow: 0 0 0 1px var(--faint); background: repeating-conic-gradient(var(--faint) 0 25%, transparent 0 50%) 0 0 / 14px 14px; }
+.holds { box-sizing: border-box; width: min(360px, calc(100vw - 52px)); height: 200px; margin: 2px 4px 0; padding: 11px 16px; border-radius: 14px; background: var(--hover); overflow: hidden; }
+#pop .holds p { margin: 0; padding: 0; line-height: 19.5px; font-size: 13.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#pop .holds p:is(:first-child, .rest) { color: var(--soft); font-size: 12.5px; }
 .way .ways { margin-bottom: 6px; }
+#pop .way .ways button { flex: 1 1 auto; min-width: 0; }
 #pop .foot.wide .yes { flex: 1; justify-content: center; margin: 6px 0 0; height: 40px; }
 .way .ways[role="group"]:has(> :only-child) { display: none; }
 #pop .copy { display: flex; gap: 8px; align-items: stretch; margin: 0 6px 14px; }
@@ -371,7 +375,7 @@ body:has(#trial:not([hidden])) #dock { visibility: hidden; }
 #doing .turn { flex: none; touch-action: none; color: var(--me); font-weight: 500; padding: 2px 5px; }
 
 #lines { display: flex; flex-direction: column; gap: 7px; max-height: min(40vh, 380px); overflow: auto; padding: 13px 16px; border-radius: var(--corner); background: var(--panel); border: var(--rim) solid var(--edge); box-shadow: var(--lift); user-select: text; -webkit-user-select: text; overscroll-behavior: contain; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); animation: rise .2s ease-out; }
-/* `translate` and not `transform`: that one centres some of the bars, and they would start half their width to the right. */
+/* Not `transform`: that would take the place of the one that centres what slides in. */
 @keyframes rise { from { opacity: 0; translate: 0 6px; } }
 #lines p { margin: 0; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
 #lines b { margin-right: 7px; }
@@ -511,3 +515,12 @@ body:has(#trial:not([hidden])) #dock { visibility: hidden; }
 .empties [role="alert"] { margin: 8px 10px 0 !important; color: var(--text) !important; font-weight: 500; }
 .empties .choices { margin: 10px 10px 6px; }
 .empties .bad, .empties .bad:hover { background: var(--coral); color: #fff; }
+
+/* A window of its own on a Mac: its three buttons stand at the top left, and the strip at the top holds it. */
+#strip { position: fixed; inset: 0 0 auto; height: 16px; z-index: 4; }
+.shell:not(.full) body > header { left: 92px; }
+.shell:not(.full) #tabs { left: 134px; }
+.shell:not(.full) #wall header { padding-left: 100px; }
+.full #strip { display: none; }
+/* It asks for no permission, so nobody can talk to it here. */
+.shell #mic { display: none; }

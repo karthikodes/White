@@ -526,7 +526,7 @@ pub fn map(folder: &Path, deeper: Option<&str>) -> Result<Picture, String> {
 /// of that one part, all of it goes in there.
 pub fn levels(folder: &Path, deeper: Option<&str>, level: usize, within: Option<&str>) -> Result<Picture, String> {
     let began = Instant::now();
-    let folder = folder.canonicalize().map_err(|_| format!("There is no folder {}", folder.display()))?;
+    let folder = crate::home::true_name(folder).map_err(|_| format!("There is no folder {}", folder.display()))?;
     if !folder.is_dir() {
         return Err(format!("{} is a file. Give the folder of a project.", folder.display()));
     }

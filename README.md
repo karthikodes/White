@@ -25,7 +25,7 @@ cargo build --release
 target/release/white
 ```
 
-White opens in your browser. Draw, and it is saved.
+White opens in your browser. Draw, and it is saved. On a Mac, `target/release/white app` makes White.app: the same program with a window and an icon of its own.
 
 ## Bring your AI
 
@@ -69,7 +69,7 @@ The board answers in the same lines, so an AI reads a board as easily as it draw
 - **A whole project from one sentence:** tell your AI *map this project on the whiteboard*. White knows what such a map needs: what it does, how it works, where it stands, what is open. It also tells your AI which notes are the newest, so the numbers are too.
 - **Thirty more forms like that:** a statement of work, a decision record, a risk check. The board tells you what is still missing.
 - **Drop anything on it:** PDF pages, pictures, tables from CSV, notes from text. Any other file becomes a card that opens it.
-- **Take it out again:** PNG up to 16,000 pixels, PDF with text you can select, SVG.
+- **Take it out again:** PowerPoint with real shapes and arrows that stay attached, Word, Excel, PDF, SVG, PNG up to 16,000 pixels, Markdown and Mermaid.
 - **Your code as a picture:** `white map ~/code/my-project` draws which files use which. No AI needed.
 - **Talk to it:** hold a button and speak. The words are made on your computer by whisper.cpp.
 - **Many boards:** press G for all projects as pictures, tabs for the pages of one, search over everything, earlier versions and a trash.
@@ -83,8 +83,8 @@ More in the [guide](GUIDE.md).
 - On very big boards arrows between sections still cross.
 - Going into a box with two fingers is tested with simulated fingers only, not on a real phone.
 - Your own notes with your own code in them.
-- A Mac app. For now it opens in the browser, or in its own window with `white --app`.
-- Windows and Linux: it should build there, but nobody has tried.
+- The Mac app is not signed, so make it on the Mac that uses it. Talking works in the browser only.
+- Windows and Linux: every change is built and tested there by machines, on Windows without the tests that click through the page. Nobody has used it there by hand yet.
 
 Ideas and bugs are welcome as [issues](https://github.com/karthikodes/White/issues).
 

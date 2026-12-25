@@ -9,6 +9,7 @@ import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type Page, chromium } from "playwright-core";
+import { fileURLToPath } from "node:url";
 
 /** Everything a test started, so that it is stopped even when the test fails half way. */
 const started: (() => unknown)[] = [];
@@ -33,7 +34,7 @@ export async function stopAll(): Promise<void> {
   if (wrong.length) throw new Error(`${wrong.length} things went wrong beside the tests, the first: ${wrong[0]}`);
 }
 
-const root = new URL("../../", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../../", import.meta.url));
 const called = readFileSync(`${root}Cargo.toml`, "utf8").match(/^name = "(.+)"/m)![1];
 /** WHITE_PROGRAM (or PROGRAM) names another build, such as the debug one, which reads the page from disk. */
 export const program = process.env.WHITE_PROGRAM ?? process.env.PROGRAM ?? [`${root}target/release/${called}`, `${root}target/debug/${called}`].find(existsSync)!;
@@ -175,11 +176,20 @@ export async function run(words: string[], lines: string[] = [], wait = 0, env =
 }
 
 /** The browser Playwright already keeps on this computer. Nothing is downloaded, and no personal profile is used. */
+/** The newest headless browser that Playwright keeps on this computer. */
+function headless(): string | undefined {
+  const usual = { darwin: "Library/Caches", win32: "AppData/Local" }[process.platform as string] ?? ".cache";
+  let at = process.env.PLAYWRIGHT_BROWSERS_PATH || join(homedir(), usual, "ms-playwright");
+  for (const start of ["chromium_headless_shell-", "chrome-headless-shell-"]) {
+    const found = existsSync(at) ? readdirSync(at).filter((f) => f.startsWith(start)).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).pop() : undefined;
+    if (!found) return;
+    at = join(at, found);
+  }
+  return join(at, process.platform === "win32" ? "chrome-headless-shell.exe" : "chrome-headless-shell");
+}
 export async function browser(args: string[] = []): Promise<Browser> {
-  const cache = join(homedir(), "Library/Caches/ms-playwright");
-  const folder = existsSync(cache) ? readdirSync(cache).filter((f) => f.startsWith("chromium_headless_shell")).sort().pop() : undefined;
-  const path = process.env.CHROME ?? (folder && join(cache, folder, "chrome-headless-shell-mac-arm64/chrome-headless-shell"));
-  if (!path || !existsSync(path)) throw new Error("No headless browser found. Set CHROME to one.");
+  const path = process.env.CHROME ?? headless();
+  if (!path || !existsSync(path)) throw new Error("No headless browser found. `npx playwright-core install --only-shell chromium` gets one, or set CHROME to one.");
   const b = await chromium.launch({ executablePath: path, args });
   started.push(() => b.close());
   return b;

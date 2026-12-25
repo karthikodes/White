@@ -611,9 +611,53 @@ async fn export_png(Page(hub): Page, Query(q): Query<HashMap<String, String>>) -
     }
 }
 
-/// What the Export window asks for: `kind` png, pdf or svg, `ids` for some items only, `all` for every page of the project,
+/// A page as a document wants it: everything on it, also what is closed now. `ids` for some things only, and what is in them.
+fn whole(hub: &Hub, ask: &Value) -> crate::office::Page {
+    let (title, board) = {
+        let s = hub.state();
+        (s.title.clone(), s.board.clone())
+    };
+    let mut p = crate::office::Page { from: ask["inside"].as_str().filter(|b| board.get(b).is_some()).map(str::to_string), title, board, files: hub.files() };
+    if let Some(from) = p.from.as_deref().and_then(|f| p.board.get(f)) {
+        p.title = crate::office::called(from);
+    }
+    if let Some(ids) = ask["ids"].as_array() {
+        let mut keep: std::collections::HashSet<String> = ids.iter().filter_map(Value::as_str).map(str::to_string).collect();
+        keep.extend(keep.clone().iter().flat_map(|i| p.board.deep(i)));
+        keep.extend(p.from.clone());
+        p.board.items.retain(|id, i| keep.contains(id) || i.kind == crate::model::Kind::Arrow && [&i.from, &i.to].into_iter().all(|e| e.as_ref().is_some_and(|e| keep.contains(e))));
+    }
+    p
+}
+async fn document(house: Arc<House>, hub: Arc<Hub>, ask: Value) -> Response {
+    let mut pages = vec![whole(&hub, &ask)];
+    if ask["all"] == json!(true) {
+        let none = json!({});
+        pages = house.pages_of(&hub).iter().filter_map(|id| house.page(id).ok()).map(|h| whole(&h, &none)).filter(|p| p.board.solids().next().is_some()).collect();
+    }
+    let title = if let [one] = pages.as_slice() { one.title.clone() } else { house.project_of(&hub).name() };
+    let kind = ask["kind"].as_str().unwrap_or("").to_string();
+    let Some((end, what)) = crate::office::KINDS.iter().find(|k| k.0 == kind) else { return refused("There is no such document.".into()) };
+    // Only what will be in it, to look at before one saves it.
+    if ask["contents"] == json!(true) {
+        return match tokio::task::spawn_blocking(move || crate::office::contents(&kind, &pages, &title)).await {
+            Ok(list) => axum::Json(list).into_response(),
+            Err(_) => refused("Could not read the board.".into()),
+        };
+    }
+    match tokio::task::spawn_blocking(move || crate::office::make(&kind, &pages, &title)).await {
+        Ok(Ok(bytes)) => download(&hub, what, end, bytes),
+        Ok(Err(e)) => refused(e),
+        Err(_) => refused("Could not write the document.".into()),
+    }
+}
+
+/// What the Export window asks for: `kind` png, pdf or svg, or one of the documents (docx, xlsx, pptx, md, mmd), `ids` for some items only, `all` for every page of the project,
 /// `inside`, `level` and `open` for the level somebody is on and the boxes that are open for them, `sharp` for how many points one of ours becomes, `most` for a small preview, `ground` false for nothing behind it.
 async fn export(State(house): State<Arc<House>>, Page(hub): Page, axum::Json(ask): axum::Json<Value>) -> Response {
+    if crate::office::KINDS.iter().any(|k| ask["kind"] == k.0) {
+        return document(house, hub, ask).await;
+    }
     // The title in a statement of its own: in one with the rest, its page would still be held when it is asked for again.
     let title = |h: &Hub| -> String { h.state().title.clone() };
     let seen = |h: &Hub| {

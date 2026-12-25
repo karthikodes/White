@@ -1,8 +1,10 @@
 // Taking the board out: a sharp picture, a PDF with words in it, or a copy to paste, in two clicks.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { inflateSync } from "node:zlib";
+import { inflateRawSync, inflateSync } from "node:zlib";
 import type { Browser, Page } from "playwright-core";
 import { browser, enter, open, pause, run, type Running, spot, start, stopAll } from "./kit.ts";
 
@@ -135,4 +137,87 @@ test("an empty board has nothing to take out, and says so", async () => {
   await q.click("#pop .yes");
   await q.getByText("There is nothing on the board yet.").waitFor();
   await q.close();
+});
+
+/** The parts of an Office file, by name. */
+const unzip = (file: Buffer) => {
+  const out = new Map<string, string>(), end = file.length - 22;
+  for (let k = 0, at = file.readUInt32LE(end + 16); k < file.readUInt16LE(end + 10); k++) {
+    const long = file.readUInt16LE(at + 28), from = file.readUInt32LE(at + 42), name = file.toString("utf8", at + 46, at + 46 + long);
+    const body = file.subarray(from + 30 + long, from + 30 + long + file.readUInt32LE(at + 20));
+    out.set(name, (file.readUInt16LE(at + 10) === 8 ? inflateRawSync(body) : body).toString("utf8"));
+    at += 46 + long;
+  }
+  return out;
+};
+
+test("a document says beforehand what will be in it, and then holds the words", async () => {
+  await p.click("#export");
+  await way("Word");
+  await p.locator("#pop .holds").getByText("Shop", { exact: true }).waitFor();
+  const [name, word] = await save(), text = unzip(word).get("word/document.xml")!;
+  assert.match(name, /\.docx$/);
+  for (const w of ["Cart", "one click", "Warehouse", "Caf\u00e9 \u5317\u4eac \ud83d\ude80"]) assert.ok(text.includes(w), w);
+  assert.ok(word.length < 600_000, `${word.length}`);
+  await p.click("#export");
+  // The next time it is chosen already.
+  assert.equal(await p.locator('#pop .ways button:text-is("Word")').getAttribute("aria-pressed"), "true");
+  await way("Excel");
+  await p.locator("#pop .holds").getByText(/^Arrows \(2 rows\)$/).waitFor();
+  const [, excel] = await save();
+  assert.match(unzip(excel).get("xl/worksheets/sheet2.xml")!, /Cart.*Pay.*in a moment/);
+});
+
+test("slides for all pages of a project, with arrows that hang on their boxes", async () => {
+  await p.click("#export");
+  await way("PowerPoint");
+  await p.locator("#pop .ways button", { hasText: /^All \d pages$/ }).click();
+  await p.locator("#pop .holds").getByText(/^\d slides$/).waitFor();
+  const parts = unzip((await save())[1]), slides = [...parts].filter(([n]) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).map(([, t]) => t);
+  assert.ok(slides.length >= 2 && slides.some((t) => t.includes("On the second page")));
+  const first = slides.find((t) => t.includes("Warehouse"))!, ids = new Set([...first.matchAll(/<p:cNvPr id="(\d+)"/g)].map((m) => m[1]));
+  const ends = [...first.matchAll(/<a:(?:st|end)Cxn id="(\d+)"/g)].map((m) => m[1]);
+  assert.ok(ends.length >= 2 && ends.every((e) => ids.has(e)), ends.join());
+  await p.click("#export");
+  await way("This page");
+  await p.keyboard.press("Escape");
+});
+
+test("Mermaid comes back in as the same boxes", async () => {
+  await p.click("#export");
+  await way("Copy");
+  await way("Mermaid");
+  await p.click("#pop .yes");
+  await p.getByText("Copied as Mermaid").waitFor();
+  const chart = await p.evaluate(() => navigator.clipboard.readText());
+  assert.match(chart, /^flowchart LR\n/);
+  assert.match(chart, /-->\|"in a moment"\|/);
+  const other = await start(), q = await open(b, other.address);
+  await q.evaluate((text) => { const d = new DataTransfer(); d.setData("text/plain", text); document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true })); }, chart);
+  await q.waitForFunction(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.text.startsWith("Warehouse")));
+  const words = await q.evaluate(() => [...(window as any).whiteboard.items.values()].map((i: any) => i.text.split("\n")[0]));
+  for (const w of ["Shop", "Cart", "Pay", "Warehouse"]) assert.equal(words.filter((x: string) => x === w).length, 1, words.join("|"));
+  await p.click("#export");
+  await way("A picture");
+  await way("PNG");
+  await p.keyboard.press("Escape");
+});
+
+test("the command line writes files beside the board, never over one that is there, or where one says", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "white-out-"))), go = (...args: string[]) => run(["export", s.file, ...args], [], 0, s.env, dir), beside = join(s.file, "..");
+  // Whoever calls it stands somewhere else, and finds the file by its full path.
+  assert.equal((await go("--to", "docx")).out, `${join(beside, "web-shop.docx")}\n`);
+  assert.equal((await go("--to", "docx")).out, `${join(beside, "web-shop 2.docx")}\n`);
+  assert.equal((await go("--out", join(dir, "talk.PPTX"))).code, 0);
+  assert.ok(unzip(readFileSync(join(dir, "talk.PPTX"))).has("ppt/slides/slide1.xml"));
+  assert.equal((await go("--to", "md")).code, 0);
+  assert.match(readFileSync(join(beside, "web-shop.md"), "utf8"), /^# .*\n[^]*Cart: one click|Cart/);
+  assert.equal((await go("--to", "pdf")).code, 0);
+  assert.equal(readFileSync(join(beside, "web-shop.pdf")).subarray(0, 5).toString(), "%PDF-");
+  const none = await go();
+  assert.ok(none.code !== 0 && /As what\?/.test(none.out));
+  const odd = await go("--to", "xls");
+  assert.ok(odd.code !== 0 && /There is no export to xls\. There are docx/.test(odd.out), odd.out);
+  assert.deepEqual(readdirSync(dir), ["talk.PPTX"]);
+  assert.deepEqual(readdirSync(beside).filter((n) => /\.(docx|md|pdf)$/.test(n)).sort(), ["web-shop 2.docx", "web-shop.docx", "web-shop.md", "web-shop.pdf"]);
 });

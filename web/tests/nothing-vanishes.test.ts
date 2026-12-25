@@ -89,7 +89,7 @@ test("a forgotten tab brings nothing onto another board that has its address now
   await click(p, "mine");
   await first.stop();
   await p.waitForFunction(() => !(window as any).whiteboard.app.linked);
-  await p.keyboard.press("Meta+d");
+  await p.keyboard.press("ControlOrMeta+d");
   // Another person's White, or another project's, starts at the same address. The same browser even gets its key.
   const second = await start(undefined, port);
   await run(["draw", second.file], ["Theirs"]);
@@ -97,7 +97,7 @@ test("a forgotten tab brings nothing onto another board that has its address now
   await enter(q, second.address);
   await q.waitForFunction(() => (window as any).whiteboard.app.linked);
   await p.waitForFunction(() => (window as any).whiteboard.app.why === "gone");
-  await p.keyboard.press("Meta+z");
+  await p.keyboard.press("ControlOrMeta+z");
   await pause(300);
   assert.equal(await inFile(second.file), "# Web shop\nTheirs\n");
   assert.deepEqual(await words(p), ["Mine", "Mine"]);

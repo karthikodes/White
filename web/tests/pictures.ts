@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { type AgentHands, browser, open, overHttp, pause, spot, start, stopAll } from "./kit.ts";
+import { fileURLToPath } from "node:url";
 
-const docs = new URL("../../docs/", import.meta.url).pathname;
+const docs = fileURLToPath(new URL("../../docs/", import.meta.url));
 
 const DELIVERY = `# Same-day delivery
 // Drawing how an order travels

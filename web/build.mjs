@@ -1,9 +1,9 @@
 // Builds the page into assets/page, from where the program serves it.
 import { build } from "esbuild";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
-const out = new URL("../assets/page/", import.meta.url).pathname;
-const src = new URL("./src/", import.meta.url).pathname;
+const [out, src] = ["../assets/page/", "./src/"].map((f) => fileURLToPath(new URL(f, import.meta.url)));
 await build({
   entryPoints: [`${src}main.ts`],
   bundle: true,

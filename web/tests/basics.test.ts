@@ -57,7 +57,7 @@ for (const [look, w, h] of [["day", 1280, 800], ["night", 1280, 800], ["notebook
       await p.keyboard.type("First idea");
       await p.keyboard.press("Escape");
       await p.waitForFunction(() => (window as any).whiteboard.items.size === 1);
-      await p.keyboard.press("Meta+a");
+      await p.keyboard.press("ControlOrMeta+a");
       await p.keyboard.press("Backspace");
     });
     await does("a box by its button, click and write, exactly where it was clicked", async () => {
@@ -109,29 +109,29 @@ for (const [look, w, h] of [["day", 1280, 800], ["night", 1280, 800], ["notebook
     });
     await does("copy beside it, delete, undo, redo", async () => {
       const size = async () => (await all(p)).length, n = await size();
-      await p.keyboard.press("Meta+d");
+      await p.keyboard.press("ControlOrMeta+d");
       assert.equal(await size(), n + 1);
       await p.keyboard.press("Delete");
       assert.equal(await size(), n);
-      await p.keyboard.press("Meta+z");
+      await p.keyboard.press("ControlOrMeta+z");
       await pause(80);
       assert.equal(await size(), n + 1);
-      await p.keyboard.press("Meta+Shift+z");
+      await p.keyboard.press("ControlOrMeta+Shift+z");
       await pause(80);
       assert.equal(await size(), n);
     });
     await does("pasted copies lie to the side, each a step further", async () => {
       const m = await at("First");
       await p.mouse.click(m.x, m.y);
-      await p.keyboard.press("Meta+c");
-      await p.keyboard.press("Meta+v");
-      await p.keyboard.press("Meta+v");
+      await p.keyboard.press("ControlOrMeta+c");
+      await p.keyboard.press("ControlOrMeta+v");
+      await p.keyboard.press("ControlOrMeta+v");
       await pause(150);
       const places = (await all(p)).filter((i) => i.text === "First").map((i) => [i.x, i.y].join());
       assert.equal(places.length, 3);
       assert.equal(new Set(places).size, 3, places.join(" "));
-      await p.keyboard.press("Meta+z");
-      await p.keyboard.press("Meta+z");
+      await p.keyboard.press("ControlOrMeta+z");
+      await p.keyboard.press("ControlOrMeta+z");
       await pause(80);
     });
     await does("words from elsewhere come into free room", async () => {
@@ -139,7 +139,7 @@ for (const [look, w, h] of [["day", 1280, 800], ["night", 1280, 800], ["notebook
       const before = await all(p), m = await at("First");
       await p.evaluate(() => navigator.clipboard.writeText("Milk\nBread\nCoffee"));
       await p.mouse.move(m.x, m.y);
-      await p.keyboard.press("Meta+v");
+      await p.keyboard.press("ControlOrMeta+v");
       await p.waitForFunction((n) => (window as any).whiteboard.items.size > n, before.length);
       await pause(100);
       assert.deepEqual(overlaps(await all(p)), []);
@@ -171,9 +171,9 @@ for (const [look, w, h] of [["day", 1280, 800], ["night", 1280, 800], ["notebook
     await does("zoom with the wheel, and back to everything", async () => {
       const zoom = () => p.evaluate(() => (window as any).whiteboard.view.zoom), z = await zoom();
       await p.mouse.move(w / 2, h / 2);
-      await p.keyboard.down("Meta");
+      await p.keyboard.down("ControlOrMeta");
       await p.mouse.wheel(0, -300);
-      await p.keyboard.up("Meta");
+      await p.keyboard.up("ControlOrMeta");
       await pause(300);
       assert.ok((await zoom()) > z);
       await p.keyboard.press("1");

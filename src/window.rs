@@ -91,12 +91,16 @@ mod tests {
     #[test]
     fn a_window_of_its_own_where_there_is_a_browser_for_it() {
         let app = format!("--app={HERE}");
-        assert_eq!(first("macos", &["/Applications/Google Chrome.app", "/Applications/Microsoft Edge.app"], &[]), ["open", "-na", "Google Chrome", "--args", &app]);
-        assert_eq!(first("macos", &["/Users/k/Applications/Brave Browser.app"], &[("HOME", "/Users/k")]), ["open", "-na", "Brave Browser", "--args", &app]);
-        assert_eq!(first("macos", &[], &[]), ["open", HERE]);
         let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
         assert_eq!(first("windows", &[edge], &[("ProgramFiles", r"C:\Program Files"), ("ProgramFiles(x86)", r"C:\Program Files (x86)")]), [edge, &app]);
         assert_eq!(first("windows", &[], &[]), ["rundll32", "url.dll,FileProtocolHandler", HERE]);
+        // The paths of a Mac and of Linux are put together with a stroke that Windows writes the other way round.
+        if cfg!(windows) {
+            return;
+        }
+        assert_eq!(first("macos", &["/Applications/Google Chrome.app", "/Applications/Microsoft Edge.app"], &[]), ["open", "-na", "Google Chrome", "--args", &app]);
+        assert_eq!(first("macos", &["/Users/k/Applications/Brave Browser.app"], &[("HOME", "/Users/k")]), ["open", "-na", "Brave Browser", "--args", &app]);
+        assert_eq!(first("macos", &[], &[]), ["open", HERE]);
         assert_eq!(first("linux", &["/usr/bin/chromium"], &[("PATH", "/bin:/usr/bin")]), ["/usr/bin/chromium", &app]);
         assert_eq!(first("linux", &[], &[]), ["xdg-open", HERE]);
         assert_eq!(first("linux", &["/opt/mine"], &[("BROWSER", "/opt/mine")]), ["/opt/mine", &app]);

@@ -4,6 +4,8 @@
 mod agent;
 mod arrange;
 mod ask;
+#[cfg(target_os = "macos")]
+mod bundle;
 mod chalk;
 mod check;
 mod connect;
@@ -23,6 +25,7 @@ mod look;
 mod map;
 mod merge;
 mod model;
+mod office;
 mod order;
 mod name;
 mod page;
@@ -33,6 +36,8 @@ mod paste;
 mod pdf;
 mod rich;
 mod route;
+#[cfg(target_os = "macos")]
+mod shell;
 mod start;
 mod store;
 #[cfg(test)]
@@ -47,6 +52,8 @@ mod unfold_tests;
 mod voice;
 mod web;
 mod window;
+#[cfg(windows)]
+mod windows;
 mod words;
 
 use name::{LANGUAGE, NAME, PROGRAM};
@@ -67,6 +74,7 @@ fn help() -> String {
   {PROGRAM}                 open the board you had last, or a new one
   {PROGRAM} <file>          open one board file, or start a new one there
   {PROGRAM} <folder>        the boards about this folder. --here keeps them in the folder, for everybody who has it
+  {PROGRAM} app [folder]    on a Mac: make {NAME}.app there, a small app for the Dock that is this same program
   {PROGRAM} stop            save and stop. It also stops by itself half an hour after the last tab is closed
 
 For agents and scripts:
@@ -74,6 +82,9 @@ For agents and scripts:
   {PROGRAM} mcp             what an agent program starts, once for all boards (MCP over stdin and stdout)
   {PROGRAM} draw [file]     draw the lines of {LANGUAGE} that come in, as they come in
   {PROGRAM} look [file]     print the board in {LANGUAGE}
+  {PROGRAM} export <file or folder> --to docx    a Word document. Also xlsx, pptx, md, mmd (Mermaid), pdf, png and svg.
+                        A folder gives all boards of the project in one file. It is written beside the board, or with
+                        --out <file> where you say
   {PROGRAM} map <folder>    print a picture of a codebase in 10 to 20 boxes. --deeper <part> opens one of them
   {PROGRAM} frameworks      standard forms to fill in: contract, decision, architecture and more. --help says how
 
@@ -101,10 +112,15 @@ enum Do {
     Mcp,
     Draw,
     Look,
+    /// A board or a project as a document or a picture, into a file.
+    Export,
     Stop,
     Connect,
     /// The running White itself. Started by the others.
     Serve,
+    /// On a Mac: a window of its own, and the app that opens it.
+    Window,
+    App,
 }
 
 struct Asked {
@@ -120,12 +136,15 @@ struct Asked {
     called: Option<String>,
     /// For `look` and `draw`: the same words as in the tools.
     look: Vec<(&'static str, String)>,
+    /// For `export`: as what, and into which file.
+    to: Option<String>,
+    out: Option<PathBuf>,
     /// Passed on to the running White when it is started.
     more: Vec<String>,
 }
 
 fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, String> {
-    let mut asked = Asked { what: Do::Open, file: None, port: None, app: false, show: true, here: false, wait: None, project: None, called: None, look: vec![], more: vec![] };
+    let mut asked = Asked { what: Do::Open, file: None, port: None, app: false, show: true, here: false, wait: None, project: None, called: None, look: vec![], to: None, out: None, more: vec![] };
     let mut words = vec![];
     while let Some(a) = args.next() {
         let mut next = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
@@ -147,6 +166,8 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
             "--wait" => asked.wait = Some(next("seconds")?.parse().map_err(|_| "--wait needs a number of seconds")?),
             "--project" => asked.project = Some(next("a name or a folder")?),
             "--ask" => asked.called = Some(next("a page")?),
+            "--to" => asked.to = Some(next("docx, xlsx, pptx, md, mmd, pdf, png or svg")?),
+            "--out" => asked.out = Some(next("a file")?.into()),
             "--page" => asked.look.push(("page", next("a name")?)),
             "--new" => asked.look.push(("new", "true".into())),
             "--as" => asked.look.push(("as", next("a name")?)),
@@ -165,8 +186,11 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
         Some("connect") => Do::Connect,
         Some("draw") => Do::Draw,
         Some("look") => Do::Look,
+        Some("export") => Do::Export,
         Some("stop") => Do::Stop,
         Some("serve") => Do::Serve,
+        Some("window") if cfg!(target_os = "macos") => Do::Window,
+        Some("app") if cfg!(target_os = "macos") => Do::App,
         _ => Do::Open,
     };
     if what != Do::Open {
@@ -186,7 +210,7 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
 /// The full path of a folder or a board file, also for a file that does not exist yet.
 fn full_path(file: &Path) -> Result<PathBuf, String> {
     if file.is_dir() {
-        return file.canonicalize().map_err(|e| e.to_string());
+        return home::true_name(file).map_err(|e| e.to_string());
     }
     // `plan` finds plan.board.json, and plan.json from before that ending was used.
     let named = |end: &str| {
@@ -196,11 +220,11 @@ fn full_path(file: &Path) -> Result<PathBuf, String> {
     };
     let short = file.extension().is_none();
     let known = [file.to_path_buf()].into_iter().chain(short.then(|| [named(".board.json"), named(".json")]).into_iter().flatten());
-    if let Some(p) = known.into_iter().find_map(|f| f.canonicalize().ok().filter(|p| p.is_file())) {
+    if let Some(p) = known.into_iter().find_map(|f| home::true_name(&f).ok().filter(|p| p.is_file())) {
         return Ok(p);
     }
     let folder = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let folder = folder.canonicalize().map_err(|_| format!("There is no folder {}", folder.display()))?;
+    let folder = home::true_name(folder).map_err(|_| format!("There is no folder {}", folder.display()))?;
     let mut name = file.file_name().ok_or("That is not a file name")?.to_os_string();
     if short {
         name.push(".board.json");
@@ -218,8 +242,14 @@ async fn stop_asked() {
             tokio::select! { _ = int.recv() => return, _ = term.recv() => return, _ = hang.recv() => {} }
         }
     }
-    #[cfg(not(unix))]
-    let _ = tokio::signal::ctrl_c().await;
+    // The window it runs in is closed, or the computer goes off.
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows::{ctrl_c, ctrl_close, ctrl_shutdown};
+        if let (Ok(mut c), Ok(mut close), Ok(mut off)) = (ctrl_c(), ctrl_close(), ctrl_shutdown()) {
+            tokio::select! { _ = c.recv() => {}, _ = close.recv() => {}, _ = off.recv() => {} }
+        }
+    }
 }
 
 async fn listen(asked: Option<u16>, before: Option<u16>) -> Result<TcpListener, String> {
@@ -284,6 +314,58 @@ async fn serve(home: home::Home, port: Option<u16>) -> Result<(), String> {
     if troubles.is_empty() { Ok(()) } else { Err(troubles.join("\n")) }
 }
 
+/// Opens the board that is asked for in the running White, or in one that starts for it. Gives its address, the key that
+/// works once, and what to say about it.
+async fn opened(home: &home::Home, asked: &Asked, file: Option<&Path>) -> Result<(String, String, String), String> {
+    let r = door::reach(home, asked.port, &asked.more).await?;
+    let answer = |r: Result<Vec<u8>, door::Lost>| match r {
+        Ok(a) => Ok(String::from_utf8_lossy(&a).into_owned()),
+        Err(door::Lost::No(why)) => Err(why),
+        Err(_) => Err(format!("{NAME} does not answer.")),
+    };
+    let ask = json!({ "path": file.map(|f| f.display().to_string()), "here": asked.here });
+    let opened: Value = serde_json::from_str(&answer(door::ask(&r, "POST", "/open", Some(&ask)).await)?).map_err(|e| e.to_string())?;
+    let ticket = answer(door::ask(&r, "POST", "/ticket", None).await)?;
+    let address = format!("http://127.0.0.1:{}/p/{}", r.port, opened["page"].as_str().unwrap_or(""));
+    Ok((address, ticket, format!("{}, kept in {}", opened["title"].as_str().unwrap_or(""), opened["file"].as_str().unwrap_or(""))))
+}
+
+/// A window of its own on a Mac. It never comes back from this: the window belongs to the main thread until it closes.
+#[cfg(target_os = "macos")]
+fn in_window(asked: Asked, runtime: tokio::runtime::Runtime) -> Result<(), String> {
+    let home = home::Home::find()?;
+    let file = asked.file.as_deref().map(full_path).transpose()?;
+    let at = home.clone();
+    shell::show(&home, move || runtime.block_on(opened(&at, &asked, file.as_deref())).map(|(address, ticket, _)| format!("{address}#t={ticket}")))
+}
+#[cfg(not(target_os = "macos"))]
+fn in_window(_: Asked, _: tokio::runtime::Runtime) -> Result<(), String> {
+    Err("Only on a Mac.".into())
+}
+
+/// The same from a terminal, which gets its prompt back.
+fn window_beside() -> Result<(), String> {
+    let words: Vec<String> = std::env::args().skip(1).filter(|a| a != "--app").collect();
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut c = std::process::Command::new(me);
+    c.arg("window").args(words).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    c.spawn().map(|_| ()).map_err(|e| format!("The window did not open: {e}"))
+}
+
+fn make_app(folder: Option<PathBuf>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let folder = folder.unwrap_or_else(|| ".".into()).canonicalize().map_err(|e| format!("There is no such folder: {e}"))?;
+        let app = bundle::make(&folder, &std::env::current_exe().map_err(|e| e.to_string())?)?;
+        println!("{} is made. Drag it into the Dock or into Applications, or throw it away: nothing else belongs to it.", app.display());
+        return Ok(());
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err(format!("There is only a Mac app, and not for this folder {folder:?}. `{PROGRAM} --app` opens a window here."))
+}
+
 async fn run(asked: Asked) -> Result<(), String> {
     let home = home::Home::find()?;
     let file = asked.file.as_deref().map(full_path).transpose()?;
@@ -300,6 +382,9 @@ async fn run(asked: Asked) -> Result<(), String> {
     };
     match asked.what {
         Do::Serve => serve(home, asked.port).await,
+        Do::App => make_app(asked.file),
+        // It has taken another way, in `main`.
+        Do::Window => Ok(()),
         Do::Connect => connect::connect().await,
         Do::Mcp => {
             let start = house::Start { folder, project: asked.project, file };
@@ -349,17 +434,42 @@ async fn run(asked: Asked) -> Result<(), String> {
             println!("{}", answer(door::ask(&r, "GET", &format!("/look?{}", &words()[1..]), None).await)?);
             Ok(())
         }
+        Do::Export => {
+            let file = file.ok_or("Which board? Give its file, or the folder of a project.")?;
+            if !file.exists() {
+                return Err(format!("There is no board {}", file.display()));
+            }
+            // What the file is called says what it is, unless it is said.
+            let named = asked.out.as_deref().and_then(|o| o.extension()).and_then(|e| e.to_str()).map(str::to_lowercase);
+            let kind = asked.to.or(named).ok_or("As what? Say --to docx, xlsx, pptx, md, mmd, pdf, png or svg.")?.to_lowercase();
+            let r = door::reach(&home, asked.port, &asked.more).await?;
+            let opened: Value = serde_json::from_str(&answer(door::ask(&r, "POST", "/open", Some(&json!({ "path": file.display().to_string() }))).await)?).map_err(|e| e.to_string())?;
+            let ask = json!({ "kind": kind, "all": file.is_dir(), "sharp": 4 });
+            if !["pdf", "png", "svg"].contains(&kind.as_str()) && !office::KINDS.iter().any(|k| k.0 == kind) {
+                return Err(format!("There is no export to {kind}. There are docx, xlsx, pptx, md, mmd, pdf, png and svg."));
+            }
+            let bytes = door::ask(&r, "POST", &format!("/export?page={}", opened["page"].as_str().unwrap_or("")), Some(&ask)).await.map_err(|e| answer(Err(e)).unwrap_err())?;
+            let to = asked.out.unwrap_or_else(|| {
+                // Beside the board, where one looks for it, and never over something that is there already.
+                let stem = if file.is_dir() { file.file_name().and_then(|n| n.to_str()).unwrap_or("project").to_string() } else { store::stem(&file) };
+                let folder = if file.is_dir() { file.as_path() } else { file.parent().unwrap_or(Path::new("")) };
+                (1..).map(|k| folder.join(if k == 1 { format!("{stem}.{kind}") } else { format!("{stem} {k}.{kind}") })).find(|p| !p.exists()).unwrap()
+            });
+            std::fs::write(&to, bytes).map_err(|e| format!("Cannot write {}: {e}", to.display()))?;
+            println!("{}", std::path::absolute(&to).unwrap_or(to).display());
+            Ok(())
+        }
         Do::Draw => {
             let r = door::reach(&home, asked.port, &asked.more).await?;
             door::pour(&r, &format!("/lines?{}", &words()[1..])).await
         }
         Do::Open => {
-            let r = door::reach(&home, asked.port, &asked.more).await?;
-            let ask = json!({ "path": file.as_ref().map(|f| f.display().to_string()), "here": asked.here });
-            let opened: Value = serde_json::from_str(&answer(door::ask(&r, "POST", "/open", Some(&ask)).await)?).map_err(|e| e.to_string())?;
-            let ticket = answer(door::ask(&r, "POST", "/ticket", None).await)?;
-            let address = format!("http://127.0.0.1:{}/p/{}", r.port, opened["page"].as_str().unwrap_or(""));
-            println!("{}, kept in {}", opened["title"].as_str().unwrap_or(""), opened["file"].as_str().unwrap_or(""));
+            // A browser that somebody chose on purpose comes first, as before.
+            if asked.app && asked.show && cfg!(target_os = "macos") && !std::env::var_os("BROWSER").is_some_and(|b| Path::new(&b).exists()) {
+                return window_beside();
+            }
+            let (address, ticket, about) = opened(&home, &asked, file.as_deref()).await?;
+            println!("{about}");
             if asked.show {
                 let there = window::open(&format!("{address}#t={ticket}"), asked.app);
                 println!("{address}");
@@ -372,10 +482,19 @@ async fn run(asked: Asked) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    windows::keep_our_output_to_ourselves();
     if let Some(done) = map::command().or_else(frame::command) {
         return done;
     }
-    let asked = match read_args(std::env::args().skip(1)) {
+    #[allow(unused_mut)]
+    let mut words: Vec<String> = std::env::args().skip(1).collect();
+    // White.app starts without a word, and has no terminal to say anything in.
+    #[cfg(target_os = "macos")]
+    if words.is_empty() && bundle::is_app() {
+        words.push("window".into());
+    }
+    let asked = match read_args(words.into_iter()) {
         Ok(Some(a)) => a,
         Ok(None) => {
             println!("{}", help());
@@ -387,6 +506,13 @@ fn main() -> ExitCode {
         }
     };
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+    if asked.what == Do::Window {
+        if let Err(e) = in_window(asked, runtime) {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
     let result = runtime.block_on(run(asked));
     // Reading stdin cannot be interrupted, so do not wait for it.
     runtime.shutdown_background();

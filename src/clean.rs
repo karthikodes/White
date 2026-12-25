@@ -93,6 +93,7 @@ mod tests {
         again.set_modified(later - FRESH / 2).unwrap();
         assert_eq!(spare(&files, &known, later), []);
         again.set_modified(SystemTime::now()).unwrap();
+        // Not on Windows: making a link needs special rights there.
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("/etc/hosts", files.join("link-00000004.pdf")).unwrap();

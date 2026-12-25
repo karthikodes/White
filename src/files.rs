@@ -1,6 +1,7 @@
 //! Files that lie beside a board: kept once each, read for their pages and words, and opened with what this computer
 //! has for them. `plan-3f2a9c11.pdf#3` in an item means the third page of that file.
 
+use crate::home::true_name;
 use crate::name::NAME;
 use crate::store::short_hash;
 use hayro::hayro_interpret::font::{Glyph, GlyphRun};
@@ -104,7 +105,7 @@ pub fn again(files: &Path, src: &str) -> Option<Kept> {
 fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let temp = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
-    std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path))
+    std::fs::write(&temp, bytes).and_then(|()| crate::home::swap(&temp, path))
 }
 
 fn slug(name: &str) -> String {
@@ -162,8 +163,8 @@ pub fn is_pdf(src: &str) -> bool {
 /// folder: a board from somebody else could have one that points anywhere.
 pub fn inside(files: &Path, src: &str) -> Option<PathBuf> {
     let name = at(src).0;
-    let real = files.join(name).canonicalize().ok().filter(|_| crate::model::is_file_name(name))?;
-    (real.is_file() && real.parent() == Some(files.canonicalize().ok()?.as_path())).then_some(real)
+    let real = true_name(&files.join(name)).ok().filter(|_| crate::model::is_file_name(name))?;
+    (real.is_file() && real.parent() == Some(true_name(files).ok()?.as_path())).then_some(real)
 }
 fn read(files: &Path, src: &str) -> Option<Vec<u8>> {
     std::fs::read(inside(files, src)?).ok()
@@ -304,7 +305,7 @@ impl Letters {
         lines.into_iter().map(read).filter(|l| !l.is_empty()).collect()
     }
 }
-fn is_from_right(c: char) -> bool {
+pub fn is_from_right(c: char) -> bool {
     matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}')
 }
 /// A line of Hebrew or Arabic as it stands on the paper, in the order in which one reads it. Names and numbers in
@@ -419,6 +420,7 @@ pub mod tests {
         assert!(d.read_dir().unwrap().flatten().any(|f| f.file_name().to_string_lossy().starts_with("Budget-2027-")));
     }
 
+    /// Not on Windows: making a link needs special rights there.
     #[cfg(unix)]
     #[test]
     fn nothing_outside_the_folder_is_read_copied_or_opened() {

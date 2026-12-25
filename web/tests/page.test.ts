@@ -15,7 +15,7 @@ after(stopAll);
 beforeEach(async () => {
   await p?.context().close();
   p = await open(b, s.address);
-  await p.keyboard.press("Meta+a");
+  await p.keyboard.press("ControlOrMeta+a");
   await p.keyboard.press("Backspace");
   await p.waitForFunction(() => (window as any).whiteboard.items.size === 0);
   await p.keyboard.press("0");
@@ -55,7 +55,7 @@ test("a box grows with its words and can be reworded, coloured, reshaped and mar
   const small = await item(p, id);
   const at = await spot(p, id);
   await p.mouse.dblclick(at.x, at.y);
-  await p.keyboard.press("Meta+a");
+  await p.keyboard.press("ControlOrMeta+a");
   await p.keyboard.type("Payments, refunds, chargebacks and everything the bank wants to know about them");
   await p.keyboard.press("Escape");
   const big = await item(p, id);
@@ -82,12 +82,12 @@ test("typing is one undo step, and a drag is one undo step", async () => {
   await p.keyboard.press("Escape");
   await drag(at.x - 60, at.y - 20, at.x + 200, at.y + 90, 20);
   assert.notEqual((await item(p, id)).x, before.x);
-  await p.keyboard.press("Meta+z");
+  await p.keyboard.press("ControlOrMeta+z");
   await p.waitForFunction(([id, x]) => (window as any).whiteboard.items.get(id).x === x, [id, before.x] as const);
   assert.equal((await item(p, id)).text, "First and some more words");
-  await p.keyboard.press("Meta+z");
+  await p.keyboard.press("ControlOrMeta+z");
   await p.waitForFunction((id) => (window as any).whiteboard.items.get(id).text === "First", id);
-  await p.keyboard.press("Meta+Shift+z");
+  await p.keyboard.press("ControlOrMeta+Shift+z");
   await p.waitForFunction((id) => (window as any).whiteboard.items.get(id).text !== "First", id);
 });
 
@@ -124,22 +124,22 @@ test("a section carries what is in it, and resizing keeps to its corner", async 
   await p.keyboard.press("Escape");
   const inside = await box(500, 400, "Inside"), out = await box(1100, 400, "Outside");
   const [i0, o0] = [await item(p, inside), await item(p, out)];
-  await p.keyboard.down("Meta");
+  await p.keyboard.down("ControlOrMeta");
   // By its name, which stands above the line.
   const name = await p.evaluate((i) => { const v = (window as any).whiteboard.view; return [(i.x - v.x) * v.zoom + 24, (i.y - v.y) * v.zoom - 12]; }, section) as [number, number];
   await p.mouse.move(...name);
-  await p.keyboard.up("Meta");
+  await p.keyboard.up("ControlOrMeta");
   await p.mouse.down();
-  await p.keyboard.down("Meta");
+  await p.keyboard.down("ControlOrMeta");
   await p.mouse.move(name[0] + 40, name[1] + 60, { steps: 6 });
   await p.mouse.up();
-  await p.keyboard.up("Meta");
+  await p.keyboard.up("ControlOrMeta");
   const [i1, o1, s1] = [await item(p, inside), await item(p, out), await item(p, section.id)];
   assert.deepEqual([i1.x - i0.x, i1.y - i0.y, o1.x - o0.x, s1.x - section.x], [40, 60, 0, 40]);
-  await p.keyboard.down("Meta");
+  await p.keyboard.down("ControlOrMeta");
   const corner = await p.evaluate((i) => { const v = (window as any).whiteboard.view; return [(i.x + i.w - v.x) * v.zoom + 4, (i.y + i.h - v.y) * v.zoom + 4]; }, s1) as [number, number];
   await drag(...corner, corner[0] + 100, corner[1] + 40);
-  await p.keyboard.up("Meta");
+  await p.keyboard.up("ControlOrMeta");
   const s2 = await item(p, section.id);
   assert.deepEqual([s2.x, s2.y, s2.w, s2.h], [s1.x, s1.y, 604, 400]);
 });
@@ -161,11 +161,11 @@ test("select with a frame, duplicate, copy, paste, nudge and delete", async () =
   await box(700, 300, "B");
   await drag(250, 200, 900, 420);
   assert.equal((await chosen()).length, 2);
-  await p.keyboard.press("Meta+d");
+  await p.keyboard.press("ControlOrMeta+d");
   assert.equal((await all()).length, 4);
   await p.mouse.move(700, 600);
-  await p.keyboard.press("Meta+c");
-  await p.keyboard.press("Meta+v");
+  await p.keyboard.press("ControlOrMeta+c");
+  await p.keyboard.press("ControlOrMeta+v");
   assert.equal((await all()).length, 6);
   const [first] = await chosen();
   const before = await item(p, first);

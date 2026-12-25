@@ -133,6 +133,11 @@ fn end(child: &mut Child) {
     if let Some(pid) = child.id() {
         let _ = std::process::Command::new("/bin/kill").args(["-TERM", "--", &format!("-{pid}")]).stderr(Stdio::null()).status();
     }
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        // `claude.cmd` is only a door to the program behind it, and that one would go on.
+        let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
     let _ = child.start_kill();
 }
 

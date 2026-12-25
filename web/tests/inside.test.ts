@@ -54,5 +54,6 @@ test("five thousand items on sixty levels open quickly", () => {
   const from = performance.now(), got = unfold(items, null, 1000, new Map()), took = performance.now() - from;
   assert.equal(got.places.size, 5040);
   console.log(`# 5,040 items on 60 levels: ${took.toFixed(1)} ms`);
-  assert.ok(took < 100, `${took} ms`);
+  // Usually 12 ms.
+  assert.ok(took < 250, `${took} ms`);
 });

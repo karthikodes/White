@@ -57,7 +57,7 @@ test("somebody says what a colour means, agents read it, and it is in the pictur
   assert.ok(Math.abs(Number(svg.match(/<text x="([\d.-]+)"[^>]*>Works today</)![1]) - at[0] - 25) < 0.1);
   // It takes no room and cannot be chosen by accident.
   await p.locator("#board").focus();
-  await p.keyboard.press("Meta+a");
+  await p.keyboard.press("ControlOrMeta+a");
   assert.equal(await p.evaluate(() => (window as any).whiteboard.selection.has("legend")), false);
   await p.keyboard.press("Backspace");
   await p.waitForFunction(() => !document.querySelector<HTMLElement>("#empty")!.hidden);

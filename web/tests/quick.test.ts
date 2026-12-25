@@ -62,7 +62,7 @@ test("Tab grows the next item, Enter one beside it, and typing never waits", asy
   await p.keyboard.press("Escape");
   await until(7);
   assert.deepEqual(await selected(), [track.id]);
-  await p.keyboard.press("Meta+z");
+  await p.keyboard.press("ControlOrMeta+z");
   await until(5);
 });
 
@@ -79,16 +79,16 @@ test("a Mermaid chart, our own lines and a list become items where the pointer i
   await until(5);
   assert.equal((await selected()).length, 5);
   assert.equal((await byText("Paid?")).shape, "diamond");
-  await p.keyboard.press("Meta+z");
+  await p.keyboard.press("ControlOrMeta+z");
   await until(0);
   await clip("Backend:\n  API <-> Cache\n! Slow");
   await until(5);
   assert.equal((await all()).find((i) => i.kind === "arrow").heads, "both");
-  await p.keyboard.press("Meta+z");
+  await p.keyboard.press("ControlOrMeta+z");
   await until(0);
   await clip("- Fruit\n  - Apple\n  - Pear");
   await until(5);
-  await p.keyboard.press("Meta+z");
+  await p.keyboard.press("ControlOrMeta+z");
   await until(0);
   await clip("Just a thought: call Ana at 10:30.");
   await until(1);
@@ -147,7 +147,7 @@ test("one key finds an item by its words or does something by its name, also amo
   await claude.call("draw", { lines: lines.join("\n") });
   await until(1000);
   await pause(300);
-  await p.keyboard.press("Meta+k");
+  await p.keyboard.press("ControlOrMeta+k");
   await p.keyboard.type("password");
   assert.equal(await p.locator("#found li").first().textContent(), "Nobody knows the passwordpain");
   await p.keyboard.press("Enter");
@@ -162,7 +162,7 @@ test("one key finds an item by its words or does something by its name, also amo
   });
   console.log(`      1,000 items: one search takes ${took.toFixed(2)} ms`);
   assert.ok(took < 8, `${took}`);
-  await p.keyboard.press("Meta+k");
+  await p.keyboard.press("ControlOrMeta+k");
   await p.keyboard.type("new note");
   await p.keyboard.press("Enter");
   assert.equal(await p.locator('[data-tool="note"]').getAttribute("aria-pressed"), "true");
@@ -174,7 +174,7 @@ test("tidying is shown first, and put back or kept as one step", async () => {
   await pause(900);
   const old = await all();
   const places = (l: any[]) => l.map((i) => [i.id, i.x, i.y]);
-  await p.keyboard.press("Meta+k");
+  await p.keyboard.press("ControlOrMeta+k");
   await p.keyboard.type("tidy the board");
   await p.keyboard.press("Enter");
   await p.locator("#trial").waitFor();
@@ -185,7 +185,7 @@ test("tidying is shown first, and put back or kept as one step", async () => {
   assert.match(before!, /A \[at 0,0/);
   await p.getByRole("button", { name: "Put back" }).click();
   assert.deepEqual(places(await all()), places(old));
-  await p.keyboard.press("Meta+a");
+  await p.keyboard.press("ControlOrMeta+a");
   await p.getByRole("button", { name: "Tidy", exact: true }).click();
   await p.getByRole("button", { name: "Columns" }).click();
   await p.locator('#trial [aria-pressed="true"]', { hasText: "Columns" }).waitFor();
@@ -196,7 +196,7 @@ test("tidying is shown first, and put back or kept as one step", async () => {
   assert.equal((await byText("C")).x, 3000);
   await pause(100);
   assert.notEqual(await saved(), before);
-  await p.keyboard.press("Meta+z");
+  await p.keyboard.press("ControlOrMeta+z");
   await p.waitForFunction(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.text === "B" && i.x === 700));
 });
 

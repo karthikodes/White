@@ -264,7 +264,7 @@ test("where both changed the same words, the board's stay and the other version 
   writeFileSync(s.file, JSON.stringify(file));
   const at = await spot(p, "price");
   await p.mouse.dblclick(at.x, at.y);
-  await p.keyboard.press("Meta+a");
+  await p.keyboard.press("ControlOrMeta+a");
   await p.keyboard.type("Price 20");
   await p.keyboard.press("Escape");
   s.child.kill("SIGCONT");
@@ -468,7 +468,7 @@ test("the trash gives a board back, and an earlier version can be looked at and 
   await p.getByRole("button", { name: "Go back to this" }).click();
   await has(p, "First");
   await p.locator("#board").focus();
-  await p.keyboard.press("Meta+z");
+  await p.keyboard.press("ControlOrMeta+z");
   await has(p, "Second");
   assert.deepEqual(await words(p), ["Second"]);
   await list(p);
@@ -498,7 +498,7 @@ test("what somebody did can still be undone after a restart", async () => {
   const q = await p.context().newPage();
   await enter(q, s.address);
   await linked(q);
-  await q.keyboard.press("Meta+z");
+  await q.keyboard.press("ControlOrMeta+z");
   await q.waitForFunction(() => (window as any).whiteboard.items.size === 1);
   assert.deepEqual(await words(q), ["One"]);
 });

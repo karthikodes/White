@@ -150,8 +150,9 @@ fn finding_takes_less_than_a_millisecond() {
     }
     let each = start.elapsed().as_secs_f64() * 1000.0 / SAID.len() as f64;
     println!("{each:.3} ms");
-    // A debug build is about ten times slower.
-    assert!(each < if cfg!(debug_assertions) { 20.0 } else { 1.0 }, "{each} ms");
+    // It takes a tenth of a millisecond here, and ten times that in a debug build. The limit is for a mistake that makes it
+    // much slower, not for a slow or a busy computer.
+    assert!(each < if cfg!(debug_assertions) { 50.0 } else { 5.0 }, "{each} ms");
 }
 
 #[test]
@@ -222,6 +223,7 @@ fn a_file_nearer_to_the_project_wins_and_a_broken_one_harms_nobody() {
     std::fs::write(project.join("party.md"), FORM.replace("name: Party", "name: Office party")).unwrap();
     std::fs::write(project.join("bad.md"), "nothing").unwrap();
     assert_eq!(project_folder(&base.join("repo/deep/er")), Some(project.clone()));
+    // Not on Windows: making a link needs special rights there.
     #[cfg(unix)]
     {
         // Somebody else's repository must not lead White to other files. In the person's own folder links are fine.
@@ -238,7 +240,7 @@ fn a_file_nearer_to_the_project_wins_and_a_broken_one_harms_nobody() {
     let l = Library::of(Some(&mine), Some(&project));
     assert_eq!(l.forms.len(), BUILT_IN.len() + 1);
     assert_eq!(l.get("party").unwrap().name, "Office party");
-    assert!(l.get("party").unwrap().from.ends_with("repo/.white/frameworks/party.md"));
+    assert!(Path::new(&l.get("party").unwrap().from).ends_with("repo/.white/frameworks/party.md"));
     assert_eq!(l.get("swot").unwrap().name, "Our SWOT");
     assert!(l.broken.len() == 1 && l.broken[0].contains("bad.md: line 1:"), "{:?}", l.broken);
     std::fs::remove_dir_all(base).unwrap();

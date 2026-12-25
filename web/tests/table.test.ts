@@ -64,7 +64,7 @@ test("pick a size, write from cell to cell with Tab and Enter, and grow it with 
   await p.keyboard.press("Escape");
   assert.match((await claude.call("look")).text, /\| Apples \\\| red \| 3 \| {2}\|\n[^]*\| Kiwis \| {2}\| {2}\|/);
   // All of it is undone in steps.
-  await p.keyboard.press("Meta+z");
+  await p.keyboard.press("ControlOrMeta+z");
   await words("\nFruit | Price | Shop\nApples \\| red | 3 | \nPears |  | \nPlums<br>- [x] sweet |  | ");
 });
 
@@ -111,7 +111,7 @@ test("an arrow hangs on a row, follows when rows come and when its words change,
   await claude.call("draw", { lines: "Prices:\n  | Plums | 6 |" });
   await p.mouse.click(1100, 620);
   await p.mouse.dblclick(at.x - at.w / 2 + 20, at.y + at.h / 2 - 12);
-  await p.keyboard.press("Meta+a");
+  await p.keyboard.press("ControlOrMeta+a");
   await p.keyboard.type("Williams pears");
   await p.keyboard.press("Escape");
   await p.waitForFunction(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.to_row === "Williams pears"));

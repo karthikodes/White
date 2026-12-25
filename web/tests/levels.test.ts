@@ -96,9 +96,9 @@ test("zooming goes in and out by itself, and the picture does not jump", async (
   await p.mouse.move(x, y);
   let was = await plan(), inside = false;
   for (let k = 0; k < 60; k++) {
-    await p.keyboard.down("Meta");
+    await p.keyboard.down("ControlOrMeta");
     await p.mouse.wheel(0, k < 30 ? -30 : 30);
-    await p.keyboard.up("Meta");
+    await p.keyboard.up("ControlOrMeta");
     await pause(20);
     const now = await plan(), grown = now[2] / was[2];
     assert.ok(Math.abs(Math.log(grown)) < 0.4, `${k}: ${grown}`);
@@ -168,7 +168,7 @@ test("what is written, dropped and drawn in a box stays in it, for everybody", a
   await p.waitForFunction(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.text === "Customer"));
   assert.deepEqual(await where(p), []);
   assert.match((await q.locator("#notes p").allInnerTexts()).join(), /Deleted, with the 5 things inside/);
-  await q.keyboard.press("Meta+z");
+  await q.keyboard.press("ControlOrMeta+z");
   await q.waitForFunction(() => [...(window as any).whiteboard.all.values()].some((i: any) => i.text === "Van"));
   // One comes back to where one was.
   await twice(p, "Shop");
@@ -264,7 +264,7 @@ test("things go into a box and out of it: by hand, by button, as one step to und
   // A copy has everything inside, too, and it is its own.
   const n = Object.keys(await p.evaluate(() => Object.fromEntries((window as any).whiteboard.all))).length;
   await p.mouse.click(...await at(p, "Shop"));
-  await p.keyboard.press("Meta+d");
+  await p.keyboard.press("ControlOrMeta+d");
   await pause(300);
   const all = await p.evaluate(() => [...(window as any).whiteboard.all.values()].map((i: any) => ({ ...i }))), shops = all.filter((i) => i.text.startsWith("Shop"));
   assert.equal(shops.length, 2);
@@ -278,7 +278,7 @@ test("things go into a box and out of it: by hand, by button, as one step to und
 
 test("what lies deep inside is found, shown, and exported as one sees it", async () => {
   const s = await board(), p = await open(b, s.address);
-  await p.keyboard.press("Meta+k");
+  await p.keyboard.press("ControlOrMeta+k");
   await p.keyboard.type("Payment");
   await p.keyboard.press("Enter");
   await rest(p);

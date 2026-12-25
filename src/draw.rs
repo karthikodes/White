@@ -48,10 +48,10 @@ fn radius(kind: Kind, shape: Shape, h: f64, paint: &Paint) -> f64 {
     }
 }
 /// The corner of a note that is folded over.
-const FOLD: f64 = 15.0;
+pub const FOLD: f64 = 15.0;
 
 /// The outline of an item, pulled in by `inset`.
-fn outline(kind: Kind, shape: Shape, r: &Rect, inset: f64, paint: &Paint) -> String {
+pub fn outline(kind: Kind, shape: Shape, r: &Rect, inset: f64, paint: &Paint) -> String {
     let q = r.grow(-inset);
     let (x, y, w, h) = (q.x, q.y, q.w.max(1.0), q.h.max(1.0));
     let rounded = |radius: f64| {
@@ -307,7 +307,7 @@ fn small(out: &mut String, text: &str, x: f64, y: f64, size: f64, role: Role, co
 }
 
 /// The signs in the round badges of an item: whether it is done, what it means, its own icon.
-fn signs(item: &Item) -> Vec<&'static str> {
+pub fn signs(item: &Item) -> Vec<&'static str> {
     let mut all = vec![];
     match (item.done, item.meaning) {
         (Some(true), _) => all.push(look().done.as_str()),
@@ -321,7 +321,7 @@ fn signs(item: &Item) -> Vec<&'static str> {
     }
     all
 }
-fn badge_at(item: &Item) -> Point {
+pub fn badge_at(item: &Item) -> Point {
     let r = item.rect();
     match (item.kind, item.shape) {
         (Kind::Box, Shape::Ellipse) => (r.x + r.w * 0.13, r.y + r.h * 0.13),
@@ -664,7 +664,7 @@ pub fn pen_width(size: Size) -> f64 {
     }
 }
 
-fn pen_path(item: &Item) -> String {
+pub fn pen_path(item: &Item) -> String {
     let p = &item.points;
     let most = |k: usize| p.iter().skip(k).step_by(2).copied().fold(1.0, f64::max);
     let (sx, sy) = (item.w / most(0), item.h / most(1));

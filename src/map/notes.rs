@@ -269,6 +269,9 @@ fn gist(text: &str, spots: &[(usize, String)]) -> String {
 
 /// "25 Dec 2026", where this computer is.
 pub fn day(when: u64) -> String {
+    #[cfg(windows)]
+    static OFFSET: std::sync::LazyLock<i64> = std::sync::LazyLock::new(crate::windows::ahead_of_utc);
+    #[cfg(not(windows))]
     static OFFSET: std::sync::LazyLock<i64> = std::sync::LazyLock::new(|| {
         let out = Command::new("/bin/date").arg("+%z").stdin(Stdio::null()).stderr(Stdio::null()).output().ok();
         let z = out.and_then(|o| String::from_utf8(o.stdout).ok()?.trim().parse::<i64>().ok()).unwrap_or(0);

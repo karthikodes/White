@@ -70,13 +70,41 @@ impl Home {
 /// The one true name of a path, also if its end does not exist yet. A folder can be reached by several names, and
 /// two pages for one file would fight over it.
 pub fn real(path: &Path) -> PathBuf {
-    if let Ok(p) = path.canonicalize() {
+    if let Ok(p) = true_name(path) {
         return p;
     }
     match (path.parent(), path.file_name()) {
         (Some(up), Some(name)) if !up.as_os_str().is_empty() => real(up).join(name),
         _ => path.to_path_buf(),
     }
+}
+
+/// The full name of something that is there, without links. Use this and not `canonicalize`: on Windows that puts `\\?\`
+/// before the name, which nobody wants to read and most programs there cannot open.
+pub fn true_name(path: &Path) -> io::Result<PathBuf> {
+    let full = path.canonicalize()?;
+    Ok(if cfg!(windows) { full.to_str().and_then(as_people_write_it).map(PathBuf::from).unwrap_or(full) } else { full })
+}
+/// `C:\boards` of `\\?\C:\boards`. `None` where the short name would mean something else.
+fn as_people_write_it(full: &str) -> Option<&str> {
+    let name = full.strip_prefix(r"\\?\")?;
+    let on_a_disk = matches!(name.as_bytes(), [d, b':', b'\\', ..] if d.is_ascii_alphabetic());
+    // Windows takes dots and spaces off the end of a name, unless it is written in the long way.
+    (on_a_disk && !name.split('\\').any(|n| n.ends_with(['.', ' ']))).then_some(name)
+}
+
+/// Puts a finished file in the place of another, all at once. On Windows a virus scanner or the search may look into one of
+/// the two just then, and for that moment it cannot be done.
+pub fn swap(from: &Path, to: &Path) -> io::Result<()> {
+    // Access denied, and in use by somebody else.
+    let for_now = |e: &io::Error| cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32));
+    for _ in 0..20 {
+        match std::fs::rename(from, to) {
+            Err(e) if for_now(&e) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            done => return done,
+        }
+    }
+    std::fs::rename(from, to)
 }
 
 /// Only for this person. Elsewhere than on Unix the folder in the user's profile is private already.
@@ -99,7 +127,7 @@ pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
     how.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
-    let done = how.open(&temp).and_then(|mut f| f.write_all(text.as_bytes())).and_then(|()| std::fs::rename(&temp, path));
+    let done = how.open(&temp).and_then(|mut f| f.write_all(text.as_bytes())).and_then(|()| swap(&temp, path));
     if done.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
@@ -243,7 +271,7 @@ pub fn is_same(a: &Path, b: &Path) -> bool {
 
 /// Also from one disk to another.
 pub fn move_over(from: &Path, to: &Path) -> io::Result<()> {
-    if std::fs::rename(from, to).is_ok() {
+    if swap(from, to).is_ok() {
         return Ok(());
     }
     if from.is_dir() {
@@ -333,6 +361,17 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[test]
+    fn windows_paths_are_shown_as_people_write_them() {
+        for (full, name) in [
+            (r"\\?\C:\Users\Sam\White", Some(r"C:\Users\Sam\White")), (r"\\?\d:\", Some(r"d:\")), (r"C:\a", None), (r"\\?\UNC\server\share", None),
+            (r"\\?\C:\ends with a dot.\x", None), (r"\\?\Volume{1}\x", None), ("/Users/sam", None),
+        ] {
+            assert_eq!(as_people_write_it(full), name, "{full}");
+        }
+    }
+
+    /// Not on Windows: making a link needs special rights there.
     #[cfg(unix)]
     #[test]
     fn a_file_has_one_name_however_somebody_got_there() {
@@ -343,6 +382,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    /// Not on Windows: there the folder of a person is private as a whole, and files have no such marks.
     #[cfg(unix)]
     #[test]
     fn nobody_else_can_read_what_is_private() {

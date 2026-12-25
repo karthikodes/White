@@ -11,6 +11,7 @@ import { enter as goInside, onScreen, toLevel } from "./levels.ts";
 import { placePointer, rememberStep } from "./chat.ts";
 import { faceOf } from "./paint.ts";
 import { dress } from "./ui.ts";
+import "./shell.ts";
 import { all, app, commit, connect, hooks, items, on, selection, tell, view } from "./state.ts";
 
 let asked = false;

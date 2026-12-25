@@ -405,11 +405,11 @@ test("white connect shows what it would add, and adds it only after a yes in a t
   mkdirSync(cc);
   const own = { ...env, CLAUDE_CONFIG_DIR: cc }, skills = [cc, env.CODEX_HOME!].map((f) => join(f, "skills/white/SKILL.md"));
   const first = spawnSync(program, ["connect"], { env: own, encoding: "utf8", input: "y\ny\n" });
-  assert.match(first.stdout, /claude mcp add --scope user white -- .*white mcp\n[^]*codex mcp add white -- .*white mcp\n[^]*Nothing was changed\. Run `white connect` in a terminal to say yes\.\n$/);
+  assert.match(first.stdout, /claude mcp add --scope user white -- .*white"? mcp\n[^]*codex mcp add white -- .*white"? mcp\n[^]*Nothing was changed\. Run `white connect` in a terminal to say yes\.\n$/);
   // An agent that runs it cannot say yes.
   assert.ok(!existsSync(join(env.CODEX_HOME!, "config.toml")) && !skills.some(existsSync));
   // In a terminal: no for the first, yes for the second.
-  const inTerminal = (keys: string) => spawnSync("/usr/bin/expect", ["-c", `set timeout 40; spawn ${program} connect; ${keys}; expect eof`], { env: own, encoding: "utf8" }).stdout;
+  const inTerminal = (keys: string) => spawnSync("/usr/bin/expect", ["-c", `set timeout 40; spawn {${program}} connect; ${keys}; expect eof`], { env: own, encoding: "utf8" }).stdout;
   const said = inTerminal('expect "Claude Code?"; send "n\r"; expect "Codex?"; send "y\r"');
   assert.match(said, /Nothing was changed\.[^]*Done\. Open a new chat in Codex and say "use White for this"\. To undo it: codex mcp remove white/);
   assert.ok(!existsSync(skills[0]!) && existsSync(skills[1]!));

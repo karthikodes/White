@@ -91,7 +91,7 @@ pub fn codex(switches: &[String], own: &Path, ask: &str, model: Option<&str>, pr
 
 /// Which program this is, so that a new version is looked at again.
 fn stamp_of(program: &Path, model: Option<&str>) -> String {
-    let real = program.canonicalize().unwrap_or(program.into());
+    let real = crate::home::true_name(program).unwrap_or(program.into());
     let made = std::fs::metadata(&real).ok().and_then(|m| Some((m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())));
     format!("{} {made:?} {:?} {}", real.display(), stamp(), model.unwrap_or(""))
 }

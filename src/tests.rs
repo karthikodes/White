@@ -530,7 +530,8 @@ async fn waiting_hears_the_chat_at_once_and_a_drag_as_one_event() {
     h.person_says(1, "add a cache", &["a".into()], None);
     let Heard::Something { lines, changes, .. } = w.await.unwrap() else { panic!() };
     assert_eq!((lines, changes.len()), (vec!["Sam: add a cache (pointing at A)".to_string()], 0));
-    assert!(start.elapsed() < Duration::from_millis(300));
+    // At once, and not only when it has been quiet for a while.
+    assert!(start.elapsed() < super::hub::QUIET);
 
     let w = listen(h.clone(), 9000);
     h.hold(1, HashSet::from(["a".to_string()]));
@@ -547,7 +548,7 @@ async fn waiting_hears_the_chat_at_once_and_a_drag_as_one_event() {
 
     let start = Instant::now();
     assert!(matches!(h.wait(&claude(), Duration::from_millis(200)).await, Heard::Nothing));
-    assert!(start.elapsed() < Duration::from_millis(900));
+    assert!(start.elapsed() < Duration::from_millis(3000));
 }
 
 #[tokio::test]

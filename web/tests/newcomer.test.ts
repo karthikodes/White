@@ -319,7 +319,7 @@ test("words under the buttons can be switched off, and a code folder is mapped w
   // The tests run inside this project, so it is the first one offered.
   await p.click("#pop .row >> nth=0");
   await p.waitForFunction(() => (window as any).whiteboard.items.size > 10);
-  await p.keyboard.press("Meta+z");
+  await p.keyboard.press("ControlOrMeta+z");
   await until(p, 0);
   await p.click('.start:has-text("Map my code")');
   await p.fill("#pop .path input", "/no/such/folder");
@@ -372,4 +372,36 @@ test("a plus steps aside for an arrow that starts there", async () => {
   assert.notEqual(await over(0), "pointer");
   assert.ok((await over(26)) === "pointer" || (await over(-26)) === "pointer");
   await p.context().close();
+});
+
+test("whatever slides in stands at its place from the first frame, so a quick click hits it", async () => {
+  const other = await start(), p = await open(b, other.address, { w: 1280, h: 720 });
+  /** How far an element is from its place when its animation begins. */
+  const off = (what: string) => p.evaluate((what) => {
+    const e = document.querySelector<HTMLElement>(what)!;
+    e.style.animation = "none";
+    e.getBoundingClientRect();
+    e.style.animation = "";
+    const [a] = e.getAnimations().filter((a) => a instanceof CSSAnimation);
+    if (!a) throw new Error(`${what} does not slide in`);
+    a.pause();
+    a.currentTime = 0;
+    const first = e.getBoundingClientRect();
+    a.finish();
+    const last = e.getBoundingClientRect();
+    return [first.x - last.x, first.y - last.y, first.width - last.width].map(Math.round);
+  }, what);
+  await overHttp(other.address).then((a) => a.call("draw", { lines: "One -> Two\nThree\nFour" }));
+  await until(p, 5);
+  await p.click('#dock .stop[aria-label="Tidy"]');
+  await p.locator("#trial").waitFor();
+  assert.deepEqual(await off("#trial"), [0, 6, 0]);
+  await p.click("#trial button:last-child");
+  await p.click("#export");
+  assert.deepEqual(await off("#pop"), [0, 6, 0]);
+  await p.keyboard.press("Escape");
+  // The board has one page only, and says so.
+  await p.keyboard.press("PageDown");
+  await p.locator("#notes p").waitFor();
+  assert.deepEqual(await off("#notes p"), [0, 6, 0]);
 });

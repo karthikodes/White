@@ -1,0 +1,107 @@
+# Builds White and runs its tests on three systems, for every change. It can read this repository and nothing else, and knows
+# no secrets. Actions are named by commit, because a version name can be moved to other code later.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer change on the same branch ends the run for the older one.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 60
+    strategy:
+      # What fails on one system says nothing about the two others.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, system: macos-26 }
+          - { name: Linux, system: ubuntu-24.04 }
+          - { name: Windows, system: windows-2025 }
+    env:
+      CARGO_TERM_COLOR: always
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The oldest Rust that the README promises.
+      - name: Rust
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          rustup default "$version"
+          rustc --version | tee .rust-version-used
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ matrix.system }}-${{ hashFiles('.rust-version-used', 'Cargo.toml', 'Cargo.lock') }}
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Rust tests
+        run: cargo test --release --locked
+
+      # The page and its tests. They stop and wake programs with signals and use scripts as stand-ins for other programs, which
+      # Windows does not have. So there the page is only built.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build the page
+        working-directory: web
+        run: |
+          npm ci
+          npm run check
+          npm run build
+
+      - name: The page in the program is the one that was just built
+        run: git diff --exit-code --stat -- assets/page
+
+      - name: Which browser
+        if: runner.os != 'Windows'
+        id: browser
+        working-directory: web
+        run: echo "version=$(node -p "require('playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os != 'Windows'
+        with:
+          path: .playwright
+          key: browser-${{ matrix.system }}-${{ steps.browser.outputs.version }}
+
+      - name: Browser
+        if: runner.os != 'Windows'
+        working-directory: web
+        run: npx playwright-core install --only-shell ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+
+      # Left out by themselves, and the list at the end says so: talking (needs whisper.cpp and the voices of a Mac), the window on
+      # a Mac (needs a debug build and a screen), and asking the real Claude Code and Codex.
+      - name: Page tests
+        if: runner.os != 'Windows'
+        working-directory: web
+        run: npm test

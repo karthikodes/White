@@ -177,6 +177,7 @@ async function start(handsFree = false): Promise<void> {
   if (state === "showing") flush();
   if (state !== "off") return;
   if (!app.linked) return note("Not connected to the board program.");
+  if (!own.browser && !navigator.mediaDevices) return note("This window has no microphone. To talk to the board, open it in your browser.", 7000);
   before = input.value;
   pressed = performance.now();
   // The words are written into the chat line, so it has to be there.

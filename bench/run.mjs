@@ -3,7 +3,8 @@
 // White runs in folders of its own under out/, so nobody's boards are touched, and no agent's settings are changed.
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-const [, , label, who, taskFile, from] = process.argv, bin = process.env.BOARD ?? new URL("../target/release/white", import.meta.url).pathname;
+import { fileURLToPath } from "node:url";
+const [, , label, who, taskFile, from] = process.argv, bin = process.env.BOARD ?? fileURLToPath(new URL("../target/release/white", import.meta.url));
 const [agent, model] = who.split(":"), dir = `${process.cwd()}/out`, name = `${label}-${agent}-${model || "default"}-${taskFile.replace(/\..*/, "")}`, board = `${dir}/${name}.board.json`;
 mkdirSync(dir, { recursive: true });
 if (existsSync(board)) rmSync(board);

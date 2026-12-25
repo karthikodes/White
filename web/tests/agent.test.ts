@@ -50,10 +50,10 @@ test("an agent draws over HTTP while a person drags a box, and both survive", as
     await pause(15);
   }
   const answer = await drawing;
-  await p.keyboard.down("Meta");
+  await p.keyboard.down("ControlOrMeta");
   await p.mouse.move(from.x + 140, from.y + 230);
   await p.mouse.up();
-  await p.keyboard.up("Meta");
+  await p.keyboard.up("ControlOrMeta");
   assert.match(answer.text, /Not done, because the person comes first/);
   assert.match(answer.text, /"api": Person is moving or writing in it right now, so x, text was left alone/);
 
@@ -197,7 +197,7 @@ test("words being written stay the person's, and a wait can be broken off", asyn
   await pause(600);
   const at = await spot(p, "twice");
   await p.mouse.dblclick(at.x, at.y);
-  await p.keyboard.press("Meta+a");
+  await p.keyboard.press("ControlOrMeta+a");
   await p.keyboard.type("Cards charged");
   const r = await claude.call("change", { edit: [{ id: "twice", text: "The agent's words" }] });
   assert.match(r.text, /"twice": Person is moving or writing in it right now, so text was left alone/);

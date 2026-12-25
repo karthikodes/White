@@ -147,7 +147,7 @@ pub fn replace(path: &Path, text: &str) -> io::Result<Stamp> {
             f.set_permissions(old.permissions())?;
         }
         let made = stamp(&temp);
-        std::fs::rename(&temp, path)?;
+        crate::home::swap(&temp, path)?;
         Ok(made)
     })();
     if result.is_err() {

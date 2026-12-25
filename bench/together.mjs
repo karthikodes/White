@@ -4,12 +4,13 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { browser, enter, open, pause, start, stopAll } from "../web/tests/kit.ts";
+import { fileURLToPath } from "node:url";
 const dir = `${process.cwd()}/out/together`, quiet = Number(process.argv[2] ?? 75) * 1000;
 rmSync(dir, { recursive: true, force: true });
 mkdirSync(`${dir}/shop/.white`, { recursive: true });
 const own = { WHITE_DATA: `${dir}/data`, WHITE_HOME: `${dir}/boards` };
 const s = await start(`${dir}/shop/.white/Plan.board.json`, undefined, [], { ...process.env, ...own });
-const env = Object.fromEntries(Object.entries({ ...process.env, ...own }).filter(([k]) => !/^CLAUDE|^ANTHROPIC/.test(k))), bin = process.env.WHITE_PROGRAM ?? new URL("../target/release/white", import.meta.url).pathname;
+const env = Object.fromEntries(Object.entries({ ...process.env, ...own }).filter(([k]) => !/^CLAUDE|^ANTHROPIC/.test(k))), bin = process.env.WHITE_PROGRAM ?? fileURLToPath(new URL("../target/release/white", import.meta.url));
 const b = await browser(), p = await open(b, s.address);
 writeFileSync(`${dir}/mcp.json`, JSON.stringify({ mcpServers: { white: { command: bin, args: ["mcp"], env: own } } }));
 const set = (k, v) => ["-c", `mcp_servers.white.${k}=${v}`];

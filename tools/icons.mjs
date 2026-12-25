@@ -2,7 +2,8 @@
 //   npm pack lucide-static   (then unpack it)
 //   node tools/icons.mjs <unpacked package folder>
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-const from = process.argv[2], root = new URL("../", import.meta.url).pathname;
+import { fileURLToPath } from "node:url";
+const from = process.argv[2], root = fileURLToPath(new URL("../", import.meta.url));
 /** The shapes in one icon: [tag, attributes]. */
 const shapes = (name) => {
   const file = `${from}/icons/${name}.svg`;

@@ -79,12 +79,12 @@ impl Project {
         if let Some(f) = &self.only {
             return Some(self.path.join(f)).filter(|p| p.is_file()).into_iter().collect();
         }
-        let Ok(real) = self.path.canonicalize() else { return vec![] };
+        let Ok(real) = home::true_name(&self.path) else { return vec![] };
         let names = std::fs::read_dir(&self.path).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok());
         let mut all: Vec<PathBuf> = names
             .filter(|n| n.ends_with(END) && !n.starts_with('.') || self.also.contains(n))
             .map(|n| self.path.join(n))
-            .filter(|p| p.is_file() && p.canonicalize().is_ok_and(|c| c.parent() == Some(&real)))
+            .filter(|p| p.is_file() && home::true_name(p).is_ok_and(|c| c.parent() == Some(&real)))
             .collect();
         all.sort();
         all
@@ -954,15 +954,15 @@ impl House {
             // Only other letters in capitals: that is this very file.
             let wish = folder.join(format!("{}{END}", safe_name(&title)));
             let new = if is_same(old, &wish) { wish } else { free_name(&wish) };
-            std::fs::rename(old, &new)?;
+            home::swap(old, &new)?;
             if store::files_of(old).is_dir() {
-                std::fs::rename(store::files_of(old), store::files_of(&new))?;
+                home::swap(&store::files_of(old), &store::files_of(&new))?;
             }
             if !alone {
                 return Ok(new);
             }
             let to = (1..).map(|k| self.home.boards.join(if k == 1 { safe_name(&title) } else { format!("{} {k}", safe_name(&title)) })).find(|f| !f.exists() || is_same(&folder, f)).unwrap();
-            match std::fs::rename(&folder, &to) {
+            match home::swap(&folder, &to) {
                 Ok(()) => Ok(to.join(new.file_name().unwrap_or_default())),
                 Err(_) => Ok(new),
             }

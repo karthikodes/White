@@ -34,7 +34,7 @@ const drop = (files: [name: string, type: string, body: string][], x = 640, y = 
 const until = (n: number) => p.waitForFunction((n) => (window as any).whiteboard.items.size === n, n);
 const clean = async () => {
   await p.keyboard.press("Escape");
-  await p.keyboard.press("Meta+a");
+  await p.keyboard.press("ControlOrMeta+a");
   await p.keyboard.press("Delete");
   await until(0);
   await p.evaluate(() => document.querySelector("#notes")!.replaceChildren());
@@ -68,7 +68,7 @@ test("a PDF comes in as pages side by side, ten at first, and all of them with o
 });
 
 test("what a page says is found, and an agent reads it", async () => {
-  await p.keyboard.press("Meta+k");
+  await p.keyboard.press("ControlOrMeta+k");
   await p.locator("#find input").fill("roof leaks");
   await p.getByRole("option", { name: /The roof leaks/ }).click();
   const chosen = await p.evaluate(() => { const w = (window as any).whiteboard; return [...w.selection].map((id: string) => w.items.get(id).text); });
@@ -215,7 +215,7 @@ test("pictures copied to another board bring their files along", async () => {
   await drop([["cat.png", "image/png", DOT], ["plan.pdf", "application/pdf", b64(pdf(["One page only"]))]]);
   await until(2);
   assert.deepEqual((await all()).map((i) => i.text), ["cat.png", "plan.pdf"]);
-  await p.keyboard.press("Meta+a");
+  await p.keyboard.press("ControlOrMeta+a");
   const html = await p.evaluate(() => { const d = new DataTransfer(); document.dispatchEvent(new ClipboardEvent("copy", { clipboardData: d, bubbles: true, cancelable: true })); return d.getData("text/html"); });
   const { page } = await (await s.ask("/new", { body: {} })).json(), q = await p.context().newPage();
   await q.goto(`${s.base}/p/${page}`);

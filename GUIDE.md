@@ -81,8 +81,29 @@ original moves. The same file twice is kept once.
 
 ## Take it out
 
-**Export** shows what you will get: this page, what you selected, or all pages of the project as one PDF. PNG goes up to 16,000 pixels on the long side.
-PDF and SVG stay sharp at every size. With or without the background.
+**Export** shows what you will get: this page, what you selected, or all pages of the project.
+
+- **PowerPoint:** the whole board first, then a slide for each part and for the inside of each box. All of it is real shapes, and arrows stay attached when you move them.
+  A click on a box with something inside goes to its slide.
+- **Word:** headings, lists, tables, tasks you can tick, a picture of each flow, and at the end what is still open.
+- **Excel:** one sheet with everything on the board, one with the arrows, one for each table.
+- **PNG, PDF, SVG:** PNG goes up to 16,000 pixels on the long side, PDF and SVG stay sharp at every size. With or without the background.
+- **Copy:** a picture, the lines of Chalk, or a Mermaid diagram.
+
+From a terminal, or for your AI:
+
+```
+white export plan.board.json --to docx   # also pptx, xlsx, md, and others: white export --help
+```
+
+It writes next to the board and never over a file that is there. The office files were checked in LibreOffice and in the Mac's preview, and against the
+official schemas of Word and PowerPoint.
+
+## A window of its own
+
+On a Mac, `white app` makes White.app in the folder you are in. Drag it to the Dock or into Applications. It is this same program with a window, opens your
+last board and asks for no permission. It is not signed by Apple, so another Mac will refuse it: make it there again. After an update, make it again too.
+To be rid of it, throw it away. `white --app` opens the same window without making anything.
 
 ## Boxes inside boxes
 
