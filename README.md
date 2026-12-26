@@ -90,7 +90,7 @@ Ask your AI, or take one from **Insert** and type your numbers. Nine kinds you c
 
 ## What the AI writes
 
-Most tools make an AI write long JSON. White has its own small language, [Chalk](LANGUAGE.md). These lines are part of the pictures above:
+Most tools make an AI write long JSON. White has its own small language, [Chalk](LANGUAGE.md). These lines are part of the coffee board at the top:
 
 ```
 Web shop -> Checkout -> Roastery -> Riders -> Your door
