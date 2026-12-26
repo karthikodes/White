@@ -27,7 +27,10 @@ const wrong: string[] = [];
 export async function stopAll(): Promise<void> {
   for (const stop of started.splice(0).reverse()) await Promise.race([Promise.resolve().then(stop).catch(() => {}), pause(3000)]);
   // One that does not stop is stuck. It must not stay behind, and nobody should have to find it.
-  for (const pid of whites.splice(0).filter(alive)) {
+  // `white stop` answers when everything is saved. The program itself ends a moment later.
+  for (const pid of whites.splice(0)) {
+    for (let k = 0; k < 60 && alive(pid); k++) await pause(50);
+    if (!alive(pid)) continue;
     process.kill(pid, "SIGKILL");
     wrong.push(`A White (process ${pid}) did not stop.`);
   }
