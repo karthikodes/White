@@ -1,14 +1,32 @@
+<p align="center"><img src="assets/page/icon.svg" width="76" height="76" alt=""></p>
+<h1 align="center">White</h1>
+<p align="center">A whiteboard you and your AI use at the same time.<br>You draw, it draws, and both of you see it at once.</p>
+
+<p align="center">
+<a href="https://github.com/karthikodes/White/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/karthikodes/White/check.yml?branch=main&label=tests&style=flat-square" alt="Tests on macOS, Linux and Windows"></a>
+<a href="Cargo.toml"><img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkarthikodes%2FWhite%2Fmain%2FCargo.toml&query=%24.package.version&label=version&style=flat-square&color=424874" alt="Version"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/karthikodes/White?style=flat-square&color=424874&label=licence" alt="MIT licence"></a>
+<a href="https://github.com/karthikodes/White/commits/main"><img src="https://img.shields.io/github/last-commit/karthikodes/White?style=flat-square&color=424874&label=last%20change" alt="Last change"></a><br>
+<img src="https://img.shields.io/badge/runs_on-macOS_%7C_Linux_%7C_Windows-424874?style=flat-square" alt="Runs on macOS, Linux and Windows">
+<img src="https://img.shields.io/badge/works_with-Claude_Code_%7C_Codex_%7C_MCP-424874?style=flat-square" alt="Works with Claude Code, Codex and any MCP agent">
+</p>
+
+<p align="center">
+<a href="#start">Start</a> ·
+<a href="#bring-your-ai">Bring your AI</a> ·
+<a href="#what-it-can-do">What it can do</a> ·
+<a href="#questions">Questions</a> ·
+<a href="GUIDE.md">Guide</a> ·
+<a href="CONTRIBUTING.md">Help out</a>
+</p>
+
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/night.png">
 <img src="docs/day.png" width="100%" alt="A board in White: how a coffee shop works, how it gets better, where it stands and what is open. Three boxes show that there is more inside.">
 </picture>
 
-# White
-
-A whiteboard you and your AI use at the same time. You draw, it draws, and both of you see it at once. If you both grab the same box, you win.
-
-- **Works with the AI you have.** Claude Code, Codex, or anything else that speaks MCP.
-- **Stays on your computer.** One small Rust program, no account, no cloud. Only you get in.
+- **Works with the AI you have.** Claude Code, Codex, or anything else that speaks MCP. If you both grab the same box, you win.
+- **Stays on your computer.** One Rust program of about 17 MB. No account, no cloud, and only you get in.
 - **Boards are plain files.** One line for each thing, so they live well in git.
 - **Three looks:** glass by day, glass by night, and a notebook.
 
@@ -64,19 +82,36 @@ Nobody says where things go. White lays them out: from top to bottom, on one lef
 
 The board answers in the same lines, so an AI reads a board as easily as it draws one. In my test, Claude Sonnet drew a shop with 16 things and 9 arrows in 4.3 seconds. One run, numbers in the [guide](GUIDE.md#how-fast).
 
-## Also in it
+## What it can do
 
-- **A whole project from one sentence:** tell your AI *map this project on the whiteboard*. White knows what such a map needs: what it does, how it works, where it stands, what is open. It also tells your AI which notes are the newest, so the numbers are too.
-- **Thirty more forms like that:** a statement of work, a decision record, a risk check. The board tells you what is still missing.
+**Draw**
 - **Drop anything on it:** PDF pages, pictures, tables from CSV, notes from text. Any other file becomes a card that opens it.
-- **Take it out again:** PowerPoint with real shapes and arrows that stay attached, Word, Excel, PDF, SVG, PNG up to 16,000 pixels, Markdown and Mermaid.
-- **Your code as a picture:** `white map ~/code/my-project` draws which files use which. No AI needed.
 - **Talk to it:** hold a button and speak. The words are made on your computer by whisper.cpp.
 - **Many boards:** press G for all projects as pictures, tabs for the pages of one, search over everything, earlier versions and a trash.
+
+**With your AI**
+- **A whole project from one sentence:** tell your AI *map this project on the whiteboard*. White knows what such a map needs: what it does, how it works, where it stands, what is open. It also tells your AI which notes are the newest, so the numbers are too.
+- **Thirty more forms like that:** a statement of work, a decision record, a risk check. The board tells you what is still missing.
+- **Your code as a picture:** `white map ~/code/my-project` draws which files use which. No AI needed.
+
+**Take it with you**
+- **PowerPoint** with real shapes and arrows that stay attached, **Word**, **Excel**, PDF, SVG, PNG up to 16,000 pixels, Markdown and Mermaid.
 
 ![The same board in the notebook look](docs/notebook.png)
 
 More in the [guide](GUIDE.md).
+
+## Questions
+
+**Do I need an AI?** No. It is a whiteboard without one, too.
+
+**Does anything leave my computer?** Not by itself. When you ask an AI, your line and the board go to whoever makes that AI, as with everything you write to it.
+
+**What does it cost?** White is free. Your AI counts what it does here as usual on your own plan.
+
+**What if I stop using White?** Your boards are readable JSON files in a folder of yours, and every one of them goes out as Word, PDF, SVG or Markdown.
+
+**Can two people draw on one board?** Not yet. It is for you and your AIs, on your computer. Boards in a git project are shared as files.
 
 ## Not there yet
 
@@ -86,7 +121,19 @@ More in the [guide](GUIDE.md).
 - The Mac app is not signed, so make it on the Mac that uses it. Talking works in the browser only.
 - Windows and Linux: every change is built and tested there by machines, on Windows without the tests that click through the page. Nobody has used it there by hand yet.
 
-Ideas and bugs are welcome as [issues](https://github.com/karthikodes/White/issues). Want to change something yourself? [CONTRIBUTING.md](CONTRIBUTING.md) is one page.
+## Help out
+
+Ideas and bugs are welcome as [issues](https://github.com/karthikodes/White/issues). Want to change something yourself? [CONTRIBUTING.md](CONTRIBUTING.md) is one page, and [AGENTS.md](AGENTS.md) is for the AI you do it with. Every change is built and tested on macOS, Linux and Windows.
+
+| Folder | What is in it |
+|---|---|
+| `src` | the program, in Rust: boards, files, pictures, what an agent sees |
+| `web` | the page, in TypeScript, without a framework |
+| `shared` | colours, sizes and letter widths for both |
+| `frameworks` | the 31 ready forms, one text file each. A new one is an easy first change |
+| `bench`, `tools` | how fast and how well agents draw, and small helpers |
+
+Found a security problem? [Tell me in private](SECURITY.md).
 
 ## Licence
 
