@@ -30,7 +30,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, system: macos-26 }
+          # Not the newest: one can wait half an hour for a machine with that.
+          - { name: macOS, system: macos-15 }
           - { name: Linux, system: ubuntu-24.04 }
           - { name: Windows, system: windows-2025 }
     env:

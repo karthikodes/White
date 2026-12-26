@@ -86,7 +86,7 @@ More in the [guide](GUIDE.md).
 - The Mac app is not signed, so make it on the Mac that uses it. Talking works in the browser only.
 - Windows and Linux: every change is built and tested there by machines, on Windows without the tests that click through the page. Nobody has used it there by hand yet.
 
-Ideas and bugs are welcome as [issues](https://github.com/karthikodes/White/issues).
+Ideas and bugs are welcome as [issues](https://github.com/karthikodes/White/issues). Want to change something yourself? [CONTRIBUTING.md](CONTRIBUTING.md) is one page.
 
 ## Licence
 

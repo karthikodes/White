@@ -1,0 +1,26 @@
+name: Something is wrong
+description: White did something it should not, or did not do what you expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: A picture or a short recording helps more than many words. Please leave private boards out of it.
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I see it myself?
+      description: The steps from an empty board. If lines of Chalk show it, paste them here.
+      placeholder: |
+        1. Draw two boxes and join them
+        2. ...
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: What `white --version` says, and your system. For the page also the browser, for an agent also which one.
+      placeholder: white 0.2.0, macOS 27, Safari, Claude Code 2.1
+    validations: { required: true }
