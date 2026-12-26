@@ -4,7 +4,7 @@
 
 <p align="center">
 <a href="https://github.com/karthikodes/White/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/karthikodes/White/check.yml?branch=main&label=tests&style=flat-square" alt="Tests on macOS, Linux and Windows"></a>
-<a href="Cargo.toml"><img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkarthikodes%2FWhite%2Fmain%2FCargo.toml&query=%24.package.version&label=version&style=flat-square&color=424874" alt="Version"></a>
+<a href="https://github.com/karthikodes/White/releases/latest"><img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkarthikodes%2FWhite%2Fmain%2FCargo.toml&query=%24.package.version&label=version&style=flat-square&color=424874" alt="Version"></a>
 <a href="LICENSE"><img src="https://img.shields.io/github/license/karthikodes/White?style=flat-square&color=424874&label=licence" alt="MIT licence"></a>
 <a href="https://github.com/karthikodes/White/commits/main"><img src="https://img.shields.io/github/last-commit/karthikodes/White?style=flat-square&color=424874&label=last%20change" alt="Last change"></a><br>
 <img src="https://img.shields.io/badge/runs_on-macOS_%7C_Linux_%7C_Windows-424874?style=flat-square" alt="Runs on macOS, Linux and Windows">
@@ -26,7 +26,7 @@
 </picture>
 
 - **Works with the AI you have.** Claude Code, Codex, or anything else that speaks MCP. If you both grab the same box, you win.
-- **Stays on your computer.** One Rust program of about 17 MB. No account, no cloud, and only you get in.
+- **Stays on your computer.** One Rust program, a download of about 10 MB. No account, no cloud, and only you get in.
 - **Boards are plain files.** One line for each thing, so they live well in git.
 - **Three looks:** glass by day, glass by night, and a notebook.
 
