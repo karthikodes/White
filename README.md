@@ -34,7 +34,25 @@ This is an early version. It works, I use it on a Mac, and it changes every day.
 
 ## Start
 
-You need [Rust](https://www.rust-lang.org/tools/install) 1.92 or newer. The first build takes about two and a half minutes.
+**With Claude Code**, type this in it. It brings White along, and Claude can use it at once:
+
+```
+/plugin marketplace add karthikodes/White
+/plugin install white@white
+```
+
+Then say `/white:setup`, or just *draw how our checkout works on the whiteboard*. (Mac and Linux. On Windows take one of the other ways.)
+
+**In a terminal**, on a Mac or Linux:
+
+```
+curl -fsSL https://raw.githubusercontent.com/karthikodes/White/main/install.sh | sh
+```
+
+It fetches one file for your computer, checks that it is exactly the one it should be, and puts it into `~/.local/bin`. No password, and nothing else is changed.
+On Windows, take the `.exe` from the [newest release](https://github.com/karthikodes/White/releases/latest).
+
+**From the code**, with [Rust](https://www.rust-lang.org/tools/install) 1.92 or newer:
 
 ```
 git clone https://github.com/karthikodes/White
@@ -43,20 +61,17 @@ cargo build --release
 target/release/white
 ```
 
-White opens in your browser. Draw, and it is saved. On a Mac, `target/release/white app` makes White.app: the same program with a window and an icon of its own.
+White opens in your browser and asks three things: how it should look, which AI draws with you, and what you are working on. Half a minute later your first board stands there. `white app` makes White.app on a Mac: the same program with a window of its own.
 
 ## Bring your AI
 
-```
-target/release/white connect
-```
-
-It finds Claude Code and Codex on your computer, shows what it would change, and does nothing before you say yes. Other programs that speak MCP start `white mcp` ([how](GUIDE.md#connect-by-hand)).
+The welcome finds Claude Code and Codex on your computer and connects the ones you tick. It shows what it changes before it does. Later, `white connect` does the same in a terminal. Other programs that speak MCP start `white mcp` ([how](GUIDE.md#connect-by-hand)).
 
 Then it works from both sides:
 
 - **From your AI:** say *Draw how our checkout works on the whiteboard, then wait for me there.*
 - **From the board:** press **Ask AI** and write. White starts the Claude Code or Codex you already have, on your own plan, and gives it the drawing tools only. It cannot open your files or run anything.
+- **Its own ideas are suggestions:** they stand there pale until you keep or drop them.
 
 ## Every box can hold a board
 
@@ -87,6 +102,7 @@ The board answers in the same lines, so an AI reads a board as easily as it draw
 **Draw**
 - **Drop anything on it:** PDF pages, pictures, tables from CSV, notes from text. Any other file becomes a card that opens it.
 - **Talk to it:** hold a button and speak. The words are made on your computer by whisper.cpp.
+- **Your own styles:** make a box look the way you like, save it under a name, and use it again. Your AI can, too.
 - **Many boards:** press G for all projects as pictures, tabs for the pages of one, search over everything, earlier versions and a trash.
 
 **With your AI**
@@ -95,6 +111,7 @@ The board answers in the same lines, so an AI reads a board as easily as it draw
 - **Your code as a picture:** `white map ~/code/my-project` draws which files use which. No AI needed.
 
 **Take it with you**
+- **Present it:** press W and walk through the board part by part, also into the boxes.
 - **PowerPoint** with real shapes and arrows that stay attached, **Word**, **Excel**, PDF, SVG, PNG up to 16,000 pixels, Markdown and Mermaid.
 
 ![The same board in the notebook look](docs/notebook.png)
@@ -119,6 +136,7 @@ More in the [guide](GUIDE.md).
 - Going into a box with two fingers is tested with simulated fingers only, not on a real phone.
 - Your own notes with your own code in them.
 - The Mac app is not signed, so make it on the Mac that uses it. Talking works in the browser only.
+- The plugin does not run on Windows yet.
 - Windows and Linux: every change is built and tested there by machines, on Windows without the tests that click through the page. Nobody has used it there by hand yet.
 
 ## Help out
