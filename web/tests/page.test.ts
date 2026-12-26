@@ -323,8 +323,9 @@ test("a thousand items stay smooth", async () => {
   for (let k = 0; k < 60; k++) await p.mouse.wheel(4, 6);
   const pan = await panned, panning = middle(pan, 0), own = Math.max(middle(drag, 1), middle(pan, 1));
   console.log(`# 9 of 10 frames within: dragging ${dragging.toFixed(1)} ms, moving the board ${panning.toFixed(1)} ms, of that the page itself ${own.toFixed(1)} ms`);
-  // The machines of GitHub have no graphics card, so there only the work of the page itself counts.
-  assert.ok(process.env.CI ? own < 17 : dragging < 34 && panning < 34);
+  // The machines of GitHub have no graphics card and are shared with others: the same page took 6 to 18 ms there on one day. So there
+  // only the work of the page itself counts, and the limit finds a mistake that makes it several times slower. Here it is strict.
+  assert.ok(process.env.CI ? own < 50 : dragging < 34 && panning < 34);
 });
 
 test("what is inside a box is not drawn on top of the page around it", async () => {
