@@ -182,7 +182,7 @@ fn keep(folder: &Path, there: &Styles, new: &Saved, replace: bool) -> Result<Pat
         return Err(No::Taken(format!("There is a style \"{}\" already.", o.name)));
     }
     // Two names can come to the same file name, such as "a&b" and "a b" on some systems.
-    let free = || (1..).map(|k| folder.join(if k == 1 { format!("{}.json", safe_name(&new.name)) } else { format!("{} {k}.json", safe_name(&new.name)) })).find(|p| !p.exists()).unwrap();
+    let free = || (1..).map(|k| folder.join(if k == 1 { format!("{}.json", safe_name(&new.name)) } else { format!("{} {k}.json", safe_name(&new.name)) })).find(|p| !crate::home::is_taken(p)).unwrap();
     let file = old.map_or_else(free, |o| o.file.clone());
     std::fs::create_dir_all(folder).and_then(|()| write_private(&file, &text(new))).map_err(|e| format!("The style could not be saved: {e}"))?;
     Ok(file)

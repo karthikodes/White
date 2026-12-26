@@ -273,11 +273,25 @@ pub fn from_trash(home: &Home, name: &str) -> Result<PathBuf, String> {
 /// The same name, or with a number if there is something by that name.
 pub fn free_name(file: &Path) -> PathBuf {
     let stem = store::stem(file);
-    (1..).map(|k| if k == 1 { file.to_path_buf() } else { file.with_file_name(format!("{stem} {k}.board.json")) }).find(|p| !p.exists() && !store::files_of(p).exists()).unwrap()
+    (1..).map(|k| if k == 1 { file.to_path_buf() } else { file.with_file_name(format!("{stem} {k}.board.json")) }).find(|p| !is_taken(p) && !is_taken(&store::files_of(p))).unwrap()
 }
 
-/// Whether both names lead to the same file or folder. On most Macs and on Windows "shop" and "Shop" do.
+/// Whether something goes by that name already. "shop" and "Shop" are two names on Linux and one on most Macs and on Windows,
+/// so for us they are one everywhere: boards are carried from one computer to another.
+pub fn is_taken(p: &Path) -> bool {
+    p.exists() || p.parent().is_some_and(|at| std::fs::read_dir(at).into_iter().flatten().flatten().any(|e| is_but_capitals(&at.join(e.file_name()), p)))
+}
+fn is_but_capitals(a: &Path, b: &Path) -> bool {
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    a.parent() == b.parent() && name(a).is_some() && name(a) == name(b)
+}
+
+/// Whether both names lead to the same file or folder. "shop" and "Shop" do, unless there really are two.
 pub fn is_same(a: &Path, b: &Path) -> bool {
+    // On Linux nothing lies at the new name yet.
+    if is_but_capitals(a, b) && a.exists() && !b.exists() {
+        return true;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -323,6 +337,19 @@ pub fn safe_name(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_that_differ_only_in_capitals_are_one_on_every_system() {
+        let at = std::env::temp_dir().join(format!("white-capitals-{}", std::process::id()));
+        std::fs::create_dir_all(at.join("shop.files")).unwrap();
+        std::fs::write(at.join("shop.board.json"), "{}").unwrap();
+        assert!(is_taken(&at.join("Shop.board.json")) && is_taken(&at.join("SHOP.files")) && !is_taken(&at.join("Shop 2.board.json")));
+        assert_eq!(free_name(&at.join("Shop.board.json")), at.join("Shop 2.board.json"));
+        // A new name for the very same board is no other board.
+        assert!(is_same(&at.join("shop.board.json"), &at.join("Shop.board.json")) && !is_same(&at.join("shop.board.json"), &at.join("Shop 2.board.json")));
+        assert!(!is_same(&at.join("none.board.json"), &at.join("None.board.json")));
+        std::fs::remove_dir_all(at).unwrap();
+    }
 
     fn place(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("board-test-{}-home-{name}", std::process::id()));

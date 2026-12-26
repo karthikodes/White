@@ -355,7 +355,7 @@ impl House {
         if let Some(h) = unused {
             return Ok(h.clone());
         }
-        let taken = |f: &PathBuf| f.exists() || inner.hubs.values().any(|h| h.file().parent() == Some(f));
+        let taken = |f: &PathBuf| home::is_taken(f) || inner.hubs.values().any(|h| h.file().parent() == Some(f));
         let folder = (1..).map(|k| self.home.boards.join(if k == 1 { UNNAMED.to_string() } else { format!("{UNNAMED} {k}") })).find(|f| !taken(f)).unwrap();
         self.open_in(&mut inner, &folder.join(format!("{UNNAMED}{END}")), Some(UNNAMED))
     }
@@ -429,7 +429,7 @@ impl House {
             let inner = self.inner();
             inner.projects.iter().find(|p| p.of.as_deref() == Some(path)).cloned().unwrap_or_else(|| {
                 let name = safe_name(&own.name());
-                let taken = |f: &PathBuf| f.exists() || is_no_project(f) || inner.projects.iter().any(|p| p.path == *f);
+                let taken = |f: &PathBuf| home::is_taken(f) || is_no_project(f) || inner.projects.iter().any(|p| p.path == *f);
                 let folder = (1..).map(|k| self.home.boards.join(if k == 1 { name.clone() } else { format!("{name} {k}") })).find(|f| !taken(f)).unwrap();
                 Project { of: Some(path.into()), ..Project::new(folder) }
             })
@@ -729,11 +729,11 @@ impl House {
             let old = hub.file();
             let folder = match &to {
                 Some(t) => t.path.clone(),
-                None => (1..).map(|k| self.home.boards.join(if k == 1 { safe_name(&title) } else { format!("{} {k}", safe_name(&title)) })).find(|f| !f.exists()).unwrap(),
+                None => (1..).map(|k| self.home.boards.join(if k == 1 { safe_name(&title) } else { format!("{} {k}", safe_name(&title)) })).find(|f| !home::is_taken(f)).unwrap(),
             };
             let mut inner = self.inner();
             let open: Vec<PathBuf> = inner.hubs.values().map(|h| h.file()).collect();
-            let new = (1..).map(|k| folder.join(if k == 1 { format!("{}{END}", safe_name(&title)) } else { format!("{} {k}{END}", safe_name(&title)) })).find(|f| !f.exists() && !store::files_of(f).exists() && !open.contains(f)).unwrap();
+            let new = (1..).map(|k| folder.join(if k == 1 { format!("{}{END}", safe_name(&title)) } else { format!("{} {k}{END}", safe_name(&title)) })).find(|f| !home::is_taken(f) && !home::is_taken(&store::files_of(f)) && !open.contains(f)).unwrap();
             hub.relocate(|old| {
                 std::fs::create_dir_all(&folder)?;
                 if old.is_file() {
@@ -987,7 +987,7 @@ impl House {
             if !alone {
                 return Ok(new);
             }
-            let to = (1..).map(|k| self.home.boards.join(if k == 1 { safe_name(&title) } else { format!("{} {k}", safe_name(&title)) })).find(|f| (!f.exists() || is_same(&folder, f)) && !is_no_project(f)).unwrap();
+            let to = (1..).map(|k| self.home.boards.join(if k == 1 { safe_name(&title) } else { format!("{} {k}", safe_name(&title)) })).find(|f| (!home::is_taken(f) || is_same(&folder, f)) && !is_no_project(f)).unwrap();
             match home::swap(&folder, &to) {
                 Ok(()) => Ok(to.join(new.file_name().unwrap_or_default())),
                 Err(_) => Ok(new),
