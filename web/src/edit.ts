@@ -4,6 +4,8 @@ import { leadOf, natural as naturalWidth, safe } from "./rich.ts";
 import { drawnWays, labelBox } from "./draw.ts";
 import { bodyOf, faceOf, inWords, paint } from "./paint.ts";
 import { branch, quick } from "./more.ts";
+import { isChart } from "./chart.ts";
+import { refit } from "./plot.ts";
 import { renamed, step, withWords, wordsOf } from "./cells.ts";
 import { PAD, at as cell, grid, part, read, widened } from "./table.ts";
 import { app, commit, hold, items, newId, on, select, selection, send, tell, preview, stands, hooks, opened, view, type Op } from "./state.ts";
@@ -22,6 +24,7 @@ export function fitted(i: Item, wasNatural: boolean): { w?: number; h?: number; 
     return { w, h: i.size === "l" || i.size === "xl" ? up(h, 12) : h };
   }
   if (i.kind === "box" || i.kind === "note") return { h: Math.max(i.h, up(heightFor(i), 24)) };
+  if (isChart(i)) return refit(items.get(i.id) ?? i, { ...i });
   if (i.kind === "table") {
     // Always told, also when it grew a moment ago on this screen only.
     const now = { cols: i.cols, w: i.w, ...widened(i) };
@@ -46,6 +49,8 @@ export function startEditing(id: string, how: { gesture?: string; from?: string;
   if (!i || i.kind === "pen" || i.kind === "image") return;
   if (stands.has(id)) return hooks.note("This arrow stands for one further inside. Open the box to change it.");
   if (app.editing) stopEditing();
+  // The numbers of a chart are written beside it. Only its name stands on it.
+  if (isChart(i) && (cell.id !== id || cell.row >= 0)) return hooks.numbers(id, { ...(cell.id === id ? { row: cell.row, column: cell.column } : {}), ...(how.gesture ? { gesture: how.gesture } : {}) });
   if (i.kind === "table" && cell.id !== id) Object.assign(cell, { id, row: 0, column: 0 });
   app.editing = id;
   gesture = how.gesture ?? newId("w");
@@ -102,6 +107,7 @@ function lay(): void {
     y = i.y + (name ? (g.ys[0] ? 0 : -line - 8) : g.ys[r]! + PAD[1]);
     Object.assign(field.style, { width: `${w}px`, height: "0", ...letters });
     h = Math.max(line, field.scrollHeight) + 2;
+    if (!name) align = g.sides[r]![k]!;
     color = which === "head" ? paint.head : which === "hurts" ? paint.coral : paint.text;
   } else {
     const [side, above, below] = insets(i);

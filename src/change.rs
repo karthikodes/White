@@ -89,7 +89,7 @@ fn tidy_names(raw: &Fields, notes: &mut Vec<String>, who: &str) -> Fields {
         }
         const KNOWN: &[&str] = &[
             "id", "kind", "shape", "x", "y", "w", "h", "from", "to", "start", "end", "text", "color", "style", "size",
-            "font", "align", "cols", "from_row", "to_row", "state", "icon", "meaning", "done", "maybe", "points", "heads", "place", "inside", "level", "rule",
+            "font", "align", "cols", "goal", "with", "from_row", "to_row", "state", "icon", "meaning", "done", "maybe", "points", "heads", "place", "inside", "level", "rule",
         ];
         if !KNOWN.contains(&field) {
             notes.push(format!("{who}: ignored `{key}`, there is no such field."));
@@ -180,10 +180,38 @@ fn find(items: &HashMap<String, String>, name: &str) -> Result<String, String> {
     Err(format!("there is no item \"{name}\"{hint}"))
 }
 
-/// The same on a board: an id, or the words of one item.
+/// The same on a board: an id, the words of one item, or the way to it, as in "Map / Town". One may leave out boxes on the way.
 pub fn find_on(board: &Board, name: &str) -> Result<String, String> {
-    let names = board.items.values().map(|i| (i.id.clone(), if i.is_solid() { crate::chalk::called(i).to_string() } else { String::new() })).collect();
-    find(&names, name)
+    let names: HashMap<String, String> = board.items.values().map(|i| (i.id.clone(), if i.is_solid() { crate::chalk::called(i).to_string() } else { String::new() })).collect();
+    let whole = find(&names, name);
+    if whole.is_ok() {
+        return whole;
+    }
+    let same = |id: &str, words: &str| crate::chalk::norm(&names[id]) == crate::chalk::norm(words);
+    let mut way = crate::chalk::steps(name.trim());
+    let last = way.pop().unwrap_or_default();
+    let fits = |id: &&String| {
+        // The boxes around it, the nearest first, are searched for the names before it.
+        let mut around = board.around(id);
+        same(id, &last) && way.iter().rev().all(|w| around.any(|b| same(b, w)))
+    };
+    let mut there: Vec<&String> = names.keys().filter(|id| board.items[*id].is_solid()).filter(fits).collect();
+    there.sort();
+    match there.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => whole,
+        many => {
+            let mut ways: Vec<String> = many.iter().map(|id| crate::chalk::whole_way(board, id)).collect();
+            ways.sort();
+            ways.dedup();
+            if ways.len() == many.len() {
+                return Err(format!("several items say \"{}\". Say which: {}", name.trim(), ways.join(", ")));
+            }
+            // On one level only the ids tell them apart.
+            let ids: Vec<&str> = many.iter().map(|i| i.as_str()).collect();
+            Err(format!("\"{}\" fits several items ({}), use the id", name.trim(), ids.join(", ")))
+        }
+    }
 }
 
 fn read_place(v: &Value, inside: Option<&Value>, items: &HashMap<String, String>) -> Result<Place, String> {
@@ -887,7 +915,12 @@ pub fn slug(text: &str) -> String {
         }
     }
     let out = out.trim_matches('-');
-    if out.is_empty() { "item".into() } else { out.into() }
+    match out {
+        "" => "item".into(),
+        // What the colours mean has this one.
+        crate::chalk::LEGEND => "a-legend".into(),
+        _ => out.into(),
+    }
 }
 
 pub fn short(text: &str, most: usize) -> String {
@@ -955,6 +988,7 @@ fn new_item(id: &str, fields: &Fields, names: &Names, level: Option<&str>) -> Re
         return Ok(New { item, place: Place::default(), spot, sized: true, rule: false });
     }
     let sized = has("w") || has("h");
+    with_goal(&mut item);
     if kind == Kind::Section {
         if !has("w") {
             item.w = 240.0;
@@ -966,7 +1000,7 @@ fn new_item(id: &str, fields: &Fields, names: &Names, level: Option<&str>) -> Re
         let h = item.h;
         fit(&mut item, has("w"));
         if has("h") {
-            item.h = item.h.min(height_for(&item)).max(h);
+            item.h = if crate::chart::is(&item) { h.max(crate::plot::least(&item).1) } else { item.h.min(height_for(&item)).max(h) };
         }
     }
     let place = names.place(fields, level)?;
@@ -977,6 +1011,13 @@ fn new_item(id: &str, fields: &Fields, names: &Names, level: Option<&str>) -> Re
     }
     let spot = (has("x") || has("y")).then_some((item.x, item.y));
     Ok(New { item, place, spot, sized, rule: fields.get("rule") == Some(&json!(true)) })
+}
+
+/// A goal only means something in a chart.
+fn with_goal(item: &mut Item) {
+    if item.kind == Kind::Table && !item.goal.is_empty() && !crate::chart::is_style(item.style) {
+        item.style = crate::model::Style::Chart;
+    }
 }
 
 /// Pen points are kept relative to the stroke's own top left corner.
@@ -1063,8 +1104,22 @@ fn edit(
     }
     let resized = fields.contains_key("w") || fields.contains_key("h");
     let retyped = ["text", "size", "shape", "kind", "font"].iter().any(|f| fields.contains_key(*f));
-    if item.kind == Kind::Table && retyped && !desk.held.contains(id) {
-        fit(&mut item, resized);
+    let shown = fields.contains_key("style") || fields.contains_key("goal");
+    if fields.contains_key("goal") {
+        with_goal(&mut item);
+    }
+    if item.kind == Kind::Table && (retyped || shown) && !desk.held.contains(id) {
+        let was = crate::chart::is(&before);
+        if crate::chart::is(&item) {
+            if !resized {
+                crate::plot::refit(&before, &mut item);
+            }
+        } else {
+            if was {
+                item.cols.clear();
+            }
+            fit(&mut item, resized);
+        }
     }
     if item.is_solid() && retyped && matches!(item.kind, Kind::Box | Kind::Note | Kind::Text) && !desk.held.contains(id) {
         if item.kind == Kind::Text && !resized {
@@ -1332,7 +1387,8 @@ fn put(desk: &mut Desk, mut fresh: Vec<New>, arrows: Vec<Item>, report: &mut Rep
             scattered.push(id);
             continue;
         }
-        if n.item.kind == Kind::Pen {
+        // What the colours mean lies nowhere.
+        if matches!(n.item.kind, Kind::Pen | Kind::Legend) {
             continue;
         }
         let filled = n.item.kind == Kind::Section && waiting.iter().any(|w| w.place.inside.as_ref() == Some(&id));

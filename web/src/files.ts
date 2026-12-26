@@ -9,7 +9,8 @@ import { freeRoom } from "./more.ts";
 import { arrive, fit, reveal, takeView } from "./motion.ts";
 import { safe } from "./rich.ts";
 import { fileOf, isPdf } from "./sharp.ts";
-import { text, usual } from "./table.ts";
+import { offerChart } from "./numbers.ts";
+import { cellsOf, text, usual } from "./table.ts";
 import { app, around, ask, commit, contents, hooks, items, me, newId, select, selection, tell, toWorld, touches } from "./state.ts";
 
 const LARGEST = 200 << 20;
@@ -211,24 +212,6 @@ export async function showAll(section: string | null, file: string): Promise<voi
 const WORDS = /^(txt|text|md|markdown|csv|tsv)$/;
 const isWords = (f: File) => f.size < 2 << 20 && (WORDS.test(endOf(f.name)) || (!endOf(f.name) && f.type.startsWith("text/")));
 
-/** Cells separated by commas, semicolons or tabs, with quotes around those that hold one. */
-export function cellsOf(words: string): string[][] {
-  const head = words.split("\n", 1)[0]!, by = ["\t", ";", ","].map((c) => [c, head.split(c).length] as const).sort((a, b) => b[1] - a[1])[0]![0];
-  const rows: string[][] = [[""]];
-  let quoted = false;
-  for (let k = 0; k < words.length; k++) {
-    const c = words[k]!, row = rows.at(-1)!;
-    if (quoted) {
-      if (c === '"' && words[k + 1] === '"') row[row.length - 1] += words[++k];
-      else if (c === '"') quoted = false;
-      else row[row.length - 1] += c;
-    } else if (c === '"' && !row.at(-1)) quoted = true;
-    else if (c === by) row.push("");
-    else if (c === "\n") rows.push([""]);
-    else if (c !== "\r") row[row.length - 1] += c;
-  }
-  return rows.filter((r) => r.some((c) => c.trim()));
-}
 type Way = "table" | "note" | "boxes" | "file";
 function ways(name: string, words: string): [Way, string, string][] {
   const out: [Way, string, string][] = [], rows = /^(csv|tsv)$/.test(endOf(name)) ? cellsOf(words) : [];
@@ -266,6 +249,7 @@ async function wordsIn(f: File, words: string, way: Way, at: Point, go: Coming):
     i.w = i.cols.reduce((a, b) => a + b, 0);
     i.h = heightFor(i);
     go.put([go.beside(i, at)]);
+    offerChart([i.id]);
     if (rows.length <= ROWS + 1 && rows.every((r) => r.length <= COLUMNS)) return;
     note(`The first ${Math.min(rows.length - 1, ROWS)} of ${rows.length - 1} rows${wide === COLUMNS ? ` and ${COLUMNS} columns` : ""} are in the table. All of it is in the file beside it.`, 9000);
     return whole();
@@ -287,6 +271,7 @@ export async function takeWords(words: string, at: Point, title = ""): Promise<v
     if (!a.words) {
       if (a.problems) note(a.problems === 1 ? "One line could not be read." : `${a.problems} lines could not be read.`);
       go.made.push(...a.made);
+      offerChart(a.made);
     } else {
       go.put([go.beside(noteOf(words), at)]);
       if (words.trim().length > LETTERS) {

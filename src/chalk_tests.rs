@@ -10,25 +10,25 @@ use std::sync::Arc;
 fn agent() -> Who {
     Who { key: "pipe:1".into(), name: "Claude".into(), agent: true }
 }
-fn draw(h: &Arc<Hub>, lines: &str) -> Drawn {
+pub fn draw(h: &Arc<Hub>, lines: &str) -> Drawn {
     let d = scribble(h, lines);
     no_overlaps(&h.state().board);
     d
 }
-fn scribble(h: &Arc<Hub>, lines: &str) -> Drawn {
+pub fn scribble(h: &Arc<Hub>, lines: &str) -> Drawn {
     h.agent(&agent(), Mood::Working, "");
     let mut r = Reader::default();
     let n = r.number(lines);
     h.draw(&agent(), &mut r, n, Draw::default())
 }
 /// The board after some lines, which must all be fine.
-fn board(name: &str, lines: &str) -> Board {
+pub fn board(name: &str, lines: &str) -> Board {
     let h = hub(name);
     let d = draw(&h, lines);
     assert_eq!(d.problems, [], "{lines}");
     h.state().board.clone()
 }
-fn item<'a>(b: &'a Board, words: &str) -> &'a Item {
+pub fn item<'a>(b: &'a Board, words: &str) -> &'a Item {
     let all: Vec<&Item> = b.solids().filter(|i| i.text == words).collect();
     assert_eq!(all.len(), 1, "\"{words}\" in {:?}", b.items.values().map(|i| &i.text).collect::<Vec<_>>());
     all[0]
@@ -782,7 +782,7 @@ fn tables_are_lines_with_strokes_and_change_row_by_row() {
         assert_eq!(draw(&h, lines).problems, [], "{lines}");
         write(&h.state().board, &Show::default())
     };
-    let first = "Prices [blue]:\n  | What | Per kilo |\n  | Apples {green} | 3 |\n  | Pears | 4, or **5** in winter |\nShop -> Prices | Apples: sells\n";
+    let first = "Prices [blue]:\n  | What | Per kilo |\n  |---|:-:|\n  | Apples {green} | 3 |\n  | Pears | 4, or **5** in winter |\nShop -> Prices | Apples: sells\n";
     let with_dashes = first.replace("Per kilo |\n", "Per kilo |\n  |---|:--:|\n");
     assert_eq!(draw(&with_dashes), first);
     // Sent again nothing changes, also without the indent.
@@ -790,7 +790,7 @@ fn tables_are_lines_with_strokes_and_change_row_by_row() {
     // One row changes and keeps its colour, one is new, one goes.
     assert_eq!(draw("Prices:\n| Apples | 2 |\n| Plums | 6 |").matches('|').count(), first.matches('|').count() + 3);
     let now = draw("remove Prices | Pears\nPrices | Plums -> Market");
-    assert_eq!(now, "Prices [blue]:\n  | What | Per kilo |\n  | Apples {green} | 2 |\n  | Plums | 6 |\nShop -> Prices | Apples: sells\nPrices | Plums -> Market\n");
+    assert_eq!(now, "Prices [blue]:\n  | What | Per kilo |\n  |---|:-:|\n  | Apples {green} | 2 |\n  | Plums | 6 |\nShop -> Prices | Apples: sells\nPrices | Plums -> Market\n");
     let s = h.state();
     let table = s.board.solids().find(|i| i.kind == Kind::Table).unwrap();
     let arrow = s.board.arrows().find(|a| a.to_row == "Apples").unwrap();
@@ -1278,4 +1278,140 @@ fn a_long_flow_of_loose_boxes_goes_on_in_a_second_line_and_what_divides_stays_to
     let b = board("divided", &format!("{}\nStep number 6 -> Aside -> Step number 8", names.join(" -> ")));
     let (six, eight, aside) = (item(&b, "Step number 6"), item(&b, "Step number 8"), item(&b, "Aside"));
     assert!(six.x < aside.x && aside.x < eight.x);
+}
+
+#[test]
+fn a_place_that_leads_nowhere_costs_only_the_place() {
+    let h = hub("wrong-place");
+    let d = draw(&h, "Oven\nNote three [note, green, small, 300x120, below Nothing here]\nOven -> Gift [diamond, violet, right of Nobody]: warm\nBread [db, between Oven and Nobody]\nSelf [pill, below Self]\nIn [green, inside Nowhere]");
+    let said: Vec<(usize, &str)> = d.problems.iter().map(|(n, p)| (*n, p.as_str())).collect();
+    assert_eq!(said.iter().map(|s| s.0).collect::<Vec<_>>(), [2, 3, 4, 5, 6]);
+    assert_eq!(said[0].1, "there is no \"Nothing here\" to place it below. The rest of the line is drawn.");
+    let b = h.state().board.clone();
+    let note = item(&b, "Note three");
+    assert_eq!((note.kind, note.color.as_str(), note.size, note.w, note.h), (Kind::Note, "green", crate::model::Size::S, 300.0, 120.0));
+    assert_eq!((item(&b, "Gift").shape, arrow(&b, "Oven", "Gift").text.as_str()), (Shape::Diamond, "warm"));
+    assert_eq!((item(&b, "Bread").shape, item(&b, "Self").shape, item(&b, "In").color.as_str()), (Shape::Cylinder, Shape::Pill, "green"));
+    // The same for something that is there already: it changes, and it stays where it is.
+    let at = item(&b, "Oven").rect();
+    let d = draw(&h, "Oven [green, below Ovn]");
+    assert_eq!(d.problems[0].1, "there is no \"Ovn\" to place it below. Did you mean \"Oven\"? The rest of the line is drawn.");
+    let b = h.state().board.clone();
+    assert_eq!((item(&b, "Oven").color.as_str(), item(&b, "Oven").rect()), ("green", at));
+}
+
+#[test]
+fn a_way_as_look_writes_it_finds_the_box() {
+    let h = hub("ways");
+    draw(&h, "Map -> Bank\ninside Map:\n  Town -> Harbour\n  \"In / Out\"\ninside Map / Town:\n  Mill -> Barn\ninside Bank:\n  Town -> Vault\ninside Bank / Town:\n  Till\ninside \"In / Out\":\n  Gate");
+    let b = h.state().board.clone();
+    let find = |w: &str| crate::change::find_on(&b, w).map(|id| crate::chalk::whole_way(&b, &id));
+    for way in ["Map / Town", "Bank / Town", "Map / Town / Mill", "Map / \"In / Out\" / Gate"] {
+        assert_eq!(find(way).as_deref(), Ok(way));
+        // It is what `look` prints.
+        let shown = write(&b, &Show { inside: Some(&crate::change::find_on(&b, way.rsplit_once(" / ").unwrap().0).unwrap()), ..Default::default() });
+        assert!(shown.contains(&format!("inside {}:", way.rsplit_once(" / ").unwrap().0)), "{shown}");
+    }
+    assert_eq!((find("map / TOWN").as_deref(), find("Map / Barn").as_deref(), find("In / Out").as_deref()), (Ok("Map / Town"), Ok("Map / Town / Barn"), Ok("Map / \"In / Out\"")));
+    // Two with the same words are told apart by their way.
+    assert_eq!(find("Town"), Err("several items say \"Town\". Say which: Bank / Town, Map / Town".into()));
+    assert!(find("Bank / Mill").unwrap_err().starts_with("there is no item \"Bank / Mill\""));
+}
+
+#[test]
+fn a_box_called_legend_is_a_box_and_the_legend_is_none() {
+    let h = hub("legend-box");
+    let d = draw(&h, "Legend: the old story -> Map\nMap [green]");
+    assert_eq!((d.items, d.notes.len()), (2, 0));
+    let d = draw(&h, "[green] means paid");
+    // It is not on the board, so it is not counted and has no place that could be taken.
+    assert_eq!((d.items, d.notes, d.report.notes, d.problems), (0, vec![], vec![], vec![]));
+    let b = h.state().board.clone();
+    assert_eq!((item(&b, "Legend\nthe old story").kind, b.legend().unwrap().text.as_str()), (Kind::Box, "green: paid"));
+    assert!(text(&b).ends_with("[green] means paid\n") && text(&b).contains("Legend: the old story"), "{}", text(&b));
+    assert_ne!(item(&b, "Legend\nthe old story").id, "legend");
+    draw(&h, "[red] means late\nLegend [red]\n[green] means");
+    let b = h.state().board.clone();
+    assert_eq!((b.legend().unwrap().text.as_str(), item(&b, "Legend\nthe old story").color.as_str(), b.solids().count()), ("red: late", "red", 2));
+    // A file from before, in which the box has the id.
+    let h = hub("legend-old");
+    h.state().board.items.insert("legend".into(), { let mut i = Item::new("legend", Kind::Box); i.text = "Legend\ngreen: old".into(); (i.w, i.h) = (120.0, 60.0); i });
+    draw(&h, "Shop [green]\n[green] means new\n[red] means late");
+    let b = h.state().board.clone();
+    assert_eq!((b.get("legend").unwrap().text.as_str(), b.legend().unwrap().text.as_str()), ("Legend\ngreen: old", "green: new\nred: late"));
+    assert_eq!(crate::draw::legends(&b)[0].list, [("green".to_string(), "new".to_string())]);
+}
+
+#[test]
+fn quotes_work_in_brackets_as_everywhere() {
+    let h = hub("comma-names");
+    let d = draw(&h, "\"Alpha, first\" -> \"Salt and pepper\" -> Beta\n\"Say \\\"hi\\\", you\"\nNote one [below \"Alpha, first\", green]\nThree [between \"Alpha, first\" and Beta]\nFour [pill, between \"Salt and pepper\" and \"Beta\", 200x60]\nFive [right of \"Say \\\"hi\\\", you\"]\nBox:\n  Six\nSeven [inside \"Box\", db]");
+    assert_eq!((d.problems, d.notes), (vec![], vec![]));
+    let b = h.state().board.clone();
+    let (alpha, one) = (item(&b, "Alpha, first"), item(&b, "Note one"));
+    assert!(one.y >= alpha.y + alpha.h && one.color == "green");
+    let (salt, beta, four) = (item(&b, "Salt and pepper"), item(&b, "Beta"), item(&b, "Four"));
+    assert!((four.w, four.h, four.shape) == (200.0, 60.0, Shape::Pill) && salt.x < beta.x);
+    assert!(item(&b, "Five").x >= item(&b, "Say \"hi\", you").x + item(&b, "Say \"hi\", you").w);
+    assert_eq!((home(&b, "Seven").as_str(), item(&b, "Seven").shape), ("Box", Shape::Cylinder));
+    // Without them the comma ends the name, and the answer says what helps.
+    let d = draw(&h, "Eight [below Alpha, first]\nremove \"Alpha, first\", Beta");
+    assert_eq!(d.problems[0].1, "there is no \"Alpha\" to place it below. A name with a comma needs quotes, as in below \"alpha, first\". The rest of the line is drawn.");
+    assert!(!h.state().board.solids().any(|i| i.text == "Beta" || i.text == "Alpha, first"));
+}
+
+#[test]
+fn a_line_of_dashes_says_where_the_words_stand() {
+    let h = hub("sides");
+    let lines = "Prices:\n  | What | Price {green} | Left |\n  |---|---:|:-:|\n  | Bread | 3.50 | 12 |\n  | Butter cake | 12 | 3 {red} |\n";
+    let d = draw(&h, lines);
+    assert_eq!((d.problems, d.notes), (vec![], vec![]));
+    let b = h.state().board.clone();
+    let t = b.solids().find(|i| i.kind == Kind::Table).unwrap().clone();
+    // The colour comes last, so that an older White reads it as before.
+    assert_eq!(t.text, "Prices\nWhat | Price {right} {green} | Left {center}\nBread | 3.50 | 12\nButter cake | 12 | 3 {red}");
+    assert_eq!(text(&b), lines);
+    assert_eq!((draw(&h, lines).step, draw(&h, "Prices:\n| What | Price | Left |\n|---|---|---|\n| Bread | 3.50 | 12 |").step), (0, 0), "sent again nothing changes");
+    let g = crate::table::grid(&t);
+    use crate::table::Side::*;
+    assert_eq!((&g.sides[0], &g.sides[2]), (&vec![Left, Right, Center], &vec![Left, Right, Center]));
+    // The words end where their column ends.
+    let end = |word: &str| {
+        let svg = crate::draw::svg(&b, None, crate::paint::paint("day"), false, std::path::Path::new(""));
+        let at = svg.svg.split("<text ").find(|t| t.contains(&format!(">{word}<"))).unwrap_or_else(|| panic!("no {word}")).split("x=\"").nth(1).unwrap().split('"').next().unwrap().parse::<f64>().unwrap();
+        at + g.cells.iter().flatten().flatten().find(|r| r.runs.iter().any(|x| x.text == word)).unwrap().w
+    };
+    let edge = t.x + g.xs[2] - crate::table::PADDING.0;
+    for w in ["Price", "3.50"] {
+        assert!((end(w) - edge).abs() < 0.2, "{w}: {} {edge}", end(w));
+    }
+    // One goes back to the left, a new number keeps its place, and documents say it, too.
+    draw(&h, "Prices:\n| What | Cost | Left |\n|---|:---|---|\n| Bread | 4 | 11 |");
+    let shown = text(&h.state().board);
+    assert_eq!(shown, "Prices:\n  | What | Cost {green} | Left |\n  |---|---|:-:|\n  | Bread | 4 | 11 |\n  | Butter cake | 12 | 3 {red} |\n");
+    let page = crate::office::Page { from: None, title: "T".into(), board: b.clone(), files: "".into() };
+    let md = String::from_utf8(crate::office::make("md", &[page], "T").unwrap()).unwrap();
+    assert!(md.contains("| What | Price | Left |\n| --- | ---: | :-: |\n| Bread | 3.50 | 12 |"), "{md}");
+    // A table without a name is still the same one.
+    let h = hub("sides-bare");
+    let lines = "| Name | Age |\n|---|---:|\n| Ann | 30 |";
+    draw(&h, lines);
+    assert_eq!((draw(&h, lines).step, h.state().board.solids().count()), (0, 1));
+}
+
+#[test]
+fn language_md_says_all_that_there_is() {
+    let md = include_str!("../LANGUAGE.md");
+    let missing: Vec<String> = crate::chalk::known_details().into_iter().chain(crate::icons::names().map(str::to_string)).filter(|w| !md.contains(&format!("`{w}`")) && !md.contains(&format!("[{w}]")) && !md.contains(&format!("`{w} "))).collect();
+    assert_eq!(missing, Vec::<String>::new());
+    // And all that every agent is told in the text of the tool.
+    let rules = crate::tools::RULES;
+    let bracket = rules.split_once("details, also of known items: ").unwrap().1.split_once('\n').unwrap().0;
+    for w in bracket.split([',', ' ']).filter(|w| w.len() > 2 && !["colour", "Backend", "right", "page", "the"].contains(w)) {
+        assert!(md.contains(&format!("`{w}")) || md.contains(&format!("{w}`")), "{w}");
+    }
+    for said in ["] means ", "`---`", "[maybe]", "[heading]", "inside Checkout:", "remove A -> B", "=>", "[chart]", "**bold**", "[link](", "icon cart", "|---|---:|"] {
+        assert!(md.contains(said), "{said}");
+    }
+    assert!(!md.contains(['\u{2013}', '\u{2014}']));
 }

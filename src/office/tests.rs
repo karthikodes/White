@@ -355,3 +355,137 @@ fn dates_and_sums_are_right() {
     assert_eq!(crc(b"123456789"), 0xCBF4_3926);
     assert_eq!([0, 59, 19_782, 20_812].map(date), [(1970, 1, 1), (1970, 3, 1), (2024, 2, 29), (2026, 12, 25)]);
 }
+
+/// The cells of a sheet, by their names.
+fn cells(sheet: &str) -> HashMap<String, String> {
+    let doc = resvg::usvg::roxmltree::Document::parse(sheet).unwrap();
+    doc.descendants().filter(|n| n.has_tag_name("c") || n.tag_name().name() == "c").map(|c| {
+        let of = |tag: &str| c.descendants().find(|n| n.tag_name().name() == tag).and_then(|n| n.text()).unwrap_or("").to_string();
+        (c.attribute("r").unwrap().to_string(), if c.attribute("t").is_some() { of("t") } else { of("v") })
+    }).collect()
+}
+#[test]
+fn charts_are_real_ones_whose_numbers_are_the_ones_in_their_sheets() {
+    let ten = crate::chart_tests::TEN.iter().map(|(style, goal, text)| { let mut i = crate::chart_tests::table(style, text); i.goal = (*goal).into(); i });
+    let (mut seen, mut empty) = (0, 0);
+    let drawn = crate::echarts_tests::TEN.iter().map(|(style, text, with)| { let mut i = crate::chart_tests::table(style, text); i.with = (*with).into(); i });
+    for (n, mut i) in ten.chain(drawn).chain(crate::chart_tests::random_charts(60)).enumerate() {
+        i.id = "t".into();
+        (i.w, i.h) = crate::plot::usual(&i);
+        let page = Page { title: "One".into(), board: Board { items: [(i.id.clone(), i.clone())].into(), ..Default::default() }, from: None, files: "/nowhere".into() };
+        for kind in ["pptx", "docx", "xlsx"] {
+            let file = make(kind, std::slice::from_ref(&page), "One").unwrap();
+            let texts = whole(&file);
+            let Some((name, chart)) = texts.iter().find(|(name, _)| name.contains("/charts/chart1.xml") && !name.ends_with(".rels")) else {
+                assert!(!chart::real(&i), "{kind}: {}", i.text);
+                // What ECharts draws is a picture there, except in a workbook, which has the numbers.
+                assert!(!crate::echarts::is(&i) || kind == "xlsx" || texts.values().any(|t| t.contains("media/image1.png")), "{kind}: {}", i.text);
+                empty += 1;
+                continue;
+            };
+            let numbers = if kind == "xlsx" { cells(&texts["xl/worksheets/sheet1.xml"]) } else {
+                let folder = name.split('/').next().unwrap();
+                cells(&whole(&parts(&file)[&format!("{folder}/embeddings/numbers1.xlsx")])["xl/worksheets/sheet1.xml"])
+            };
+            // What a chart says it has from a cell is in that cell.
+            let doc = resvg::usvg::roxmltree::Document::parse(chart).unwrap();
+            for r in doc.descendants().filter(|n| matches!(n.tag_name().name(), "strRef" | "numRef")) {
+                let of = |tag: &str| r.descendants().find(|n| n.tag_name().name() == tag).unwrap();
+                let (_, range) = of("f").text().unwrap().rsplit_once('!').unwrap();
+                let range = range.replace('$', "");
+                let first = range.split(':').next().unwrap();
+                let letters: String = first.chars().take_while(char::is_ascii_alphabetic).collect();
+                let row: usize = first[letters.len()..].parse().unwrap();
+                for p in r.descendants().filter(|n| n.tag_name().name() == "pt") {
+                    let at = format!("{letters}{}", row + p.attribute("idx").unwrap().parse::<usize>().unwrap());
+                    let (said, there) = (p.descendants().find(|n| n.tag_name().name() == "v").and_then(|n| n.text()).unwrap_or(""), numbers.get(&at).map_or("", String::as_str));
+                    assert_eq!(said, there, "{kind} {n}, {at}: {}", i.text);
+                    seen += 1;
+                }
+            }
+            // Every colour is one, and nothing is drawn that is no number.
+            assert!(!chart.contains("NaN") && !chart.contains("inf<"), "{chart}");
+        }
+    }
+    assert!(seen > 3_000 && empty < 90, "{seen} {empty}");
+}
+
+#[test]
+fn a_waterfall_is_worked_out_by_its_sheet() {
+    let i = crate::chart_tests::table("waterfall", "Profit\nSales | $900\nBeans | -$320\n= Gross |\nPay | -$700\nGrant | $60\n= Left |");
+    let d = chart::data(&i).unwrap();
+    let said = |c: &excel::Cell| match c { excel::Cell::Words(t) => t.clone(), excel::Cell::Number(v, f) => format!("{v} {f}"), excel::Cell::Sum(f, v, _) => format!("={f} {v}"), excel::Cell::None => String::new() };
+    let row = |n: usize| d.rows[n].iter().map(said).collect::<Vec<_>>().join(" | ");
+    assert_eq!(row(0), " | Profit | Level | Foot | Sum | Up | Down | Up below zero | Down below zero | Top");
+    assert!(row(1).starts_with("Sales | 900 \"$\"0 | =B2 900"), "{}", row(1));
+    assert!(row(3).starts_with("Gross | =C3 580 | =B4 580"), "{}", row(3));
+    assert!(row(4).starts_with("Pay | -700 \"$\"0 | =C4+B5 -120 | =MAX(0,MIN(C4,C5))+MIN(0,MAX(C4,C5)) 0 | 0 \"$\"0 | "), "{}", row(4));
+    assert!(row(4).contains("=IF(B5<0,MAX(0,C4)-MAX(0,C5),0) 580") && row(4).contains("=IF(B5<0,MIN(0,C5)-MIN(0,C4),0) -120"), "{}", row(4));
+}
+
+#[test]
+fn mermaid_draws_what_it_can_and_a_page_with_more_stays_a_flowchart() {
+    let page = |items: Vec<Item>| Board { items: items.into_iter().enumerate().map(|(k, mut i)| { i.id = format!("i{k}"); (i.id.clone(), i) }).collect(), ..Default::default() };
+    let t = crate::chart_tests::table;
+    let mut sales = t("columns", "Sales\n | Bags\nJan | 210\nFeb | 1,248");
+    sales.goal = "350".into();
+    assert_eq!(markdown::mermaid(&page(vec![sales.clone()]), None), "xychart-beta\n  title \"Sales\"\n  x-axis [\"Jan\", \"Feb\"]\n  y-axis \"Bags\"\n  bar [210, 1248]\n  line [350, 350]\n");
+    assert_eq!(markdown::mermaid(&page(vec![t("ring", "Pay\nShop | 30%\nBar \"B\" | 70%")]), None), "pie showData title Pay\n  \"Shop\" : 30\n  \"Bar 'B'\" : 70\n");
+    assert_eq!(markdown::mermaid(&page(vec![t("sankey", "Beans\nFrom | To | Bags\nPeru | Shop, web | 1,200")]), None), "sankey-beta\n\n\"Peru\",\"Shop, web\",1200\n");
+    // Mermaid has no steps, no gaps and nothing side by side.
+    for other in [t("waterfall", "A\nSales | 9\nPay | -3"), t("columns", "A\n | X | Y\nJan | 1 | 2"), t("line", "A\nJan | 1\nFeb | \nMar | 3")] {
+        assert!(markdown::mermaid(&page(vec![other]), None).starts_with("flowchart"));
+    }
+    assert!(markdown::mermaid(&page(vec![sales, Item::new("b", Kind::Box)]), None).starts_with("flowchart"));
+    let md = markdown::write(&[Page { title: "One".into(), board: page(vec![t("waterfall", "Profit\nSales | 9\nPay | -3\n= Left |")]), from: None, files: "/nowhere".into() }], "One");
+    assert!(md.contains("| Pay | -3 |\n| Left | 6 |"), "{md}");
+}
+
+/// Where each chart and each of its words is on a slide, in thousandths of its width.
+fn placed(slide: &str) -> Vec<(String, [i64; 4])> {
+    slide.split("<p:graphicFrame>").skip(1).map(|f| {
+        let of = |a: &str| f.split(&format!("{a}=\"")).nth(1).unwrap().split('"').next().unwrap().to_string();
+        let n = |a: &str| of(a).parse::<i64>().unwrap() / 12_192;
+        (of("name"), [n(" x"), n(" y"), n("cx"), n("cy")])
+    }).collect()
+}
+#[test]
+fn charts_fill_their_slides_and_no_name_is_said_twice() {
+    let t = crate::chart_tests::table;
+    let page = |title: &str, items: Vec<(f64, f64, Item)>| Page { title: title.into(), board: Board { items: items.into_iter().enumerate().map(|(k, (x, y, mut i))| {
+        i.id = format!("i{k}");
+        (i.x, i.y) = (x, y);
+        if i.kind == Kind::Table { (i.w, i.h) = crate::plot::usual(&i); }
+        (i.id.clone(), i)
+    }).collect(), ..Default::default() }, from: None, files: "/nowhere".into() };
+    let one = |name: &str| t("columns", &format!("{name}\nJan | 3\nFeb | 5"));
+    let slides = |p: &Page| { let x = whole(&make("pptx", std::slice::from_ref(p), &p.title).unwrap()); (1..).map_while(|k| x.get(&format!("ppt/slides/slide{k}.xml")).cloned()).collect::<Vec<_>>() };
+    // Alone, and called as the slide: from edge to edge, and without its name.
+    let alone = page("Sales", vec![(0.0, 0.0, one("Sales"))]);
+    let s = slides(&alone);
+    assert_eq!(s.len(), 1);
+    let at = &placed(&s[0])[0].1;
+    assert!(at[0] == 45 && (at[2] - 908).abs() < 3 && (at[3] - 439).abs() < 3, "{at:?}");
+    assert!(whole(&make("pptx", &[alone], "Sales").unwrap())["ppt/charts/chart1.xml"].contains("autoTitleDeleted val=\"1\""));
+    assert!(whole(&make("pptx", &[page("Shop", vec![(0.0, 0.0, one("Sales"))])], "Shop").unwrap())["ppt/charts/chart1.xml"].contains("<a:t>Sales</a:t>"));
+    // Rows of three, one and five. The slides go by the name of the page, and one chart alone by its own.
+    let mut all: Vec<(f64, f64, Item)> = (0..3).map(|k| (k as f64 * 500.0, 0.0, one(&format!("A{k}")))).collect();
+    all.push((0.0, 400.0, one("Alone")));
+    all.extend((0..5).map(|k| (k as f64 * 500.0, 800.0, one(&format!("B{k}")))));
+    let p = page("Year", all);
+    let names: Vec<String> = slides::plan(std::slice::from_ref(&p), "Year").into_iter().map(|s| s.title).collect();
+    assert_eq!(names, ["Year", "Year, 2", "Alone", "Year, 3", "Year, 4", "B4"]);
+    let s = slides(&p);
+    assert_eq!(s[1..].iter().map(|s| placed(s).len()).collect::<Vec<_>>(), [3, 1, 2, 2, 1]);
+    for s in &s[1..] {
+        let at = placed(s);
+        assert!(at.iter().all(|a| (a.1[3] - 439).abs() < 3), "{at:?}");
+        assert!(at[0].1[0] == 45 && (at.last().unwrap().1[0] + at.last().unwrap().1[2] - 953).abs() < 4, "{at:?}");
+        assert!(at.windows(2).all(|w| w[0].1[0] + w[0].1[2] < w[1].1[0]));
+    }
+    // Beside something else a chart stays where it is.
+    let mut b = Item::new("b", Kind::Box);
+    (b.w, b.h, b.text) = (160.0, 56.0, "Shop".into());
+    let s = slides(&page("Mix", vec![(0.0, 0.0, one("Sales")), (500.0, 0.0, b)]));
+    assert!(placed(&s[0])[0].1[2] < 700);
+}

@@ -122,3 +122,31 @@ test("an arrow hangs on a row, follows when rows come and when its words change,
   // The column grew with the longer word, for everybody.
   assert.ok(svg.includes(">Williams"), svg.match(/>[^<>]*<\/text>/g)?.join());
 });
+
+test("numbers stand on the right when the line of dashes says so, and stay there when a word changes", async () => {
+  await claude.call("draw", { lines: "Prices:\n| What | Price {green} |\n|---|---:|\n| Bread with butter | 3 |\n| Cake | 12 |" });
+  await words("Prices\nWhat | Price {right} {green}\nBread with butter | 3\nCake | 12");
+  await p.keyboard.press("1");
+  await p.waitForTimeout(600);
+  // Where the ink of a cell begins and ends, from the edges of its column.
+  const ink = (row: number, column: number) => p.evaluate(([row, column]) => {
+    const w = (window as any).whiteboard, t = [...w.items.values()].find((i: any) => i.kind === "table"), v = w.view, c = document.querySelector("canvas")!, d = c.width / c.clientWidth;
+    const from = t.cols.slice(0, column).reduce((a: number, b: number) => a + b, 0), high = 36, top = t.y + t.h - (3 - row!) * high;
+    const x = Math.round((t.x + from - v.x) * v.zoom * d), y = Math.round((top + 6 - v.y) * v.zoom * d), wide = Math.round(t.cols[column!] * v.zoom * d), tall = Math.round((high - 12) * v.zoom * d);
+    const px = c.getContext("2d")!.getImageData(x, y, wide, tall).data, dark: number[] = [];
+    for (let k = 0; k < px.length; k += 4) if (px[k + 3]! > 200 && px[k]! + px[k + 1]! + px[k + 2]! < 420) dark.push((k / 4) % wide);
+    return [Math.min(...dark) / d / v.zoom, (wide - Math.max(...dark)) / d / v.zoom] as [number, number];
+  }, [row, column] as const);
+  for (const [row, column, end] of [[1, 0, 0], [2, 0, 0], [1, 1, 1], [2, 1, 1]] as const) {
+    const at = await ink(row, column);
+    assert.ok(at[end] > 11 && at[end] < 18, `row ${row}, column ${column}: ${at}`);
+  }
+  // New words in the head: the column keeps its colour and its side, and an agent reads both.
+  const t = await table();
+  await p.mouse.dblclick(...await p.evaluate((t: any) => { const v = (window as any).whiteboard.view; return [(t.x + t.cols[0] + 20 - v.x) * v.zoom, (t.y + t.h - 3 * 36 + 18 - v.y) * v.zoom] as [number, number]; }, t));
+  await p.keyboard.press("ControlOrMeta+a");
+  await p.keyboard.type("Euro");
+  await p.keyboard.press("Escape");
+  await words("Prices\nWhat | Euro {right} {green}\nBread with butter | 3\nCake | 12");
+  assert.match((await claude.call("look")).text, /\| What \| Euro \{green\} \|\n {2}\|---\|---:\|\n/);
+});

@@ -1,5 +1,5 @@
 // After a release: puts its version and the SHA-256 of its files into install.sh and the plugin, which take nothing else.
-//   gh release download v0.3.0 -p SHA256SUMS -O /tmp/SHA256SUMS && node tools/ready.mjs /tmp/SHA256SUMS
+//   gh release download v0.4.0 -p SHA256SUMS -O /tmp/SHA256SUMS && node tools/ready.mjs /tmp/SHA256SUMS
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 

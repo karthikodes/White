@@ -18,6 +18,8 @@ struct Doc<'a> {
     out: String,
     links: Links,
     pictures: Vec<(Vec<u8>, &'static str)>,
+    /// With whether their names stand in them.
+    charts: Vec<(Item, bool)>,
     /// The numbered lists, by the number each begins with.
     lists: Vec<u32>,
     page: &'a Page,
@@ -28,7 +30,7 @@ struct Doc<'a> {
 pub fn write(pages: &[Page], title: &str) -> Result<Vec<u8>, String> {
     let first = pages.first().ok_or("There is nothing on it yet.")?;
     let parts = outline::read(pages, title);
-    let mut d = Doc { out: String::new(), links: Links::default(), pictures: vec![], lists: vec![], page: first, level: None };
+    let mut d = Doc { out: String::new(), links: Links::default(), pictures: vec![], charts: vec![], lists: vec![], page: first, level: None };
     d.links.to("styles", "styles.xml", false);
     d.links.to("numbering", "numbering.xml", false);
     d.words("Title", &plain_run(title));
@@ -112,12 +114,22 @@ impl Doc<'_> {
                     chains.iter().for_each(|c| self.words("Caption", &plain_run(c)));
                 }
                 Block::Picture(i) => self.photo(i),
-                Block::Table { name, rows } => {
+                Block::Chart { item, name, .. } if super::chart::real(item) => self.chart(item, *name != p.name),
+                Block::Chart { item, name, rows } => {
+                    // Word has nothing like it, so there is a picture of it, and its numbers.
+                    let mut i = item.clone();
+                    if *name == p.name {
+                        i.text = format!("\n{}", i.text.split_once('\n').map_or("", |t| t.1));
+                    }
+                    self.photo(&i);
+                    self.table(rows, &[]);
+                }
+                Block::Table { name, rows, sides } => {
                     if !name.is_empty() && *name != p.name {
                         let bold = run(name, "<w:b/>");
                         self.words("", &bold);
                     }
-                    self.table(rows);
+                    self.table(rows, sides);
                 }
             }
         }
@@ -226,7 +238,10 @@ impl Doc<'_> {
         if p.meaning == Some(Meaning::Task) || p.done.is_some() { self.tick(p.done == Some(true), 0, &runs) } else { self.list(1, 0, &runs) }
         self.lines(rest, "", 1);
     }
-    fn table(&mut self, rows: &[Vec<String>]) {
+    fn table(&mut self, rows: &[Vec<String>], sides: &[crate::table::Side]) {
+        // The numbers of a chart may have no heads.
+        let head = rows.first().is_some_and(|r| r.iter().any(|c| !c.is_empty()));
+        let rows = if head || rows.len() < 2 { rows } else { &rows[1..] };
         let wide = rows.first().map_or(1, Vec::len).max(1);
         // A small one is not torn apart by the end of a page.
         let together = rows.len() < 16;
@@ -235,12 +250,17 @@ impl Doc<'_> {
         let (sum, all) = (need.iter().sum::<f64>(), 9400.0f64.min(need.iter().sum::<f64>() * 150.0 + 240.0 * wide as f64));
         let width: Vec<i64> = need.iter().map(|n| (n / sum * all) as i64).collect();
         let grid: String = width.iter().map(|w| format!("<w:gridCol w:w=\"{w}\"/>")).collect();
-        let _ = write!(self.out, "<w:tbl><w:tblPr><w:tblStyle w:val=\"Board\"/><w:tblW w:w=\"{}\" w:type=\"dxa\"/><w:tblLook w:val=\"0420\" w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>{grid}</w:tblGrid>", width.iter().sum::<i64>());
+        let _ = write!(self.out, "<w:tbl><w:tblPr><w:tblStyle w:val=\"Board\"/><w:tblW w:w=\"{}\" w:type=\"dxa\"/><w:tblLook w:val=\"0420\" w:firstRow=\"{}\" w:lastRow=\"0\" w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>{grid}</w:tblGrid>", width.iter().sum::<i64>(), u8::from(head));
         for (n, row) in rows.iter().enumerate() {
-            self.out.push_str(if n == 0 { "<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>" } else { "<w:tr><w:trPr><w:cantSplit/></w:trPr>" });
+            self.out.push_str(if n == 0 && head { "<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>" } else { "<w:tr><w:trPr><w:cantSplit/></w:trPr>" });
             for (k, cell) in row.iter().enumerate() {
-                let runs = self.runs(&outline::line(cell), if n == 0 || k == 0 { "<w:b/>" } else { "" });
-                let _ = write!(self.out, "<w:tc><w:tcPr><w:tcW w:w=\"{}\" w:type=\"dxa\"/></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"Cell\"/>{}{}</w:pPr>{runs}</w:p></w:tc>", width[k], if together && n + 1 < rows.len() { "<w:keepNext/>" } else { "" }, bidi(&runs));
+                let at = match sides.get(k) {
+                    Some(crate::table::Side::Right) => "<w:jc w:val=\"right\"/>",
+                    Some(crate::table::Side::Center) => "<w:jc w:val=\"center\"/>",
+                    _ => "",
+                };
+                let runs = self.runs(&outline::line(cell), if n == 0 && head || k == 0 { "<w:b/>" } else { "" });
+                let _ = write!(self.out, "<w:tc><w:tcPr><w:tcW w:w=\"{}\" w:type=\"dxa\"/></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"Cell\"/>{}{}{at}</w:pPr>{runs}</w:p></w:tc>", width[k], if together && n + 1 < rows.len() { "<w:keepNext/>" } else { "" }, bidi(&runs));
             }
             self.out.push_str("</w:tr>");
         }
@@ -261,6 +281,14 @@ impl Doc<'_> {
             self.show(png, "png", (w * POINT * k, h * POINT * k), alt, goes_on);
         }
     }
+    /// A chart of Word itself, with its numbers behind it. Its name is left out where it is the heading above.
+    fn chart(&mut self, i: &Item, title: bool) {
+        self.charts.push((i.clone(), title));
+        let link = self.links.to("chart", &format!("charts/chart{}.xml", self.charts.len()), false);
+        let k = (WIDE / (i.w * POINT)).min(HIGH / (i.h * POINT)).min(1.1);
+        let (w, h, id, name) = ((i.w * POINT * k) as i64, (i.h * POINT * k) as i64, self.out.len(), esc(&crate::change::short(&outline::called(i), 200)));
+        let _ = write!(self.out, "<w:p><w:pPr><w:pStyle w:val=\"Picture\"/></w:pPr><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{w}\" cy=\"{h}\"/><wp:docPr id=\"{id}\" name=\"Chart {id}\" descr=\"{name}\"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"{0}\"><c:chart xmlns:c=\"{0}\" r:id=\"{link}\"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>", super::chart::CHART);
+    }
     fn photo(&mut self, i: &Item) {
         if let Some((bytes, end)) = super::picture(&self.page.files, i) {
             self.show(bytes, end, (i.w * POINT, i.h * POINT), &outline::called(i), false);
@@ -280,7 +308,10 @@ impl Doc<'_> {
     fn done(self, title: &str) -> Result<Vec<u8>, String> {
         let mut zip = Zip::default();
         let part = |name: &str, kind| (format!("word/{name}.xml"), kind);
-        frame(&mut zip, title, "word/document.xml", &[part("document", "wordprocessingml.document.main"), part("styles", "wordprocessingml.styles"), part("numbering", "wordprocessingml.numbering")]);
+        let mut types = vec![part("document", "wordprocessingml.document.main"), part("styles", "wordprocessingml.styles"), part("numbering", "wordprocessingml.numbering")];
+        types.extend((1..=self.charts.len()).map(|k| part(&format!("charts/chart{k}"), "drawingml.chart")));
+        frame(&mut zip, title, "word/document.xml", &types);
+        self.charts.iter().enumerate().for_each(|(k, (i, title))| super::charts(&mut zip, "word", k + 1, i, 1000, *title));
         zip.text("word/document.xml", &format!("{XML}<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"{REL}\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" mc:Ignorable=\"w14\"><w:body>{}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1250\" w:right=\"1250\" w:bottom=\"1250\" w:left=\"1250\" w:header=\"700\" w:footer=\"700\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>", self.out));
         zip.text("word/_rels/document.xml.rels", &self.links.xml());
         zip.text("word/styles.xml", &styles());

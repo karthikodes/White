@@ -1,7 +1,8 @@
 // Movement: the view gliding, an agent's items appearing one by one, moved items sliding to their new place.
 import { type Item, type Point, type Rect } from "./look.ts";
-import { all, app, around, boundsOf, boundsOfAll, here, hooks, inOrder, items, on, send, tell, toWorld, touches, view, type Change } from "./state.ts";
+import { all, app, around, boundsOf, here, hooks, inOrder, items, on, send, tell, toWorld, touches, view, type Change } from "./state.ts";
 import { pageId } from "./key.ts";
+import { seenOf } from "./legend.ts";
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 export const still = () => calm.matches;
@@ -218,7 +219,8 @@ export function follow(first = false): void {
   if (canSee(inOrder())) return;
   const least = innerWidth < 720 ? 0.5 : 0.35;
   const most = first ? 1.15 : (trip?.to ?? view).zoom;
-  const all = boundsOfAll()!;
+  const all = seenOf(items.values());
+  if (!all) return;
   if (zoomFor(all) >= least) return fit(true, all, most);
   // Too much to read all at once: stay with what the agent is working on.
   const now = recent.map((id) => items.get(id)).filter((i): i is Item => !!i);
@@ -272,7 +274,7 @@ function readable(area: Rect): Rect {
   const m = margins(), w = Math.min(area.w, (innerWidth - m.left - m.right) / least), h = Math.min(area.h, (innerHeight - m.top - m.bottom) / least);
   return { x: area.x, y: area.y, w, h };
 }
-export function fit(smooth = true, area: Rect | null = boundsOfAll(), most = 1.15): void {
+export function fit(smooth = true, area: Rect | null = seenOf(items.values()), most = 1.15): void {
   const to = aim(area, most);
   hooks.framed(to);
   goTo(to, smooth);
@@ -318,6 +320,6 @@ hooks.opened = () => {
       return goTo({ x: old.x, y: old.y, zoom: old.zoom }, false);
     }
   } catch { /* first visit */ }
-  const all = boundsOfAll();
+  const all = seenOf(items.values());
   fit(false, all && readable(all));
 };

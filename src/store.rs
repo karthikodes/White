@@ -1,6 +1,8 @@
 //! The board file: one readable JSON file with one line for each item, saved so it can never be half written.
 
 use crate::model::{Board, Item};
+use crate::swap::{self, Late, Put, Stamp};
+pub use crate::swap::stamp;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::io::{self, Write};
@@ -121,6 +123,11 @@ pub fn is_newer(text: &str) -> bool {
     serde_json::from_str::<Value>(text).is_ok_and(|v| v["format"].as_str().is_some_and(|f| f.starts_with("board ") || f.starts_with("ai-whiteboard ")))
 }
 
+/// Not a whole file, as it is while somebody writes it. The marks of git are no such thing.
+pub fn is_half(text: &str) -> bool {
+    !text.contains("<<<<<<< ") && serde_json::from_str::<Value>(text).is_err()
+}
+
 /// "shop" for shop.board.json, shop.json and shop.
 pub fn stem(path: &Path) -> String {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("board");
@@ -140,34 +147,6 @@ pub fn short_hash(bytes: &[u8]) -> String {
     format!("{:016x}", std::hash::Hasher::finish(&h))
 }
 
-/// Writes next to the file, makes sure it is on disk, then renames over the old one.
-pub fn replace(path: &Path, text: &str) -> io::Result<Stamp> {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("board");
-    let temp = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
-    let result = (|| {
-        let mut f = std::fs::File::create(&temp)?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        if let Ok(old) = std::fs::metadata(path) {
-            f.set_permissions(old.permissions())?;
-        }
-        let made = stamp(&temp);
-        crate::home::swap(&temp, path)?;
-        Ok(made)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    result
-}
-
-/// What a file looks like from outside. If this did not change, neither did the file.
-type Stamp = Option<(SystemTime, u64)>;
-pub fn stamp(path: &Path) -> Stamp {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
-}
-
 /// Saves a page, and never writes over something that somebody else put into the file.
 pub struct Keeper {
     pub path: PathBuf,
@@ -184,6 +163,8 @@ pub struct Keeper {
     pub boards: Option<PathBuf>,
     /// The copy while the file cannot be written.
     pub rescue: crate::rescue::Rescue,
+    /// Files that were in this place a moment ago.
+    late: Vec<Late>,
 }
 
 pub enum Saving {
@@ -196,8 +177,14 @@ pub enum Saving {
 
 impl Keeper {
     pub fn open(path: &Path) -> Result<(Keeper, Saved), String> {
+        // The real file is written, and a link to it stays one. One that leads nowhere is not followed: in somebody else's repository it
+        // could lead anywhere.
+        let path = &if path.is_symlink() { crate::home::real(path) } else { path.into() };
+        if path.is_symlink() && !path.exists() {
+            return Err(format!("{} is a link to a file that is not there.", path.display()));
+        }
         let before = stamp(path);
-        let new = |known: Option<String>| Keeper { path: path.into(), known, stamp: before, seen: before, same: String::new(), aside: None, boards: None, rescue: Default::default() };
+        let new = |known: Option<String>| Keeper { path: path.into(), known, stamp: before, seen: before, same: String::new(), aside: None, boards: None, rescue: Default::default(), late: vec![] };
         match std::fs::read_to_string(path) {
             Ok(text) if text.trim().is_empty() => Ok((new(Some(text)), Saved::default())),
             Ok(text) => {
@@ -226,6 +213,10 @@ impl Keeper {
             Err(e) => Err(e),
         }
     }
+    /// Whether somebody wrote it less than a second ago.
+    pub fn is_fresh(&self) -> bool {
+        stamp(&self.path).is_some_and(|s| s.0.elapsed().is_ok_and(|e| e < std::time::Duration::from_secs(1)))
+    }
     /// True if there was a file and somebody removed or moved it.
     pub fn is_gone(&self) -> bool {
         self.known.is_some() && !self.path.exists()
@@ -235,29 +226,73 @@ impl Keeper {
         if self.same == text {
             return Ok(Saving::Same);
         }
-        self.seen = stamp(&self.path);
-        match std::fs::read_to_string(&self.path) {
-            Ok(there) if there == text => {}
-            Ok(there) if self.known.as_ref() == Some(&there) => {
-                // A page with nothing on it is not worth going back to.
-                let something = ["\"text\": \"", "\"points\": ", "\"src\": "].iter().any(|f| there.contains(f));
-                if let (Some(aside), true) = (&self.aside, something) {
-                    // Not worth failing for: the page itself is what matters.
-                    let _ = crate::home::keep_version(aside, &there, "");
+        for _ in 0..5 {
+            self.seen = stamp(&self.path);
+            let known = match std::fs::read_to_string(&self.path) {
+                Ok(there) if there == text => {
+                    self.agree(text.into(), text.into());
+                    return Ok(Saving::Done);
                 }
-                self.seen = replace(&self.path, text)?;
-            }
-            Ok(there) => return Ok(Saving::Outside(there)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                if let Some(folder) = self.path.parent() {
-                    std::fs::create_dir_all(folder)?;
+                Ok(there) if self.known.as_ref() == Some(&there) => {
+                    // A page with nothing on it is not worth going back to.
+                    let something = ["\"text\": \"", "\"points\": ", "\"src\": "].iter().any(|f| there.contains(f));
+                    if let (Some(aside), true) = (&self.aside, something) {
+                        // Not worth failing for: the page itself is what matters.
+                        let _ = crate::home::keep_version(aside, &there, "");
+                    }
+                    Some(there)
                 }
-                self.seen = replace(&self.path, text)?;
+                Ok(there) => return Ok(Saving::Outside(there)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    if let Some(new) = self.other_name() {
+                        self.path = new;
+                        continue;
+                    }
+                    if let Some(folder) = self.path.parent() {
+                        std::fs::create_dir_all(folder)?;
+                    }
+                    None
+                }
+                Err(e) => return Err(e),
+            };
+            match swap::put(&self.path, known.as_deref(), text)? {
+                Put::Done { stamp, late } => {
+                    self.seen = stamp;
+                    self.late.retain(|l| !l.is_over());
+                    self.late.extend(late);
+                    self.agree(text.into(), text.into());
+                    return Ok(Saving::Done);
+                }
+                Put::Other { there, stamp, older } => {
+                    self.seen = stamp;
+                    if let (Some(aside), Some(older)) = (&self.aside, older) {
+                        let _ = crate::home::keep_version(aside, &older, "outside");
+                    }
+                    return Ok(Saving::Outside(there));
+                }
+                // It went in this moment. Perhaps it has another name now.
+                Put::Gone => {}
             }
-            Err(e) => return Err(e),
         }
-        self.agree(text.into(), text.into());
-        Ok(Saving::Done)
+        Err(io::Error::other("it comes and goes all the time"))
+    }
+
+    /// Whether `there` is the very file this one was, under another name: the same number on the disk, and nobody has written it since. A
+    /// copy says the same and is another file. Windows is not asked for such a number, so nothing counts as renamed there.
+    pub fn is_this(&self, there: &Path) -> bool {
+        cfg!(unix) && self.stamp.is_some() && stamp(there) == self.stamp
+    }
+    /// The name that somebody gave the file meanwhile, in the same folder.
+    fn other_name(&self) -> Option<PathBuf> {
+        let fits = |p: &PathBuf| p.extension().is_some_and(|e| e == "json") && !p.is_symlink() && self.is_this(p);
+        std::fs::read_dir(self.path.parent()?).ok()?.flatten().map(|e| e.path()).find(fits)
+    }
+
+    /// What somebody wrote into the file that was here before, because he had it open: what it held before, and what it holds now.
+    pub fn late(&mut self) -> Vec<(String, String)> {
+        let news = self.late.iter_mut().filter_map(|l| l.news(|t| serde_json::from_str::<Value>(t).is_ok())).collect();
+        self.late.retain(|l| !l.is_over());
+        news
     }
 
     /// The file holds `known`, and that means the same as `same`.

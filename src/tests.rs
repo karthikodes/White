@@ -637,8 +637,8 @@ fn the_page_and_the_program_agree() {
         (seed >> 33) as i64 % n
     };
     let n = |v: f64| (v * 100.0).round() / 100.0;
-    let mut cases = vec![];
-    for case in 0..60 {
+    let (mut cases, mut paused) = (vec![], 0);
+    for case in 0..72 {
         let mut b = Board::default();
         for k in 0..9 {
             let mut i = Item::new(&format!("i{k}"), if k == 8 { Kind::Section } else { Kind::Box });
@@ -674,7 +674,7 @@ fn the_page_and_the_program_agree() {
             b.items.insert(a.id.clone(), a);
         }
         // The last ones are views with two boxes opened, of which one may stand in the other.
-        if case >= 40 {
+        if (40..60).contains(&case) {
             for (id, r) in [("i5", Rect::new(100.0, 100.0, 700.0, 500.0)), ("i6", Rect::new(300.0 + random(500) as f64, 200.0, 420.0, 330.0))] {
                 let i = b.items.get_mut(id).unwrap();
                 i.kind = Kind::Section;
@@ -682,14 +682,27 @@ fn the_page_and_the_program_agree() {
                 b.walls.insert(id.into());
             }
         }
-        let routes: serde_json::Map<String, Value> = crate::route::routes(&b)
+        // And some where boxes stand above and in a section with a long name.
+        if case >= 60 {
+            let s = b.items.get_mut("i8").unwrap();
+            (s.x, s.y, s.w, s.h, s.text) = (100.0, 400.0, 900.0, 400.0, "All orders of the week and what became of them, one by one".into());
+            for k in 0..6 {
+                let i = b.items.get_mut(&format!("i{k}")).unwrap();
+                (i.x, i.y, i.w) = (120.0 + (k % 3) as f64 * 260.0 + random(40) as f64, if k < 3 { random(120) as f64 } else { 430.0 + random(60) as f64 }, 120.0 + random(100) as f64);
+            }
+        }
+        let ways = crate::route::routes(&b);
+        paused += ways.values().filter(|r| !r.pauses.is_empty()).count();
+        let pauses: serde_json::Map<String, Value> = ways.iter().filter(|r| !r.1.pauses.is_empty()).map(|(id, r)| (id.clone(), json!(r.pauses.iter().map(|p| (p.0, n(p.1), n(p.2))).collect::<Vec<_>>()))).collect();
+        let routes: serde_json::Map<String, Value> = ways
             .into_iter()
             .map(|(id, r)| (id, json!(r.points.iter().chain([&r.label]).map(|p| [n(p.0), n(p.1)]).collect::<Vec<_>>())))
             .collect();
         let heights: serde_json::Map<String, Value> =
             b.solids().filter(|i| matches!(i.kind, Kind::Box | Kind::Table)).map(|i| (i.id.clone(), json!(crate::look::height_for(i)))).collect();
-        cases.push(json!({ "items": b.in_order().iter().map(|i| i.fields()).collect::<Vec<_>>(), "routes": routes, "heights": heights, "open": b.walls }));
+        cases.push(json!({ "items": b.in_order().iter().map(|i| i.fields()).collect::<Vec<_>>(), "routes": routes, "pauses": pauses, "heights": heights, "open": b.walls }));
     }
+    assert!(paused >= 5, "{paused} lines pause behind a name");
     // Words with Markdown in them: every row, and where each piece of it stands.
     let pieces = [
         "Orders", "**now** and then", "~~old~~ prices :cart: now", "==look here==", "run `cargo test`", "see [the page](https://example.com/a)", "https://example.com/very/long.",

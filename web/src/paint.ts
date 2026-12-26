@@ -75,6 +75,19 @@ export const full = (color: string): string => once(`f${color}`, () => until(mix
 export const wash = (color: string): string => tone(color).slice(0, 7) + (paint.dark ? "38" : "2E");
 /** A box that is ticked, and the tick in it. */
 export const tickInks = (): [string, string] => [paint.accent.low.slice(0, 7), paint.accent.text];
+/** A colour of a chart by its name in plot.ts: a series, a colour of the palette, or `on` one of them for words. */
+export const chartInk = (ink: string): string => once(`c${ink}`, () => {
+  if (ink.startsWith("on ")) {
+    const c = chartInk(ink.slice(3));
+    return contrast("#FFFFFF", c) >= contrast("#1D1A14", c) ? "#FFFFFF" : "#1D1A14";
+  }
+  const { chart } = paint;
+  if (ink === "text" || !ink) return paint.text;
+  if (ink === "soft") return paint.second;
+  if (ink === "hurts") return paint.coral;
+  if (ink === "one" || ink === "rest" || ink === "down" || ink === "up") return chart[ink];
+  return /^s\d$/.test(ink) ? chart.series[Number(ink[1])]! : inLine(ink);
+});
 /** How a state or a colour looks in a legend: body, edge, shadow. */
 export const chipInks = (what: string): string[] => (paint.chips as Record<string, string[]>)[what] ?? [tone(what).slice(0, 7), "", ""];
 
@@ -111,8 +124,10 @@ export const badgeOf = (i: Worn): Badge => once(`g${i.color}|${i.state}|${i.mean
   return b;
 });
 /** The letters for some words, how much larger they are than those lines are broken with, and how much lower they stand. */
-export function faceOf(font: Font, r: Role, bold: boolean): [face: Face, size: number, lower: number] {
+export const faceOf = (font: Font, r: Role, bold: boolean) => faceIn(paint, font, r, bold);
+/** The same in any look. */
+export function faceIn(look: Paint, font: Font, r: Role, bold: boolean): [face: Face, size: number, lower: number] {
   if (font !== "plain") return [plainFace(font, r, bold), 1, 0];
-  const [name, size, lower] = paint.type[bold && r !== "name" && r !== "hurts" ? "bold" : r] as [string, number, number?];
+  const [name, size, lower] = look.type[bold && r !== "name" && r !== "hurts" ? "bold" : r] as [string, number, number?];
   return [face(name), size, lower ?? 0];
 }

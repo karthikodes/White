@@ -26,20 +26,21 @@ sentence, with at most one short line under it. \
 Keep what they arranged. After drawing, say one line and wait, until they are finished. You stay on one page until you name another.";
 
 /// All an agent needs to know of the language. Every agent reads this on every turn, so each word has to earn its place.
-const RULES: &str = "one thing per line. Words are names: new ones make an item, known ones refer to it.
+pub const RULES: &str = "one thing per line. Words are names: new ones make an item, known ones mean it.
 API -> Orders: label   also A -> B -> C, <-> both ways, -- plain, ..> dashed
 Backend:   a section, indent what is in it
-Prices:   a table, if rows are indented: | Apples | 3 |. First the head, later only changed rows. Prices [bars]: numbers as bars
+Prices:   a table, if rows are indented: | Apples | 3 |. Head first, later only changed rows
+Sales [chart]:   such rows for numbers: over time, compared, parts, steps between totals
 inside Orders:   the inside of a box, indented, for detail, about nine on a level. From elsewhere: Orders / Cache
 ! pain  ? question  = decision  * idea  [ ] task  [x] done task  - note
 API: one short line under its name
-Orders [db, icon cart]   details of a new or known item, in brackets: rectangle ellipse diamond pill db text, a colour, fill, \
+Orders [db, icon cart]   details, also of known items: rectangle ellipse diamond pill db text, a colour, fill, \
 dashed, small, works partly later pick hurts done, in Backend, on the page, right of X
 * Gift card [maybe]   your own ideas, also when asked: pale until kept
 Costs [heading]   begins a part   --- a line between   [green] means paid
 Old words => New words   remove X   remove A -> B
 # board title   // what you draw, for the person
-Words may hold **bold**, `code`, [link](https://...). Quote words that hold an arrow, colon or bracket. Skip places and colours unless they matter: the board lays things out.";
+Words can be **bold**, `code`, [link](url). Quote words with an arrow, colon or bracket. Places and colours only if needed: White lays it out.";
 
 /// MCP over HTTP, for agents that are given an address and a key instead of a program to start.
 #[derive(Clone)]
@@ -163,6 +164,11 @@ fn in_words(line: &str, names: &HashMap<String, String>) -> String {
     out
 }
 
+/// Charts among them that cannot be drawn, and why.
+pub fn undrawn(hub: &Hub, d: &Drawn) -> Vec<String> {
+    let all: Vec<crate::model::Item> = { let s = hub.state(); d.report.added.iter().chain(&d.report.edited).filter_map(|id| s.board.get(id)).filter(|i| crate::echarts::is(i)).cloned().collect() };
+    all.iter().filter_map(|i| crate::echarts::svg(i, crate::paint::paint("day")).as_ref().as_ref().err().map(|why| format!("\"{}\" cannot be drawn: {why}", crate::chalk::called(i)))).collect()
+}
 /// What came of some lines, in as few words as possible.
 pub fn told(d: &Drawn) -> Vec<String> {
     [vec![summary(d)], remarks(d)].concat()
@@ -306,15 +312,17 @@ impl Hands {
             }
             None => {
                 let mut reader = Reader::on(&self.hub);
-                let numbered = reader.number(&lines);
+                let mut numbered = reader.number(&lines);
+                numbered.extend(reader.end());
                 self.hub.draw(who, &mut reader, numbered, Draw::default())
             }
         };
         let bad = drawn.step == 0 && !drawn.problems.is_empty();
         let mut lines = told(&drawn);
         if let Some((before, after)) = &drawn.boards {
-            lines.extend(crate::check::worse(before, after));
+            lines.extend(crate::check::worse(before, after, true));
         }
+        lines.extend(undrawn(&self.hub, &drawn));
         lines.extend(crate::frame::left(&self.hub, who));
         let answer = self.with_news(who, lines);
         if bad { wrong(answer) } else { text(answer) }
@@ -508,6 +516,7 @@ pub async fn call(
         return (on_page(house, &hub, answer), Some(hub.id.clone()));
     }
     let hands = Hands { hub: hub.clone() };
+    let before = (name == "draw" && args.contains_key("page")).then(|| hub.state().title.clone());
     let answer = match name {
         "look" => hands.look(who, args).map_or_else(wrong, text),
         "draw" => hands.draw(who, args, house.asks.take_ahead(who, &hub, args)),
@@ -524,7 +533,19 @@ pub async fn call(
     if !matches!(name, "look" | "picture") {
         tokio::task::block_in_place(|| hub.save());
     }
+    let mut answer = answer;
+    if let Some(line) = new_name(&hub, before.as_deref()) {
+        answer.content.push(ContentBlock::text(line));
+    }
     (on_page(house, &hub, answer), Some(hub.id.clone()))
+}
+
+/// Somebody asked for a page by its name, and a title in the lines gave it another one. Next time the old name finds nothing.
+/// `before` is its name before the lines came, if the page was asked for by name.
+pub fn new_name(hub: &Hub, before: Option<&str>) -> Option<String> {
+    let title = hub.state().title.clone();
+    let before = before.filter(|b| crate::chalk::norm(b) != crate::chalk::norm(&title))?;
+    Some(format!("`# {title}` gave the page this name. It is not called \"{before}\" any more."))
 }
 
 pub fn place(house: &House, hub: &Hub) -> String {
@@ -533,7 +554,10 @@ pub fn place(house: &House, hub: &Hub) -> String {
     let title = hub.state().title.clone();
     let project = house.project_of(hub);
     let (alone, project) = (project.only.is_some(), project.name());
-    if alone || title == project { format!("[page {title}]") } else { format!("[page {title}, project {project}]") }
+    // A name with a comma would look like two.
+    let quoted = |n: String| if n.contains([',', ']', '"']) { format!("\"{n}\"") } else { n };
+    let (alone, title, project) = (alone || title == project, quoted(title), quoted(project));
+    if alone { format!("[page {title}]") } else { format!("[page {title}, project {project}]") }
 }
 
 /// Every answer says where it happened, so an agent never has to guess which page it is on.

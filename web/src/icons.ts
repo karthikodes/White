@@ -23,6 +23,8 @@ export const LINES = {
   bin: "M3.6 5.6h12.8M8 5.4V3.4h4v2M5.2 5.8l.8 10.8h8l.8-10.8M8.4 9v4.4M11.6 9v4.4",
   done: "M4 10.6 8.2 14.8 16.4 5.6",
   size: "M2.6 15.4 6.4 5.2l3.8 10.2M3.9 12.2h5M12 15.4l2.5-6.4 2.5 6.4M12.8 13.4h3.4",
+  chart: "M3 16.8h14M5.6 13.8V9.6M10 13.8V4.4M14.4 13.8V7.2",
+  table: "M3 6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 8.2h14M3 12h14M8 8.2V16",
   row: `<rect x="2.8" y="3.5" width="14.4" height="13" rx="2"/><path d="M2.8 8h14.4v4.2H2.8z" fill="currentColor"/>`,
   column: `<rect x="2.8" y="3.5" width="14.4" height="13" rx="2"/><path d="M7.8 3.5h4.4v13H7.8z" fill="currentColor"/>`,
   left: "M3 5h14M3 10h8M3 15h11",

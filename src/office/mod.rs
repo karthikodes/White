@@ -2,6 +2,7 @@
 //! is on it in the order one reads it, and each format makes what it is good at out of that. Written by hand: an Office file
 //! is a zip with a few XML files in it.
 
+mod chart;
 mod excel;
 mod markdown;
 mod outline;
@@ -23,6 +24,10 @@ pub struct Page {
 }
 
 pub use outline::called;
+/// Words without the signs that make them bold or a link.
+pub fn words(text: &str) -> String {
+    outline::plain(&outline::line(text))
+}
 
 /// Boxes in boxes are read one within the other, and somewhere that has to end. No document has so many levels.
 const DEEP: usize = 64;
@@ -133,7 +138,7 @@ struct Zip {
 impl Zip {
     fn add(&mut self, name: &str, data: &[u8]) {
         // What is packed already only gets larger.
-        let packed = (!name.ends_with(".png") && !name.ends_with(".jpg")).then(|| miniz_oxide::deflate::compress_to_vec(data, 6));
+        let packed = (!name.ends_with(".png") && !name.ends_with(".jpg") && !name.ends_with(".xlsx")).then(|| miniz_oxide::deflate::compress_to_vec(data, 6));
         let (how, body) = packed.as_deref().map_or((0u16, data), |p| (8, p));
         let at = self.out.len() as u32;
         let mut head = vec![];
@@ -180,9 +185,19 @@ fn crc(data: &[u8]) -> u32 {
 /// The parts every Office file has. `main` is where one begins, `types` what each part is.
 fn frame(zip: &mut Zip, title: &str, main: &str, types: &[(String, &str)]) {
     let types: String = types.iter().map(|(part, kind)| format!("<Override PartName=\"/{part}\" ContentType=\"application/vnd.openxmlformats-officedocument.{kind}+xml\"/>")).collect();
-    zip.text("[Content_Types].xml", &format!("{XML}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>{types}<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/></Types>"));
+    zip.text("[Content_Types].xml", &format!("{XML}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpg\" ContentType=\"image/jpeg\"/><Default Extension=\"xlsx\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\"/>{types}<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/></Types>"));
     zip.text("_rels/.rels", &format!("{XML}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"{main}\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/></Relationships>"));
     zip.text("docProps/core.xml", &about(title));
+}
+
+/// A chart as a part of a document, and the workbook its numbers are in.
+fn charts(zip: &mut Zip, folder: &str, k: usize, item: &crate::model::Item, letters: i64, title: bool) {
+    let (Some(xml), Some(data)) = (chart::xml(item, &chart::Dress { sheet: "Sheet1", letters, title, book: Some("rId1") }), chart::data(item)) else { return };
+    let mut links = Links::default();
+    links.to("package", &format!("../embeddings/numbers{k}.xlsx"), false);
+    zip.text(&format!("{folder}/charts/chart{k}.xml"), &xml);
+    zip.text(&format!("{folder}/charts/_rels/chart{k}.xml.rels"), &links.xml());
+    zip.add(&format!("{folder}/embeddings/numbers{k}.xlsx"), &excel::book(data.rows));
 }
 
 /// `#RRGGBB` and whatever follows it, as Office wants it.

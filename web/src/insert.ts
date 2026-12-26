@@ -8,6 +8,8 @@ import { adding, pick, tool } from "./input.ts";
 import { chooseFiles } from "./files.ts";
 import { freeRoom } from "./more.ts";
 import { arrive } from "./motion.ts";
+import type { ChartKind } from "./chart.ts";
+import { example, kindThings, kinds, openNumbers } from "./numbers.ts";
 import { more } from "./palette.ts";
 import { load, saved, tiles, type Saved } from "./styles.ts";
 import { commit, newId, select, toWorld } from "./state.ts";
@@ -18,6 +20,8 @@ interface Thing {
   /** Other words somebody may look for. */
   also: string;
   art: string;
+  /** Instead of a drawing. */
+  picture?: () => HTMLElement;
   act: () => void;
 }
 const middle = () => toWorld(innerWidth / 2, innerHeight * 0.42);
@@ -39,7 +43,7 @@ const THINGS: Thing[] = [
   { name: "Section", about: "a frame with a name around things", also: "group frame area", art: ART.section!, act: () => pick("section") },
   { name: "Heading", about: "begins a new part of the board", also: "title words large", art: "M5 4v12M15 4v12M5 10h10", act: () => { pick("text"); tool.size = "l"; tool.changed(); } },
   { name: "Checklist", about: "a note with boxes to tick", also: "tasks todo", art: LINES.tasks, act: () => put({ ...blank(newId("n"), "note"), text: "[ ] ", w: 240 } as Item) },
-  { name: "Bars", about: "numbers as long as they are large", also: "chart graph numbers", art: "M4 5h6.500M4 10h12M4 15h9".replace(".500", ".5"), act: () => put({ ...blank(newId("t"), "table"), style: "bars", text: "\nThis month | 120\nLast month | 80\nGoal {aim} | 150", cols: [120, 240], w: 360 } as Item) },
+  { name: "Chart", about: "numbers one can see, in nine kinds", also: "graph diagram numbers visual", art: "M3.5 16.500h13M5.500 13.500v-4M10 13.500v-9M14.500 13.500V7".replaceAll(".500", ".5"), act: () => charts() },
   { name: "Line", about: "divides the board", also: "divider rule across", art: "M2.500 10h15".replace(".500", ".5"), act: line },
 ];
 function line(): void {
@@ -63,8 +67,9 @@ export function openInsert(button: HTMLElement): void {
   const show = () => {
     const q = find.value.trim().toLowerCase();
     const mine = tiles(saved.filter((s) => !q || `${s.name} style saved yours`.toLowerCase().includes(q)), (s) => { close(); styled(s); }, show);
-    const fits = THINGS.filter((t) => !q || `${t.name} ${t.also} ${t.about}`.toLowerCase().includes(q));
-    list.replaceChildren(...fits.map((t) => h("button", { class: "thing", on: () => { close(); t.act(); } }, h("span", { class: "tile" }, icon(t.art)), h("span", {}, h("b", {}, t.name), h("small", {}, t.about)))),
+    // Kinds of charts are found by their own names, and would only fill the drawer otherwise.
+    const fits = [...THINGS, ...(q.length > 1 ? kindThings().map((k): Thing => ({ ...k, art: "", act: () => insertChart(k.kind) })) : [])].filter((t) => !q || `${t.name} ${t.also} ${t.about}`.toLowerCase().includes(q));
+    list.replaceChildren(...fits.map((t) => h("button", { class: "thing", on: () => { close(); t.act(); } }, h("span", { class: "tile" }, t.picture ? t.picture() : icon(t.art)), h("span", {}, h("b", {}, t.name), h("small", {}, t.about)))),
       ...(fits.length || mine ? [] : [h("p", {}, "Nothing by that name yet.")]));
     own.replaceChildren(...(mine ? [mine] : []));
   };
@@ -81,6 +86,20 @@ export function openInsert(button: HTMLElement): void {
   const shown = saved;
   void load().then(() => saved !== shown && own.isConnected && show());
   if (matchMedia("(pointer: fine)").matches) find.focus({ preventScroll: true });
+}
+/** A new chart in the middle of the screen, and the first of its numbers ready to be written over. */
+function insertChart(kind: ChartKind): void {
+  const i = example(kind), gesture = newId("n");
+  [i.x, i.y] = freeRoom(i.w, i.h, ...middle());
+  commit(adding([i]), gesture);
+  arrive([i.id]);
+  pick("select");
+  select([i.id]);
+  openNumbers(i.id, { row: 1, column: 0, gesture });
+}
+/** All kinds of charts as small pictures. One comes with numbers that are ready to be written over. */
+export function charts(): void {
+  pop(by ?? document.querySelector<HTMLElement>('#dock [aria-label="Insert"]')!, [h("h2", {}, "Chart"), kinds((k) => { close(); insertChart(k); }), h("p", { class: "hint" }, "Or paste numbers from a spreadsheet")], "above", true);
 }
 /** A small table to point at: this many columns and rows. */
 export function sizes(): void {

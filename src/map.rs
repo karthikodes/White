@@ -609,6 +609,8 @@ pub fn command() -> Option<ExitCode> {
         match a.as_str() {
             "--deeper" => deeper = args.next(),
             "--level" => level = args.next().and_then(|n| n.parse().ok()).unwrap_or(2),
+            // The help of the whole program has it.
+            "--help" => return None,
             _ if a.starts_with("--") => {
                 eprintln!("There is no option {a}. Use: {} map <folder> [--deeper <part>] [--level 2]", crate::name::PROGRAM);
                 return Some(ExitCode::FAILURE);

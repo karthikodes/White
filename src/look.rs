@@ -87,6 +87,12 @@ impl Face {
         }
     }
 }
+/// The face of a family whose weight is the closest: what CSS asks for, in the letters there are.
+pub fn nearest(family: &str, weight: f64) -> &'static Face {
+    let far = |n: &str| n.split_once('-').filter(|(f, _)| *f == family).and_then(|(_, w)| w.parse::<f64>().ok()).map(|w| (w - weight).abs());
+    let name = crate::draw::FONTS.iter().filter_map(|n| Some((far(n.0)?, n.0))).min_by(|a, b| a.0.total_cmp(&b.0)).map_or("glass-400", |n| n.1);
+    face(name)
+}
 /// A font by its name in `shared/metrics.json`, such as `glass-700`.
 pub fn face(name: &str) -> &'static Face {
     static FACES: OnceLock<HashMap<String, Face>> = OnceLock::new();
@@ -257,6 +263,10 @@ pub fn insets(item: &Item) -> (f64, f64, f64) {
 
 /// Height an item needs for its words at its present width.
 pub fn height_for(item: &Item) -> f64 {
+    if crate::chart::is(item) {
+        // A chart is as high as somebody made it.
+        return item.h.max(crate::plot::least(item).1);
+    }
     if item.kind == Kind::Table {
         return table::grid(item).ys.last().copied().unwrap_or(0.0).ceil();
     }
@@ -274,6 +284,11 @@ pub fn height_for(item: &Item) -> f64 {
 
 /// A good size for an item, given its words. Used when nobody chose one.
 pub fn fit(item: &mut Item, keep_width: bool) {
+    if crate::chart::is(item) {
+        let (w, h) = crate::plot::usual(item);
+        (item.w, item.h) = (if keep_width { item.w } else { w }, h);
+        return;
+    }
     if item.kind == Kind::Table {
         if item.cols.len() != table::read(&item.text).1[0].len() {
             item.cols = table::usual(item);

@@ -137,6 +137,8 @@ export const hooks = {
   leads: (_x: number, _y: number): boolean => false,
   /** Back on the level where this person was the last time. */
   level: (_inside: string | null, _level: number): void => {},
+  /** Opens the numbers of a chart, to write in them. */
+  numbers: (_id: string, _how: { row?: number; column?: number; gesture?: string }): void => {},
   /** The board shows itself again, after it showed something else for a while. */
   shown: () => {},
   /** Before somebody else's change arrives. */
@@ -148,7 +150,7 @@ export const hooks = {
 const list = (f: Fields): Item => assign(blank(f.id!, f.kind!), f);
 function assign(item: Item, f: Fields): Item {
   for (const [k, v] of Object.entries(f)) {
-    (item as unknown as Record<string, unknown>)[k] = v === null && ["text", "by", "edited_by", "src", "from_row", "to_row", "icon"].includes(k) ? "" : v;
+    (item as unknown as Record<string, unknown>)[k] = v === null && ["text", "by", "edited_by", "src", "from_row", "to_row", "goal", "with", "icon"].includes(k) ? "" : v;
   }
   return item;
 }

@@ -4,8 +4,9 @@
 use crate::name::NAME;
 use crate::store::{self, now};
 use serde_json::{Value, json};
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Of each page, so many earlier versions are kept.
 const VERSIONS: usize = 20;
@@ -61,6 +62,18 @@ impl Home {
 
     pub fn read(&self, name: &str) -> Value {
         std::fs::read_to_string(self.data.join(name)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)
+    }
+    /// Changes some of what is kept. Two that come at the same moment do so one after the other, and nothing of either is lost.
+    pub fn update(&self, name: &str, change: impl FnOnce(&mut Value)) -> io::Result<Value> {
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut v = self.read(name);
+        if !v.is_object() {
+            v = json!({});
+        }
+        change(&mut v);
+        self.write(name, &v)?;
+        Ok(v)
     }
     pub fn write(&self, name: &str, v: &Value) -> io::Result<()> {
         write_private(&self.data.join(name), &serde_json::to_string_pretty(v).unwrap_or_default())
@@ -128,6 +141,22 @@ pub fn swap(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::rename(from, to)
 }
 
+/// Gives a file or a folder a new name, and never takes the place of something. `AlreadyExists` if somebody has that name.
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use crate::swap::{How, rename};
+    match rename(from, to, How::New) {
+        Err(e) if !matches!(e.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound) => {}
+        done => return done,
+    }
+    // A second name and then without the first is the same in two steps, also on systems that know nothing else.
+    match std::fs::hard_link(from, to) {
+        Ok(()) => return std::fs::remove_file(from),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {}
+    }
+    if to.symlink_metadata().is_ok() { Err(ErrorKind::AlreadyExists.into()) } else { swap(from, to) }
+}
+
 /// Only for this person. Elsewhere than on Unix the folder in the user's profile is private already.
 fn only_me(path: &Path, mode: u32) {
     #[cfg(unix)]
@@ -142,8 +171,7 @@ fn only_me(path: &Path, mode: u32) {
 /// A whole new file or none, readable for nobody else from its first moment on.
 pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
     use std::io::Write;
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let temp = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
+    let temp = crate::swap::beside(path);
     let mut how = std::fs::OpenOptions::new();
     how.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -306,8 +334,11 @@ pub fn is_same(a: &Path, b: &Path) -> bool {
 
 /// Also from one disk to another.
 pub fn move_over(from: &Path, to: &Path) -> io::Result<()> {
-    if swap(from, to).is_ok() {
-        return Ok(());
+    match rename_new(from, to) {
+        // Somebody took this name a moment ago.
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {}
+        done => return done,
     }
     if from.is_dir() {
         std::fs::create_dir_all(to)?;

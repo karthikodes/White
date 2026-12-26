@@ -1,6 +1,7 @@
 // What stands behind the welcome: the answers, and connecting AI programs. The programs are made up and write down how they were
 // called. The two real ones, if they are here, get folders of their own and are asked nothing that an AI would answer.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -126,6 +127,13 @@ test("White.app goes into the Applications folder of this person", { skip: proce
   const { env } = own({}), s = await start(newFile(), undefined, [], env), at = join(env.HOME!, "Applications/White.app");
   assert.equal((await get(s)).mac, true);
   assert.deepEqual([await post(s, "/setup/app", {}), existsSync(join(at, "Contents/MacOS/White")), (await get(s)).app], [{ ok: true, path: at }, true, true]);
+  // Sealed as a whole, so that the system finds it unbroken, and it still starts. Made again, too.
+  for (let k = 0; k < 2; k++) {
+    const seal = spawnSync("codesign", ["--verify", "--strict", "--verbose=2", at], { encoding: "utf8" });
+    assert.ok(seal.status === 0 && /satisfies its Designated Requirement/.test(seal.stderr), seal.stderr);
+    assert.match(spawnSync(join(at, "Contents/MacOS/White"), ["--version"], { encoding: "utf8" }).stdout, /^white \d/);
+    assert.equal((await post(s, "/setup/app", {})).ok, true);
+  }
 });
 
 const real = [["claude", "/opt/homebrew/bin/claude", join(homedir(), ".local/bin/claude")], ["codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex"]].map(([, ...at]) => at.find(existsSync)).filter((x) => x !== undefined);

@@ -36,14 +36,15 @@ fn part(out: &mut String, p: &Part, depth: usize) {
             Block::Points(all) => all.iter().for_each(|i| point(out, i)),
             Block::Flow { chains, .. } => chains.iter().for_each(|c| { let _ = writeln!(out, "- {}", clean(c)); }),
             Block::Picture(i) => { let _ = writeln!(out, "*Picture: {}*", clean(&outline::called(i))); }
-            Block::Table { name, rows } => {
+            Block::Table { name, rows, .. } | Block::Chart { name, rows, .. } => {
+                let sides = if let Block::Table { sides, .. } = b { sides.as_slice() } else { &[] };
                 if !name.is_empty() && *name != p.name {
                     let _ = writeln!(out, "**{}**\n", clean(name));
                 }
                 for (n, r) in rows.iter().enumerate() {
                     let _ = writeln!(out, "| {} |", r.iter().map(|c| inline(&outline::line(c)).replace('|', "\\|")).collect::<Vec<_>>().join(" | "));
                     if n == 0 {
-                        let _ = writeln!(out, "|{}", " --- |".repeat(r.len()));
+                        let _ = writeln!(out, "|{}", (0..r.len()).map(|k| format!(" {} |", sides.get(k).map_or("---", |s| s.dashes()))).collect::<String>());
                     }
                 }
             }
@@ -130,8 +131,56 @@ fn clean(words: &str) -> String {
     out
 }
 
-/// One level with everything in it as a Mermaid flowchart. Sections and boxes with an inside are its subgraphs.
+/// A chart as Mermaid has it, which knows few kinds: parts of a whole, one series of columns or bars, and lines.
+fn drawing(i: &Item) -> Option<String> {
+    let c = crate::chart::read(i);
+    let words = |t: &str| outline::plain(&outline::line(t)).replace('"', "'");
+    let named = c.rows.iter().all(|r| !r.name.is_empty());
+    let full = !c.rows.is_empty() && c.rows.iter().all(|r| r.values.iter().all(Option::is_some));
+    if !crate::chart::is(i) || !named || !full {
+        return None;
+    }
+    if matches!(c.kind, Style::Ring | Style::Share) {
+        let parts: String = c.rows.iter().map(|r| format!("  \"{}\" : {}\n", words(&r.name), r.values[0].unwrap_or(0.0))).collect();
+        return Some(format!("pie showData{}\n{parts}", if c.name.is_empty() { String::new() } else { format!(" title {}", words(&c.name)) }));
+    }
+    if c.kind == Style::Sankey {
+        let cell = |t: &str| format!("\"{}\"", words(crate::table::tint(t).0));
+        let rows = crate::table::read(&i.text).1;
+        let lines: String = rows.iter().filter_map(|r| Some(format!("{},{},{}\n", cell(r.first()?), cell(r.get(1)?), crate::chart::number(r.get(2)?, c.format.comma)?.v))).collect();
+        return (!lines.is_empty()).then(|| format!("sankey-beta\n\n{lines}"));
+    }
+    // Several columns would lie on top of each other there.
+    let how = match c.kind {
+        Style::Columns | Style::Bars if c.series.len() == 1 => "bar",
+        Style::Line => "line",
+        _ => return None,
+    };
+    let mut out = format!("xychart-beta{}\n", if c.kind == Style::Bars { " horizontal" } else { "" });
+    if !c.name.is_empty() {
+        let _ = writeln!(out, "  title \"{}\"", words(&c.name));
+    }
+    let _ = writeln!(out, "  x-axis [{}]", c.rows.iter().map(|r| format!("\"{}\"", words(&r.name))).collect::<Vec<_>>().join(", "));
+    if c.series.len() == 1 && !c.series[0].name.is_empty() {
+        let _ = writeln!(out, "  y-axis \"{}\"", words(&c.series[0].name));
+    }
+    let list = |v: Vec<f64>| v.iter().map(f64::to_string).collect::<Vec<_>>().join(", ");
+    for k in 0..c.series.len() {
+        let _ = writeln!(out, "  {how} [{}]", list(c.rows.iter().filter_map(|r| r.values[k]).collect()));
+    }
+    if let Some((at, _)) = c.goal {
+        let _ = writeln!(out, "  line [{}]", list(vec![at; c.rows.len()]));
+    }
+    Some(out)
+}
+
+/// One level with everything in it as a Mermaid flowchart. Sections and boxes with an inside are its subgraphs. Where there is
+/// nothing but charts, those are drawn.
 pub fn mermaid(board: &Board, from: Option<&str>) -> String {
+    let there: Vec<&Item> = board.in_order().into_iter().filter(|i| i.kind != Kind::Legend).collect();
+    if let Some(all) = there.iter().map(|i| drawing(i)).collect::<Option<Vec<_>>>().filter(|a| !a.is_empty()) {
+        return all.join("\n");
+    }
     let tree = board.tree();
     let inside = |i: &Item| from.is_none_or(|f| tree.around(&i.id).any(|b| b == f));
     let all: Vec<&Item> = board.in_order().into_iter().filter(|i| i.is_solid() && matches!(i.kind, Kind::Box | Kind::Note | Kind::Text | Kind::Section | Kind::Table | Kind::Image) && inside(i)).collect();

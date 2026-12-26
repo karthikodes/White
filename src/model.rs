@@ -19,7 +19,13 @@ macro_rules! words {
 
 words!(Kind { Box = "box", Text = "text", Note = "note", Section = "section", Arrow = "arrow", Pen = "pen", Image = "image", Table = "table", Legend = "legend" });
 words!(Shape { Rounded = "rounded", Rectangle = "rectangle", Ellipse = "ellipse", Diamond = "diamond", Pill = "pill", Cylinder = "cylinder" });
-words!(Style { Fill = "fill", Outline = "outline", Dashed = "dashed", Bare = "bare", Bars = "bars" });
+words!(Style {
+    Fill = "fill", Outline = "outline", Dashed = "dashed", Bare = "bare",
+    // How a table is shown as a chart.
+    Bars = "bars", Columns = "columns", Stacked = "stacked", Line = "line", Share = "share", Ring = "ring", Dots = "dots", Waterfall = "waterfall", Number = "number", Chart = "chart",
+    // These are drawn by ECharts.
+    Funnel = "funnel", Sankey = "sankey", Heatmap = "heatmap", Radar = "radar", Treemap = "treemap", Sunburst = "sunburst", Candles = "candles", Boxplot = "boxplot", Gauge = "gauge", Custom = "custom",
+});
 words!(Heads { End = "end", Both = "both", None = "none" });
 words!(Size { S = "s", M = "m", L = "l", Xl = "xl" });
 words!(Font { Plain = "plain", Hand = "hand", Code = "code" });
@@ -38,7 +44,7 @@ pub const PLACE: &[&str] = &["x", "y", "w", "h", "from", "to", "start", "end", "
 pub const WORDS: &[&str] = &["text"];
 
 const FIELDS: &[&str] = &[
-    "kind", "shape", "inside", "x", "y", "w", "h", "cols", "from", "to", "from_row", "to_row", "start", "end", "heads", "src", "text", "color", "style", "size", "font", "align", "state", "icon", "meaning",
+    "kind", "shape", "inside", "x", "y", "w", "h", "cols", "goal", "with", "from", "to", "from_row", "to_row", "start", "end", "heads", "src", "text", "color", "style", "size", "font", "align", "state", "icon", "meaning",
     "done", "maybe", "points", "z", "by", "edited_by",
 ];
 
@@ -75,6 +81,10 @@ pub struct Item {
     pub points: Vec<f64>,
     /// How wide the columns of a table are, compared with each other.
     pub cols: Vec<f64>,
+    /// A line across a chart: `20`, or `20: Break even`.
+    pub goal: String,
+    /// For a chart that ECharts draws: what is laid over its description, as JSON.
+    pub with: String,
     /// For an arrow at a row of a table: the words of its first cell.
     pub from_row: String,
     pub to_row: String,
@@ -220,6 +230,8 @@ impl Item {
             end: None,
             points: vec![],
             cols: vec![],
+            goal: String::new(),
+            with: String::new(),
             from_row: String::new(),
             to_row: String::new(),
             heads: Heads::End,
@@ -258,7 +270,7 @@ impl Item {
             "inside" => self.from.is_none() || self.to.is_none(),
             "x" | "y" | "w" | "h" => self.is_solid(),
             "from" | "to" | "from_row" | "to_row" | "start" | "end" => self.kind == Kind::Arrow,
-            "cols" => self.kind == Kind::Table,
+            "cols" | "goal" | "with" => self.kind == Kind::Table,
             "points" => self.kind == Kind::Pen,
             "heads" => self.kind == Kind::Arrow && self.heads != Heads::End,
             "src" => matches!(self.kind, Kind::Image | Kind::Box),
@@ -296,6 +308,8 @@ impl Item {
             "end" => point(&self.end),
             "points" => Value::Array(self.points.iter().map(|n| number(*n)).collect()),
             "cols" => Value::Array(self.cols.iter().map(|n| number(*n)).collect()),
+            "goal" => word(&self.goal),
+            "with" => word(&self.with),
             "from_row" => word(&self.from_row),
             "to_row" => word(&self.to_row),
             "heads" => json!(self.heads.word()),
@@ -376,6 +390,17 @@ impl Item {
                 let list = v.as_array().ok_or("`cols` must be a list of numbers")?;
                 self.cols = list.iter().take(200).map(|n| Ok(read_number(field, n)?.max(24.0))).collect::<Result<_, String>>()?;
             }
+            "goal" => {
+                let words = match v {
+                    Value::Number(n) => n.to_string(),
+                    _ => v.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "),
+                };
+                if !words.is_empty() && crate::chart::number(&words, false).is_none() {
+                    return Err(format!("`goal` must begin with a number, not {v}"));
+                }
+                self.goal = words.chars().take(120).collect();
+            }
+            "with" => self.with = crate::echarts::read_with(v)?,
             "from_row" => self.from_row = v.as_str().unwrap_or("").into(),
             "to_row" => self.to_row = v.as_str().unwrap_or("").into(),
             "heads" => self.heads = read_word(field, v, Heads::read, Heads::ALL)?,
@@ -542,6 +567,11 @@ impl Board {
                 _ => s.rect().has(rect.cx(), rect.cy()),
             })
             .min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)).then_with(|| a.id.cmp(&b.id)))
+    }
+
+    /// What the colours mean. Known by its kind: a box may be called "Legend", too.
+    pub fn legend(&self) -> Option<&Item> {
+        self.items.values().find(|i| i.kind == Kind::Legend)
     }
 
     /// Everything a section carries when it moves, nested sections included.

@@ -6,6 +6,8 @@ import { NO, YES, decide } from "./maybe.ts";
 import { chat } from "./chat.ts";
 import { addColumn, addRow, colorOf, paintLine, removeColumn, removeRow } from "./cells.ts";
 import { at as cell } from "./table.ts";
+import { hasNumbers, isChart } from "./chart.ts";
+import { buttons, kindPop, numbersOpen, openNumbers } from "./numbers.ts";
 import { swatch } from "./dock.ts";
 import { listed, mark, restyle, startEditing } from "./edit.ts";
 import { boxUp, duplicate, isBusy, join, removeChosen, restack, takeOutOf, toggleDone, tool } from "./input.ts";
@@ -72,13 +74,13 @@ export function drawBar(anew = false): void {
   const kinds = new Set(list.map((i) => i.kind));
   const shape = common(list, "shape"), color = common(list, "color"), style = common(list, "style"), meaning = common(list, "meaning");
   const heads = common(list, "heads"), done = list.every((i) => i.done);
-  const key = JSON.stringify([[...kinds].sort(), heads, shape, color, style, meaning, common(list, "state"), done, common(list, "maybe"), paint.key, list.length === 1 ? list[0]!.id : list.length, pagesOf(list)?.missing, [...opened].join(), list.length === 1 && inner.has(list[0]!.id)]);
+  const key = JSON.stringify([[...kinds].sort(), heads, shape, color, style, meaning, common(list, "state"), done, common(list, "maybe"), paint.key, list.length === 1 ? list[0]!.id : list.length, list.length === 1 && list[0]!.kind === "table" && (isChart(list[0]!) || hasNumbers(list[0]!)), pagesOf(list)?.missing, [...opened].join(), list.length === 1 && inner.has(list[0]!.id)]);
   if (key === barKey) return placeBar();
   barKey = key;
   const ids = () => [...selection];
   const side: Side = narrow() ? "above" : "below";
   const dot = h("span", { class: `dot ${style ?? ""}`, style: `--c:${color ? (color === "ink" && only("box") && style === "fill" ? "var(--accent)" : only("arrow", "pen") ? inLine(color) : tone(color)) : `conic-gradient(${["red", "yellow", "green", "blue", "red"].map(tone).join()})`}` });
-  const table = list.length === 1 && list[0]!.kind === "table" ? list[0]! : null;
+  const rows = list.length === 1 && list[0]!.kind === "table" ? list[0]! : null, chart = rows && isChart(rows) ? rows : null, table = chart ? null : rows;
   const file = list.length === 1 && list[0]!.kind !== "section" ? list[0]!.src && list[0]! : "", pdf = pagesOf(list);
   const idea = list.every((i) => i.maybe);
   const parts = [
@@ -87,6 +89,9 @@ export function drawBar(anew = false): void {
     list.length === 1 && inner.has(list[0]!.id) && (opened.has(list[0]!.id) ? b("Close", "Close this box", icon(LINES.inside), () => toggle(list[0]!.id)) : b("Inside", "Go inside (Enter)", icon(LINES.inside), () => enter(list[0]!))),
     file && (list[0]!.kind === "box" || isPdf(list[0]!.src)) && b("Open", "Open the file (double click)", icon(LINES.open), () => void openFile(file)),
     pdf && pdf.missing > 0 && b(`All ${pdf.all}`, `Show all ${pdf.all} pages`, icon(LINES.pages), () => void showAll(pdf.section, pdf.file)),
+    chart && b("Kind", "Another kind of chart, or a table", icon(LINES.chart), (e) => kindPop(e, side, chart)),
+    chart && b("Numbers", "Write in the numbers (double click)", icon(LINES.table), () => openNumbers(chart.id, { row: 0, column: 0 })),
+    table && hasNumbers(table) && b("Chart", "Show the numbers as a chart", icon(LINES.chart), (e) => kindPop(e, side, table)),
     !only("image") && b("Colour", "Colour and fill", dot, (e) => colorPop(e, side)),
     only("box", "note", "text") && b("Shape", "Shape", icon(kinds.size === 1 && kinds.has("box") && shape ? SHAPE_ICONS[shape] : kinds.has("note") ? LINES.note : LINES.text), (e) => shapePop(e, side)),
     table && b("Row", "This row: colour, more, less", icon(LINES.row), (e) => linePop(e, side, table, "row")),
@@ -110,7 +115,7 @@ export function drawBar(anew = false): void {
 
 function placeBar(): void {
   const r = around(chosen().map((i) => (i.kind === "arrow" ? boundsOf(i) : shownRect(i, performance.now()))).filter((r) => r !== null));
-  const hide = !r || (!!app.editing && !only("box", "note", "text", "table")) || !!tidying.trial || isBusy() || tool.now !== "select" || (chat.isOpen && narrow());
+  const hide = !r || (!!app.editing && !only("box", "note", "text", "table")) || !!tidying.trial || isBusy() || tool.now !== "select" || !!numbersOpen() || (chat.isOpen && narrow());
   if (bar.hidden !== hide) {
     bar.hidden = hide;
     // On a phone it takes the place of the dock.
@@ -226,7 +231,7 @@ function iconPop(by: HTMLElement, side: Side): void {
   find.focus({ preventScroll: true });
 }
 /** What can be done with the row or the column of the chosen cell. */
-function linePop(by: HTMLElement, side: Side, i: Item, what: "row" | "column"): void {
+export function linePop(by: HTMLElement, side: Side, i: Item, what: "row" | "column"): void {
   const now = colorOf(i, what), n = Math.max(1, cell.row), name = what === "row" ? "row" : "column";
   const set = (c: string | null) => () => { paintLine(i, what, c); close(); };
   const add = (after: number) => () => (what === "row" ? addRow(i, n + after) : addColumn(i, cell.column + after));
@@ -235,6 +240,7 @@ function linePop(by: HTMLElement, side: Side, i: Item, what: "row" | "column"): 
     ...(now ? [row("No colour", set(null))] : []),
     h("hr"),
     row(what === "row" ? "Add one above" : "Add one before", add(0)), row(what === "row" ? "Add one below" : "Add one after", add(1)),
+    ...(isChart(i) && what === "row" ? [row(now === "aim" ? "Not lifted any more" : "Lift this one", set(now === "aim" ? null : "aim"))] : []),
     row(`Delete this ${name}`, () => (what === "row" ? removeRow(i) : removeColumn(i))),
   ], side);
 }
@@ -250,4 +256,5 @@ function morePop(by: HTMLElement, side: Side): void {
     ...(one?.by ? [h("p", { class: "small" }, one.edited_by && one.edited_by !== one.by ? `By ${one.by}, changed by ${one.edited_by}` : `By ${one.by}`)] : []),
   ], side);
 }
+buttons.line = linePop;
 on(["items", "select", "view", "paint", "chat"], drawBar);

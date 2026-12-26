@@ -131,7 +131,7 @@ struct Inner {
     /// Which page each agent works on.
     bound: HashMap<String, String>,
     tickets: Tickets,
-    cards: HashMap<PathBuf, (Option<(SystemTime, u64)>, Card)>,
+    cards: HashMap<PathBuf, (crate::swap::Stamp, Card)>,
     elsewhere: Value,
     /// Boards that nobody has open, since when, and how far they were changed then.
     alone: HashMap<String, (Instant, u64)>,
@@ -281,6 +281,7 @@ impl House {
         let _ = hub.shared.set(self.setup.shared.clone());
         hub.read_history();
         hub.recover();
+        hub.take_what_was_left();
         let title = hub.state().title.clone();
         if stands_for(&store::stem(path), &title) {
             hub.is_named(&title);
@@ -469,14 +470,17 @@ impl House {
             };
             let project = self.project_of(&near);
             let new = args.get("new").is_some_and(|v| v == &json!(true) || v == &json!("true"));
-            match self.named(&project, name) {
+            // Who wants a new page, or named the project, never means a page of another project.
+            let only_here = new || start.project.is_some() || start.file.is_some();
+            match self.named(&project, name, only_here) {
                 // Called from one board, it stays among the pages of that project.
                 Ok(h) if crate::ask::is_called(&who.key) && !self.project_of(&h).same_place(&project) => {
                     return Err(format!("\"{name}\" is in another project. You were called to this one."));
                 }
                 Ok(h) => h,
                 Err(_) if new => self.new_page(&project, name)?,
-                Err(e) => return Err(e),
+                // In the terminal it is an option.
+                Err(e) => return Err(if who.key.starts_with("visit:") { e.replace("add new: true.", "add --new.") } else { e }),
             }
         } else if let Some(id) = bound {
             self.page(&id).map_err(|_| "The page you were on is in the trash now. Name another one with `page`, or leave it out to go where the person is.".to_string()).inspect_err(|_| {
@@ -509,7 +513,7 @@ impl House {
             }
             let all = self.projects(&self.inner());
             let found = all.iter().find(|p| norm(&p.name()) == norm(name)).cloned();
-            return self.first_page(found.ok_or_else(|| format!("There is no project \"{name}\". There are: {}.", all.iter().take(12).map(Project::name).collect::<Vec<_>>().join(", ")))?);
+            return self.first_page(found.ok_or_else(|| format!("There is no project \"{name}\". There are: {}.", all.iter().take(12).map(|p| format!("\"{}\"", p.name())).collect::<Vec<_>>().join(", ")))?);
         }
         let folder = start.folder.as_deref().map(home::real);
         for folder in folder.iter().flat_map(|f| f.ancestors()) {
@@ -525,8 +529,8 @@ impl House {
         self.last()
     }
 
-    /// A page by its title or id: in this project first, then in all others if only one has it.
-    fn named(self: &Arc<Self>, project: &Project, name: &str) -> Result<Arc<Hub>, String> {
+    /// A page by its title or id: in this project first, and then, if that is allowed, in all others if only one has it.
+    fn named(self: &Arc<Self>, project: &Project, name: &str, only_here: bool) -> Result<Arc<Hub>, String> {
         let low = norm(name.trim_end_matches(END));
         let mut inner = self.inner();
         let (mut titles, mut others) = (vec![], vec![]);
@@ -543,14 +547,22 @@ impl House {
                 }
                 titles.push(c.title);
             } else if fits {
-                others.push(c.id);
+                others.push((c.id, p.name()));
             }
         }
         drop(inner);
-        if let [one] = others.as_slice() {
+        if let ([(one, _)], false) = (others.as_slice(), only_here) {
             return self.page(one);
         }
-        Err(format!("There is no page \"{name}\". Pages here: {}. To make it, add new: true.", titles.join(", ")))
+        let place = if only_here { format!(" in project {}", project.name()) } else { String::new() };
+        let there: Vec<&str> = others.iter().map(|o| o.1.as_str()).collect();
+        let there = match there.as_slice() {
+            [] => String::new(),
+            [one] => format!(" Project {one} has a page with this name."),
+            many => format!(" Projects {} have a page with this name.", many.join(", ")),
+        };
+        let titles: Vec<String> = titles.iter().map(|t| format!("\"{t}\"")).collect();
+        Err(format!("There is no page \"{name}\"{place}. Pages here: {}.{there} To make it here, add new: true.", titles.join(", ")))
     }
 
     /// The person brings an agent to a page. It hears that with its next answer, or at once if it is listening.
@@ -921,13 +933,17 @@ impl House {
         for h in &hubs {
             h.look_at_file();
             if h.is_gone() {
-                // Moved inside its project: go on with it there.
+                // Moved inside its project: go on with it there. A copy is another board, whatever it says.
                 let project = self.project_of(h);
-                let moved = project.files().into_iter().find(|f| std::fs::read_to_string(f).is_ok_and(|t| store::read(&t).is_ok_and(|s| s.id == h.id)));
+                let moved = project.files().into_iter().find(|f| h.is_this(f));
                 if let Some(f) = moved.filter(|f| h.relocate(|_| Ok(f.clone())).is_ok()) {
                     self.inner().files.insert(h.id.clone(), f);
                 }
             } else {
+                // Saving may have followed it to another name.
+                if self.inner().files.get(&h.id).is_some_and(|f| *f != h.file()) {
+                    self.inner().files.insert(h.id.clone(), h.file());
+                }
                 self.name_after_title(h);
             }
         }
@@ -980,7 +996,8 @@ impl House {
             // Only other letters in capitals: that is this very file.
             let wish = folder.join(format!("{}{END}", safe_name(&title)));
             let new = if is_same(old, &wish) { wish } else { free_name(&wish) };
-            home::swap(old, &new)?;
+            // Somebody may have put a file by that name there a moment ago. Then the next look finds another one.
+            if is_same(old, &new) { home::swap(old, &new)? } else { home::rename_new(old, &new)? }
             if store::files_of(old).is_dir() {
                 home::swap(&store::files_of(old), &store::files_of(&new))?;
             }
@@ -988,7 +1005,7 @@ impl House {
                 return Ok(new);
             }
             let to = (1..).map(|k| self.home.boards.join(if k == 1 { safe_name(&title) } else { format!("{} {k}", safe_name(&title)) })).find(|f| (!home::is_taken(f) || is_same(&folder, f)) && !is_no_project(f)).unwrap();
-            match home::swap(&folder, &to) {
+            match if is_same(&folder, &to) { home::swap(&folder, &to) } else { home::rename_new(&folder, &to) } {
                 Ok(()) => Ok(to.join(new.file_name().unwrap_or_default())),
                 Err(_) => Ok(new),
             }

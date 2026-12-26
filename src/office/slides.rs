@@ -3,6 +3,7 @@
 
 use super::outline::{self, Line};
 use super::{Links, Page, XML, Zip, esc, frame, hex, picture};
+use crate::table::Side;
 use crate::inside::Tree;
 use crate::model::{Align, Board, Heads, Item, Kind, Rect, Shape, Size, Style};
 use crate::paint::Paint;
@@ -46,6 +47,7 @@ pub fn plan(pages: &[Page], title: &str) -> Vec<Slide> {
 #[allow(clippy::too_many_arguments)]
 fn level(out: &mut Vec<Slide>, p: &Page, tree: &Tree, page: usize, at: Option<&str>, title: &str, way: &str, up: Option<usize>, seen: &mut HashSet<String>) {
     let board = crate::unfold::unfold(&p.board, tree, at, 1, &Default::default()).board;
+    let board = filled(&board).unwrap_or(board);
     let routes = crate::route::routes(&board);
     let shown = |i: &&Item| !matches!(i.kind, Kind::Legend);
     if !board.solids().any(|i| shown(&i)) {
@@ -64,10 +66,18 @@ fn level(out: &mut Vec<Slide>, p: &Page, tree: &Tree, page: usize, at: Option<&s
     if letters(&bounds(&board, &routes)) < 12.0 {
         let all = parts(&board);
         if all.len() > 1 {
+            let mut count = 1;
             for p in all {
                 let part = some(&board, &p);
                 if part.solids().next().is_some() {
-                    out.push(slide(p.title(&board), way.clone(), here, None, part, &routes));
+                    // Several charts have their names in them, so their slide goes by the name of what they are on.
+                    let name = if p.charts && p.ids.len() > 1 && !p.headed {
+                        count += 1;
+                        format!("{title}, {count}")
+                    } else {
+                        p.title(&board)
+                    };
+                    out.push(slide(name, way.clone(), here, None, filled(&part).unwrap_or(part), &routes));
                 }
             }
         }
@@ -92,6 +102,8 @@ struct Part {
     framed: bool,
     /// Stands under a heading, which is its name whatever else is on it.
     headed: bool,
+    /// Holds nothing but charts, which are laid out anew for their slide.
+    charts: bool,
 }
 impl Part {
     fn title(&self, board: &Board) -> String {
@@ -122,8 +134,10 @@ fn parts(board: &Board) -> Vec<Part> {
     // First what stays together in any case: flows, and what stands beside each other in a row.
     let mut told: HashSet<&str> = HashSet::new();
     let mut units: Vec<Vec<&Item>> = vec![];
+    let chart = |i: &Item| crate::chart::is(i) && !flows.iter().any(|f| f.contains(&i.id.as_str()));
     for row in &rows {
         let mut loose = false;
+        let abreast = if row.iter().filter(|i| chart(i)).count() > 3 { 2 } else { 3 };
         for i in row {
             if !told.insert(&i.id) {
                 continue;
@@ -136,7 +150,8 @@ fn parts(board: &Board) -> Vec<Part> {
             // A flow between sections is on the slide of the whole. Here each of them stands for itself.
             let flow: Vec<&Item> = flows.iter().find(|f| f.contains(&i.id.as_str())).map_or(vec![*i], |f| top.iter().copied().filter(|t| f.contains(&t.id.as_str()) && !named(t) && !outline::heads(t)).collect());
             told.extend(flow.iter().map(|t| t.id.as_str()));
-            match units.last_mut().filter(|u| loose && letters(&around(&[u.as_slice(), &flow].concat())) >= 11.0) {
+            let fits = |u: &[&Item]| if chart(i) && u.iter().all(|t| chart(t)) { u.len() < abreast } else { letters(&around(&[u, &flow].concat())) >= 11.0 };
+            match units.last_mut().filter(|u| loose && fits(u)) {
                 Some(u) => u.extend(flow),
                 None => units.push(flow),
             }
@@ -147,15 +162,17 @@ fn parts(board: &Board) -> Vec<Part> {
     for u in units {
         let (i, name) = (u[0], outline::called(u[0]));
         if outline::heads(i) {
-            out.push(Part { names: vec![name], number: 1, ids: vec![], area: None, framed: false, headed: true });
+            out.push(Part { names: vec![name], number: 1, ids: vec![], area: None, framed: false, headed: true, charts: false });
             continue;
         }
         let area = around(&u);
-        let fits = |p: &Part| p.ids.is_empty() || letters(&p.with(&area)) >= 14.0;
+        // Each row of charts fills a slide.
+        let charts = u.iter().all(|t| chart(t));
+        let fits = |p: &Part| p.ids.is_empty() || !(charts && p.charts) && letters(&p.with(&area)) >= 14.0;
         let small = |id: &str| board.contents(id).iter().filter(|c| board.get(c).is_some_and(Item::is_solid)).count() < 3;
         let ids: Vec<String> = u.iter().map(|t| t.id.clone()).collect();
         let names: Vec<String> = if named(i) { vec![name.clone()] } else { u.iter().filter(|t| t.kind == Kind::Table).map(|t| outline::called_table(t)).filter(|n| !n.is_empty()).collect() };
-        let own = Part { names: names.clone(), number: 1, ids: ids.clone(), area: Some(area), framed: named(i), headed: false };
+        let own = Part { names: names.clone(), number: 1, ids: ids.clone(), area: Some(area), framed: named(i), headed: false, charts };
         match out.last_mut() {
             Some(p) if named(i) && p.framed => {
                 if p.ids.len() < 4 && small(&i.id) && p.ids.iter().all(|s| small(s)) && fits(p) {
@@ -167,6 +184,7 @@ fn parts(board: &Board) -> Vec<Part> {
                 }
             }
             Some(p) if !p.framed && fits(p) => {
+                p.charts = charts && (p.charts || p.ids.is_empty());
                 p.area = Some(p.with(&area));
                 p.ids.extend(ids);
                 if !p.headed {
@@ -192,13 +210,49 @@ fn some(board: &Board, part: &Part) -> Board {
     own.extend(arrows);
     Board { items: board.items.iter().filter(|(id, _)| own.contains(*id)).map(|(k, v)| (k.clone(), v.clone())).collect(), inner: board.inner.clone(), ..Default::default() }
 }
+/// Where there is nothing but charts, they fill the slide, row by row as they stand on the board. They can have any size, and on
+/// a slide there is no board around them.
+fn filled(board: &Board) -> Option<Board> {
+    let all: Vec<&Item> = board.solids().filter(|i| i.kind != Kind::Legend).collect();
+    if all.is_empty() || !all.iter().all(|i| crate::chart::is(i)) || board.arrows().next().is_some() {
+        return None;
+    }
+    let rows = outline::rows(all);
+    let most = rows.iter().map(Vec::len).max().unwrap_or(1);
+    if rows.len() > 4 || most > 4 {
+        return None;
+    }
+    // The more there are, the smaller their letters.
+    let less = [1.0f64, 1.1, 1.35, 1.7][most - 1].max([1.0, 1.35, 1.8, 2.2][rows.len() - 1]);
+    let (wide, high) = ((WIDE - 2.0 * SIDE) / MOST * less, (HIGH - TOP - LOW) / MOST * less);
+    let (beside, below) = (34.0, 22.0);
+    // One bar in its parts and one large number are not made to be high.
+    let low = |i: &Item| matches!(crate::chart::read(i).kind, Style::Share | Style::Number);
+    let share = |r: &[&Item]| if r.iter().all(|i| low(i)) { 0.55 } else { 1.0 };
+    let sum: f64 = rows.iter().map(|r| share(r)).sum::<f64>().max(1.0);
+    let mut out = board.clone();
+    let mut y = 0.0;
+    for r in &rows {
+        let w = (wide - beside * (r.len() - 1) as f64) / r.len() as f64;
+        let h = (high - below * (rows.len() - 1) as f64) * share(r) / sum;
+        for (k, i) in r.iter().enumerate() {
+            let usual = crate::plot::usual(i);
+            let h = if low(i) { h.min(usual.1 * (w / usual.0).clamp(1.0, 1.8)) } else { h };
+            let own = out.items.get_mut(&i.id)?;
+            (own.x, own.y, own.w, own.h) = (k as f64 * (w + beside), y, w, h);
+        }
+        y += h + below;
+    }
+    Some(out)
+}
 /// What of a board has to fit on its slide.
 pub fn bounds(board: &Board, routes: &BTreeMap<String, Route>) -> Rect {
     let mut all = Rect::around(&board.solids().filter(|i| i.kind != Kind::Legend).map(crate::look::outer).collect::<Vec<_>>()).unwrap_or(Rect::new(0.0, 0.0, 400.0, 240.0));
     for r in routes.values() {
         r.points.iter().for_each(|p| all = all.union(&Rect::new(p.0, p.1, 0.0, 0.0)));
     }
-    all.grow(10.0)
+    // Charts alone are as wide as the slide allows, and begin where its title does.
+    all.grow(if routes.is_empty() && board.solids().all(crate::chart::is) { 0.0 } else { 10.0 })
 }
 /// How large one of our points is on the slide.
 fn fitted(all: &Rect) -> f64 {
@@ -218,6 +272,9 @@ pub fn write(pages: &[Page], title: &str) -> Result<Vec<u8>, String> {
     let part = |name: &str, kind| (format!("ppt/{name}.xml"), kind);
     let mut types = vec![part("presentation", "presentationml.presentation.main"), part("slideMasters/slideMaster1", "presentationml.slideMaster"), part("slideLayouts/slideLayout1", "presentationml.slideLayout"), part("theme/theme1", "theme")];
     types.extend((1..=all.len()).map(|k| part(&format!("slides/slide{k}"), "presentationml.slide")));
+    // Every thing is on one slide only, or on several with the same number of charts, so they are counted as they are drawn.
+    let count: usize = all.iter().map(|s| s.board.solids().filter(|i| super::chart::real(i)).count()).sum();
+    types.extend((1..=count).map(|k| part(&format!("charts/chart{k}"), "drawingml.chart")));
     frame(&mut zip, title, "ppt/presentation.xml", &types);
     let level = |k: usize| format!("<a:lvl{k}pPr algn=\"l\"><a:defRPr sz=\"1800\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill><a:latin typeface=\"+mn-lt\"/></a:defRPr></a:lvl{k}pPr>");
     let levels: String = (1..10).map(level).collect();
@@ -240,10 +297,11 @@ pub fn write(pages: &[Page], title: &str) -> Result<Vec<u8>, String> {
     zip.text("ppt/slideLayouts/_rels/slideLayout1.xml.rels", &b.xml());
     let inside: HashMap<(usize, &str), usize> = all.iter().enumerate().filter_map(|(k, s)| Some(((s.page, s.of.as_deref()?), k + 1))).collect();
     let mut media: Vec<(Vec<u8>, &str)> = vec![];
+    let mut charts: Vec<(Item, i64, bool)> = vec![];
     for (k, s) in all.iter().enumerate() {
         let mut links = Links::default();
         links.to("slideLayout", "../slideLayouts/slideLayout1.xml", false);
-        let mut d = Drawing::new(s, &pages[s.page], &mut links, &mut media);
+        let mut d = Drawing::new(s, &pages[s.page], &mut links, &mut media, &mut charts);
         d.goes = inside.iter().filter(|((p, _), n)| *p == s.page && **n != k + 1).map(|((_, id), n)| (id.to_string(), *n)).collect();
         let shapes = d.all();
         let back = s.up.map(|u| format!("<a:hlinkClick r:id=\"{}\" action=\"ppaction://hlinksldjump\" tooltip=\"Back\"/>", links.to("slide", &format!("slide{}.xml", u + 1), false))).unwrap_or_default();
@@ -253,6 +311,7 @@ pub fn write(pages: &[Page], title: &str) -> Result<Vec<u8>, String> {
         zip.text(&format!("ppt/slides/slide{}.xml", k + 1), &format!("{XML}<p:sld {NAMES}><p:cSld><p:spTree>{empty}<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en\"/><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>{way}{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>", esc(&s.title)));
         zip.text(&format!("ppt/slides/_rels/slide{}.xml.rels", k + 1), &links.xml());
     }
+    charts.iter().enumerate().for_each(|(k, (i, letters, title))| super::charts(&mut zip, "ppt", k + 1, i, *letters, *title));
     for (k, (bytes, end)) in media.iter().enumerate() {
         zip.add(&format!("ppt/media/image{}.{end}", k + 1), bytes);
     }
@@ -265,6 +324,8 @@ struct Drawing<'a> {
     page: &'a Page,
     links: &'a mut Links,
     media: &'a mut Vec<(Vec<u8>, &'static str)>,
+    /// Charts of all slides, with the size of their letters, and whether their names stand in them.
+    charts: &'a mut Vec<(Item, i64, bool)>,
     paint: &'static Paint,
     /// Where the board begins on the slide, and how large one of its points is there.
     x: f64,
@@ -280,11 +341,11 @@ struct Drawing<'a> {
     out: String,
 }
 impl<'a> Drawing<'a> {
-    fn new(slide: &'a Slide, page: &'a Page, links: &'a mut Links, media: &'a mut Vec<(Vec<u8>, &'static str)>) -> Drawing<'a> {
+    fn new(slide: &'a Slide, page: &'a Page, links: &'a mut Links, media: &'a mut Vec<(Vec<u8>, &'static str)>, charts: &'a mut Vec<(Item, i64, bool)>) -> Drawing<'a> {
         let all = bounds(&slide.board, &slide.routes);
         let k = fitted(&all);
         let (w, h) = (WIDE - 2.0 * SIDE, HIGH - TOP - LOW);
-        Drawing { slide, page, links, media, paint: crate::paint::paper(), x: SIDE + (w - all.w * k) / 2.0 - all.x * k, y: TOP + (h - all.h * k) / 2.0 - all.y * k, k, sites: HashMap::new(), ids: HashMap::new(), next: 10, goes: HashMap::new(), out: String::new() }
+        Drawing { slide, page, links, media, charts, paint: crate::paint::paper(), x: SIDE + (w - all.w * k) / 2.0 - all.x * k, y: TOP + (h - all.h * k) / 2.0 - all.y * k, k, sites: HashMap::new(), ids: HashMap::new(), next: 10, goes: HashMap::new(), out: String::new() }
     }
     fn all(mut self) -> String {
         let slide = self.slide;
@@ -347,6 +408,15 @@ impl<'a> Drawing<'a> {
         let (id, r) = (self.ids[&i.id], i.rect());
         let name = esc(&crate::change::short(&outline::called(i), 80));
         match i.kind {
+            Kind::Table if super::chart::real(i) => return self.chart(i, id, &name),
+            Kind::Table if crate::echarts::is(i) => {
+                let mut i = i.clone();
+                if self.told(&i) {
+                    i.text = format!("\n{}", i.text.split_once('\n').map_or("", |t| t.1));
+                }
+                return self.photo(&i, id, &name);
+            }
+            Kind::Table if crate::chart::is(i) => return self.laid(i, id, &name),
             Kind::Table => return self.table(i, id, &name),
             Kind::Image => return self.photo(i, id, &name),
             Kind::Pen => {
@@ -494,7 +564,10 @@ impl<'a> Drawing<'a> {
             for (k, cell) in row.iter().enumerate() {
                 let (words, tint) = crate::table::tint(cell);
                 let color = if tint.as_deref() == Some("hurts") { "#B43728".to_string() } else if n == 0 { self.paint.second.clone() } else { self.paint.text.clone() };
-                let p = self.paragraph(&outline::line(words), size, &color, k == 0 && n > 0, false, false);
+                let mut p = self.paragraph(&outline::line(words), size, &color, k == 0 && n > 0, g.sides[n][k] == Side::Center, false);
+                if g.sides[n][k] == Side::Right {
+                    p = p.replacen("algn=\"l\"", "algn=\"r\"", 1);
+                }
                 let back = g.tints[n].get(k).cloned().flatten().filter(|t| t != "aim" && t != "hurts").map_or("<a:noFill/>".to_string(), |t| format!("<a:solidFill>{}</a:solidFill>", color_of(&self.paint.wash(&t))));
                 let pad = (7.0 * self.k) as i64;
                 let low = if n == 0 { edge("lnB", "#7880C0", 1.5) } else { edge("lnB", "#D5D9F0", 1.0) };
@@ -503,6 +576,62 @@ impl<'a> Drawing<'a> {
             body.push_str("</a:tr>");
         }
         let _ = write!(self.out, "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"{name}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr firstRow=\"1\"/><a:tblGrid>{cols}</a:tblGrid>{body}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
+    }
+    /// Whether the slide has the name of this chart already.
+    fn told(&self, i: &Item) -> bool {
+        self.slide.title == outline::called_table(i)
+    }
+    /// A chart of PowerPoint itself, with its numbers behind it.
+    fn chart(&mut self, i: &Item, id: usize, name: &str) {
+        self.charts.push((i.clone(), self.letters(13.5), !self.told(i)));
+        let link = self.links.to("chart", &format!("../charts/chart{}.xml", self.charts.len()), false);
+        let (x, y, w, h) = self.place(&i.rect());
+        let _ = write!(self.out, "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"{name}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></p:xfrm><a:graphic><a:graphicData uri=\"{0}\"><c:chart xmlns:c=\"{0}\" r:id=\"{link}\"/></a:graphicData></a:graphic></p:graphicFrame>", super::chart::CHART);
+    }
+    /// One large number and its small line have no chart in PowerPoint, so they are words and shapes as on the board.
+    fn laid(&mut self, i: &Item, id: usize, name: &str) {
+        let mut i = i.clone();
+        if self.told(&i) {
+            i.text = format!("\n{}", i.text.split_once('\n').map_or("", |t| t.1));
+        }
+        // Office keeps this much room around the name of a chart, and this one may stand beside some.
+        (i.x, i.y) = (i.x + 50_000.0 / self.k, i.y + 50_000.0 / self.k);
+        let i = &i;
+        let p = crate::plot::plan(i);
+        let c = crate::chart::read(i);
+        let label = |d: &mut Self, words: &str, size: f64, color: &str, bold: bool, r: Rect| {
+            d.next += 1;
+            let _ = write!(d.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{}\" name=\"{name}, words\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"ctr\"/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en\" sz=\"{}\"{}><a:solidFill>{}</a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>", d.next, d.at(&r, ""), d.letters(size), if bold { " b=\"1\"" } else { "" }, color_of(color), esc(words));
+        };
+        let (text, high) = (self.paint.text.clone(), crate::rich::height(&crate::plot::name_rows(i, &c.name)));
+        if high > 0.0 {
+            label(self, &outline::plain(&outline::line(&c.name)), crate::look::font_size(Kind::Section, i.size), &text, true, Rect::new(i.x, i.y, i.w, high));
+        }
+        for l in &p.labels {
+            let r = l.rect();
+            label(self, &l.text, l.size, &self.paint.chart_ink(&l.ink), l.bold || l.role == crate::look::Role::Heading, Rect::new(i.x + r.x, i.y + r.y, r.w, r.h));
+        }
+        for (n, m) in p.marks.iter().enumerate() {
+            let ink = self.paint.chart_ink(&m.ink);
+            let (r, shape) = match m.what {
+                "dot" => (Rect::new(i.x + m.at[0] - m.at[2], i.y + m.at[1] - m.at[2], 2.0 * m.at[2], 2.0 * m.at[2]), format!("<a:prstGeom prst=\"ellipse\"><a:avLst/></a:prstGeom><a:solidFill>{}</a:solidFill>{}", color_of(&ink), self.line("#FFFFFF", 2.0, false, ""))),
+                "arrow" => {
+                    let r = Rect::new(i.x + m.at[0] - m.at[2] / 2.0, i.y + m.at[1] - m.at[2] / 2.0, m.at[2], m.at[2]);
+                    (r, format!("<a:prstGeom prst=\"{}Arrow\"><a:avLst/></a:prstGeom><a:solidFill>{}</a:solidFill>{}", ["up", "right", "down"][m.at[3] as usize], color_of(&ink), self.line("", 0.0, false, "")))
+                }
+                "line" => {
+                    let xs = || m.at.iter().step_by(2).copied();
+                    let ys = || m.at.iter().skip(1).step_by(2).copied();
+                    let (x, y) = (xs().fold(f64::INFINITY, f64::min), ys().fold(f64::INFINITY, f64::min));
+                    let r = Rect::new(i.x + x, i.y + y, xs().fold(0.0, f64::max) - x, (ys().fold(0.0, f64::max) - y).max(1.0));
+                    let d: String = m.at.chunks(2).enumerate().map(|(k, p)| format!("{}{} {}", if k == 0 { "M" } else { "L" }, i.x + p[0], i.y + p[1])).collect();
+                    (r, format!("{}<a:noFill/>{}", drawn(&[(d, false)], &r, self.size(&r), &[]), self.line(&ink, 2.6, false, "<a:round/>")))
+                }
+                _ => continue,
+            };
+            self.next += 1;
+            let _ = write!(self.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{}\" name=\"{name}, {}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}{shape}</p:spPr></p:sp>", if n == 0 { id } else { self.next }, m.what, self.at(&r, ""));
+        }
     }
     fn photo(&mut self, i: &Item, id: usize, name: &str) {
         let Some((bytes, end)) = picture(&self.page.files, i) else { return };

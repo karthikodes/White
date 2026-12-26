@@ -1,6 +1,7 @@
 //! Tables. Their words are one text: the name in the first line, then a line for each row with ` | ` between the cells. So
 //! search, undo and saving need nothing new. `{green}` at the end of a header colours its column, at the end of a first
-//! cell its row, and in any other cell only its words. A cell that begins with `! ` hurts. With the style `bars` the second
+//! cell its row, and in any other cell only its words. `{right}` or `{center}` before that says where the words stand, in the
+//! head for the whole column. A cell that begins with `! ` hurts. With the style `bars` the second
 //! column is drawn as boxes as long as their numbers. `web/src/table.ts` does the same; a test keeps the two equal.
 
 use crate::look::{Role, font_size, look};
@@ -46,8 +47,72 @@ pub fn read(text: &str) -> (String, Vec<Vec<String>>) {
 pub fn text(name: &str, rows: &[Vec<String>]) -> String {
     [name.to_string()].into_iter().chain(rows.iter().map(|r| line(r))).collect::<Vec<_>>().join("\n")
 }
-/// The words of a cell, and the colour in braces after them, or `hurts`.
+/// Where the words of a cell stand.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Side {
+    Left,
+    Center,
+    Right,
+}
+impl Side {
+    /// As in the line of dashes under a head. `None` if it says nothing.
+    pub fn of_dashes(cell: &str) -> Option<Side> {
+        match (cell.trim().starts_with(':'), cell.trim().ends_with(':')) {
+            (true, true) => Some(Side::Center),
+            (false, true) => Some(Side::Right),
+            (true, false) => Some(Side::Left),
+            _ => None,
+        }
+    }
+    pub fn dashes(self) -> &'static str {
+        match self {
+            Side::Left => "---",
+            Side::Center => ":-:",
+            Side::Right => "---:",
+        }
+    }
+}
+fn placed(words: &str) -> (&str, Option<Side>) {
+    let of = |mark: &str| words.trim_end().strip_suffix(mark).map(str::trim_end);
+    of("{right}").map(|w| (w, Some(Side::Right))).or_else(|| of("{center}").map(|w| (w, Some(Side::Center)))).unwrap_or((words, None))
+}
+/// Where the words of this cell stand, if it says so.
+pub fn side(cell: &str) -> Option<Side> {
+    placed(coloured(cell).0).1
+}
+/// Where the words of each column stand, as its head says.
+pub fn sides(head: &[String]) -> Vec<Side> {
+    head.iter().map(|c| side(c).unwrap_or(Side::Left)).collect()
+}
+/// The same words, somewhere else.
+pub fn put(cell: &str, side: Side) -> String {
+    let (words, color) = tint(cell);
+    dress(words, Some(side), color.as_deref())
+}
+/// New words in the place of old ones: where they stand and their colour stay, unless the new ones say otherwise.
+pub fn like(old: &str, new: &str) -> String {
+    let ((words, color), at) = (tint(new), side(new));
+    dress(words, at.or(side(old)), color.or(tint(old).1).as_deref())
+}
+fn dress(words: &str, side: Option<Side>, color: Option<&str>) -> String {
+    let words = match side {
+        Some(Side::Right) => format!("{words} {{right}}"),
+        Some(Side::Center) => format!("{words} {{center}}"),
+        _ => words.to_string(),
+    };
+    match color {
+        Some("hurts") => format!("! {words}"),
+        Some(c) => format!("{words} {{{c}}}"),
+        None => words,
+    }
+}
+
+/// The words of a cell, and the colour in braces after them, or `hurts`. Where they stand is left out.
 pub fn tint(cell: &str) -> (&str, Option<String>) {
+    let (words, color) = coloured(cell);
+    (placed(words).0, color)
+}
+fn coloured(cell: &str) -> (&str, Option<String>) {
     if let Some(words) = cell.strip_prefix("! ") {
         return (words, Some("hurts".into()));
     }
@@ -83,6 +148,7 @@ pub struct Grid {
     pub ys: Vec<f64>,
     pub cells: Vec<Vec<Vec<Row>>>,
     pub tints: Vec<Vec<Option<String>>>,
+    pub sides: Vec<Vec<Side>>,
     pub keys: Vec<String>,
 }
 
@@ -130,8 +196,10 @@ pub fn grid(item: &Item) -> Grid {
         tints.push(columns.iter().map(|c| own.clone().or(c.clone())).collect());
         out.push(laid);
     }
+    let columns = sides(&rows[0]);
+    let sides = rows.iter().map(|r| r.iter().zip(&columns).map(|(c, s)| side(c).unwrap_or(*s)).collect()).collect();
     let keys = rows.iter().map(|r| key(&r[0])).collect();
-    Grid { name, xs, ys, cells: out, tints, keys }
+    Grid { name, xs, ys, cells: out, tints, sides, keys }
 }
 
 /// Good widths for the columns, given their words.
@@ -172,6 +240,9 @@ pub fn widen(item: &mut Item) {
 pub fn row_rect(item: &Item, name: &str) -> Option<Rect> {
     if item.kind != Kind::Table || name.is_empty() {
         return None;
+    }
+    if crate::chart::is(item) {
+        return crate::plot::row_band(item, &key(name));
     }
     let (g, name) = (grid(item), key(name));
     let n = g.keys.iter().position(|k| *k == name)?;

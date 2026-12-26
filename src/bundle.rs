@@ -51,6 +51,15 @@ fn facts() -> String {
     out
 }
 
+/// Seals all of it with a signature that names nobody. Without that the system finds the seal of the program alone in it, and
+/// calls the app broken when somebody checks. It runs without it, so nothing is said if it does not work.
+fn seal(app: &Path) {
+    let name = format!("org.{PROGRAM}-board.{PROGRAM}");
+    let mut c = std::process::Command::new("/usr/bin/codesign");
+    c.args(["--force", "--sign", "-", "--timestamp=none", "--identifier", &name]).arg(app);
+    let _ = c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+}
+
 /// Makes the app in a folder. One that is there is replaced, if it is one of ours.
 pub fn make(folder: &Path, program: &Path) -> Result<PathBuf, String> {
     let said = |e: std::io::Error| format!("Cannot make the app in {}: {e}", folder.display());
@@ -68,6 +77,7 @@ pub fn make(folder: &Path, program: &Path) -> Result<PathBuf, String> {
         std::fs::write(new.join("Contents/Info.plist"), facts()).map_err(said)?;
         std::fs::write(new.join("Contents/Resources/icon.icns"), icns()?).map_err(said)?;
         std::fs::copy(program, new.join("Contents/MacOS").join(NAME)).map_err(said)?;
+        seal(&new);
         if app.exists() {
             std::fs::remove_dir_all(&app).map_err(said)?;
         }

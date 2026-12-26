@@ -214,24 +214,22 @@ pub fn chosen(house: &House) -> Option<&'static str> {
 }
 /// The same choice as `choose`, for the welcome, which cannot wait. Codex is looked at after it (`look_ahead`).
 pub fn prefer(house: &House, with: Option<With>, url: Option<String>) -> Result<(), String> {
-    let mut v = house.home.read(FILE);
-    if !v.is_object() {
-        v = json!({});
-    }
-    let url = url.or_else(|| v["url"].as_str().map(str::to_string));
+    let url = url.or_else(|| house.home.read(FILE)["url"].as_str().map(str::to_string));
     match with {
         Some(With::Local) => drop(local::address(url.as_deref().ok_or("No model is running on this computer.")?)?),
         Some(w) if find(w).is_none() => return Err(format!("{} is not on this computer.", w.program())),
         _ => {}
     }
     let id = with.map(With::id);
-    if v["with"] != json!(id) {
-        // The name of a model means nothing to another program.
-        (v["with"], v["model"]) = (json!(id), Value::Null);
-    }
-    v["url"] = json!(url);
+    let change = |v: &mut Value| {
+        if v["with"] != json!(id) {
+            // The name of a model means nothing to another program.
+            (v["with"], v["model"]) = (json!(id), Value::Null);
+        }
+        v["url"] = json!(url);
+    };
     house.home.make()?;
-    house.home.write(FILE, &v).map_err(|e| format!("That could not be kept: {e}"))?;
+    house.home.update(FILE, change).map_err(|e| format!("That could not be kept: {e}"))?;
     house.open_hubs().iter().for_each(|h| h.tell_all(&now(house, &h.id)));
     Ok(())
 }
@@ -292,12 +290,8 @@ pub async fn choose(house: &Arc<House>, page: &str, ask: &Value) -> Result<(), S
         let (folder, own) = surroundings(house)?;
         probe::sure(house, &program, &folder, &own, &format!("ask-look/{page}"), model.as_deref()).await?;
     }
-    let mut v = house.home.read(FILE);
-    if !v.is_object() {
-        v = json!({});
-    }
-    (v["with"], v["model"], v["url"]) = (json!(with.map(With::id)), json!(model), json!(url));
-    house.home.write(FILE, &v).map_err(|e| format!("That could not be kept: {e}"))?;
+    let change = |v: &mut Value| (v["with"], v["model"], v["url"]) = (json!(with.map(With::id)), json!(model), json!(url));
+    house.home.update(FILE, change).map_err(|e| format!("That could not be kept: {e}"))?;
     // It is the same one for all boards.
     house.open_hubs().iter().for_each(|h| h.tell_all(&now(house, &h.id)));
     Ok(())

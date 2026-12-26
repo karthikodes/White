@@ -103,8 +103,7 @@ pub fn again(files: &Path, src: &str) -> Option<Kept> {
 
 /// Never half a file under its name.
 fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let temp = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
+    let temp = crate::swap::beside(path);
     std::fs::write(&temp, bytes).and_then(|()| crate::home::swap(&temp, path))
 }
 

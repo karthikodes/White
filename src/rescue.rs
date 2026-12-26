@@ -95,8 +95,9 @@ impl Rescue {
     pub fn keep(&mut self, file: &Path, boards: Option<&Path>, ours: &Saved) -> Option<PathBuf> {
         let text = |path: &Path| Saved { id: id_for(path), title: format!("{} {MARK}", ours.title), ..ours.clone() }.text();
         if let Some(k) = &mut self.copy {
+            let done = k.save(&text(&k.path.clone()));
             let path = k.path.clone();
-            match k.save(&text(&path)) {
+            match done {
                 Ok(Saving::Done) => {
                     pictures(file, &path);
                     return Some(path);

@@ -1,4 +1,5 @@
 import { advance } from "./motion.ts";
+import { gliding } from "./draw-chart.ts";
 import { render, resize } from "./draw.ts";
 import "./input.ts";
 import { enter } from "./key.ts";
@@ -29,7 +30,7 @@ function frame(now: number): void {
   const moving = advance(now);
   render(now);
   placePointer(now);
-  if (moving) ask();
+  if (moving || gliding()) ask();
 }
 
 const change = hooks.agentChange;

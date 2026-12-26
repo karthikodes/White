@@ -1,6 +1,6 @@
 // Levels of a board in the page, the same as src/unfold.rs and src/inside.rs, which explain them. A test holds the two
 // against each other. It needs nothing from the page.
-import type { Point } from "./look.ts";
+import { title, type Item, type Point } from "./look.ts";
 
 export interface Rect { x: number; y: number; w: number; h: number }
 /** What it needs to know of an item. */
@@ -185,7 +185,9 @@ export function unfold<T extends Thing>(items: Map<string, T>, inside: string | 
       for (const t of groups.get(section) ?? []) {
         const m = moved.get(t.key)!, r = { x: t.r.x + dx + m.x, y: t.r.y + dy + m.y, w: m.w, h: m.h };
         own.set(t.key, r);
-        total = union(total, r);
+        // The name of a section stands above it, and needs room as well: the name of the box around it is right there.
+        const i = t.end === null ? items.get(t.id)! : null, over = i?.kind === "section" && i.text?.trim() ? i.y - title(i as unknown as Item).y : 0;
+        total = union(total, { ...r, y: r.y - over, h: r.h + over });
         if (t.end === null && groups.has(t.id)) down(t.id, dx + m.x, dy + m.y);
       }
     };

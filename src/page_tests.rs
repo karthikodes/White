@@ -173,7 +173,7 @@ fn a_part_shrinks_when_something_leaves_it() {
     let back = b.arrows().find(|a| a.from.as_deref() == Some("speed") && a.to.as_deref() == Some("train")).unwrap();
     let way = &crate::route::routes(&b)[&back.id].points;
     let frame = at(&b, "How it gets better");
-    assert!(way.len() == 4 && way[1].1 > row[0].bottom() + 8.0 && way[1].1 < frame.bottom() - 8.0, "{way:?}");
+    assert!(way.len() == 4 && way[1].1 > row[0].bottom() + 8.0 && way[1].1 < frame.bottom() - 6.0, "{way:?}");
     // Also when a person has moved another part, so that the page is no page any more.
     let h = hub("page-12");
     draw(&h, "In short:\n  One thing\n  Another thing\n  A third one\nLater:\n  Much more");

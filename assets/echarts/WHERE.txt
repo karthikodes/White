@@ -1,0 +1,11 @@
+Apache ECharts 6.1.0, https://echarts.apache.org, under the Apache License 2.0 (LICENSE and NOTICE in this folder).
+In it are parts of d3 (LICENSE-d3), zrender and tslib (LICENSE-others).
+
+echarts.min.js.z is the file dist/echarts.min.js of the npm package echarts@6.1.0, unchanged, packed with deflate.
+Unpacked it has 1,121,883 bytes and the SHA-256 b66b25aeb4df84e33199dc21694014d336d222cbd9deb0e5a7c14bd6aa0d0fd0.
+
+It is made anew like this, in an empty folder:
+  npm pack echarts@6.1.0 && tar xzf echarts-6.1.0.tgz
+  node -e 'fs.writeFileSync("echarts.min.js.z", zlib.deflateRawSync(fs.readFileSync("package/dist/echarts.min.js"), { level: 9, memLevel: 9 }))'
+
+src/echarts.rs runs it in rquickjs, without files, network or a page.

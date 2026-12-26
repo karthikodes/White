@@ -1,5 +1,6 @@
 //! The board as an SVG, and as a PNG for agents and for export.
 
+use crate::table::Side;
 use crate::look::{self, Face, Role, font_size, insets, lid, look, over};
 use crate::model::{Align, Board, Font, Heads, Item, Kind, Meaning, Rect, Shape, Size, Status, Style};
 use crate::paint::{Badge, Body, Paint};
@@ -12,6 +13,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::Path;
 use std::sync::LazyLock;
+
+mod chart;
 
 macro_rules! fonts {
     ($($name:literal)*) => { &[$(($name, include_bytes!(concat!("../assets/fonts/", $name, ".ttf")))),*] };
@@ -182,7 +185,7 @@ fn hatch(kind: Kind, shape: Shape, r: &Rect) -> String {
 }
 
 /// The font of some words in SVG.
-fn family(f: &Face) -> String {
+pub fn family(f: &Face) -> String {
     let (name, weight) = f.name.split_once('-').unwrap();
     format!("font-family=\"White {}{}\" font-weight=\"{weight}\"", name[..1].to_uppercase(), &name[1..])
 }
@@ -464,7 +467,9 @@ fn table(out: &mut String, item: &Item, r: &Rect, paint: &Paint) {
             let own = crate::table::tint(&all[k][c]).1.filter(|t| k > 0 && c > 0 && !matches!(t.as_str(), "aim" | "hurts"));
             let color = own.map_or(paint.text.clone(), |t| paint.words(&t));
             for line in cell {
-                write_row(out, item, line, (r.x + g.xs[c] + px, r.y + g.ys[k] + py + line.y, g.xs[c + 1] - g.xs[c] - 2.0 * px), false, Inks { first: &color, ..plain }, paint);
+                let (room, side) = (g.xs[c + 1] - g.xs[c] - 2.0 * px, if line.listed { Side::Left } else { g.sides[k][c] });
+                let over = if side == Side::Right { room - line.w } else { 0.0 };
+                write_row(out, item, line, (r.x + g.xs[c] + px + over, r.y + g.ys[k] + py + line.y, room), side == Side::Center, Inks { first: &color, ..plain }, paint);
             }
         }
     }
@@ -540,6 +545,7 @@ fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Pa
             }
             words(out, item, &r, Inks { first: &b.text, second: &b.second, plate: item.style != Style::Fill }, paint);
         }
+        Kind::Table if crate::chart::is(item) => chart::chart(out, item, &r, paint),
         Kind::Table => table(out, item, &r, paint),
         Kind::Text => words(out, item, &r, Inks { first: &words_in, second: &paint.second, plate: true }, paint),
         Kind::Pen => {
@@ -595,7 +601,7 @@ pub struct Legend {
 }
 /// Every heading explains what stands under it. On a board without headings one legend stands above everything.
 pub fn legends(board: &Board) -> Vec<Legend> {
-    let named: Vec<(String, String)> = board.get(crate::chalk::LEGEND).map_or(vec![], |l| l.text.split('\n').filter_map(|l| l.split_once(": ")).map(|(c, t)| (c.into(), t.into())).collect());
+    let named: Vec<(String, String)> = board.legend().map_or(vec![], |l| l.text.split('\n').filter_map(|l| l.split_once(": ")).map(|(c, t)| (c.into(), t.into())).collect());
     let mut heads: Vec<&Item> = board.solids().filter(|i| i.kind == Kind::Text && matches!(i.size, Size::L | Size::Xl)).collect();
     heads.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
     // A thing belongs to the lowest heading above it, and of several beside each other to the last one that begins before it.
@@ -683,17 +689,28 @@ pub fn pen_path(item: &Item) -> String {
     d
 }
 
-fn track(points: &[Point]) -> String {
-    let mut d = format!("M{} {}", n(points[0].0), n(points[0].1));
+/// How round the corner at a point of a way is. A head has a straight line before it that is as long as the head itself.
+pub fn corner(p: &[Point], k: usize, heads: Heads, most: f64) -> f64 {
+    let long = |a: Point, b: Point| (a.0 - b.0).hypot(a.1 - b.1);
+    let (la, lc) = (long(p[k - 1], p[k]), long(p[k], p[k + 1]));
+    let r = most.min(la / 2.0).min(lc / 2.0);
+    let r = if heads != Heads::None && k == p.len() - 2 { r.min(lc - HEAD) } else { r };
+    if heads == Heads::Both && k == 1 { r.min(la - HEAD).max(0.0) } else { r.max(0.0) }
+}
+const HEAD: f64 = 12.0;
+
+/// `line` is the same way, without what lies under its heads.
+fn track(points: &[Point], line: &[Point], heads: Heads) -> String {
+    let mut d = format!("M{} {}", n(line[0].0), n(line[0].1));
     for i in 1..points.len() - 1 {
         let (a, b, c) = (points[i - 1], points[i], points[i + 1]);
         let (la, lc) = ((a.0 - b.0).hypot(a.1 - b.1), (c.0 - b.0).hypot(c.1 - b.1));
-        let r = 14f64.min(la / 2.0).min(lc / 2.0);
+        let r = corner(points, i, heads, 14.0);
         let to = |p: Point, l: f64| (b.0 + (p.0 - b.0) * r / l.max(0.01), b.1 + (p.1 - b.1) * r / l.max(0.01));
         let (p, q) = (to(a, la), to(c, lc));
         let _ = write!(d, "L{} {}Q{} {} {} {}", n(p.0), n(p.1), n(b.0), n(b.1), n(q.0), n(q.1));
     }
-    let e = points[points.len() - 1];
+    let e = line[line.len() - 1];
     let _ = write!(d, "L{} {}", n(e.0), n(e.1));
     d
 }
@@ -711,11 +728,11 @@ fn head(out: &mut String, a: Point, b: Point, color: &str, paint: &Paint) {
     let _ = write!(out, "<path transform=\"translate({} {}) rotate({})\" {shape} stroke-linejoin=\"round\"/>", n(b.0), n(b.1), n(turn));
 }
 /// The same way with its corners cut, for a line by hand.
-fn eased(p: &[Point]) -> Vec<Point> {
-    let mut out = vec![p[0]];
-    for w in p.windows(3) {
+fn eased(p: &[Point], line: &[Point], heads: Heads) -> Vec<Point> {
+    let mut out = vec![line[0]];
+    for (k, w) in p.windows(3).enumerate() {
         let (a, b, c) = (w[0], w[1], w[2]);
-        let r = ((a.0 - b.0).hypot(a.1 - b.1) / 2.0).min((c.0 - b.0).hypot(c.1 - b.1) / 2.0).min(12.0);
+        let r = corner(p, k + 1, heads, 12.0);
         let toward = |q: Point, by: f64| {
             let l = (q.0 - b.0).hypot(q.1 - b.1).max(0.01);
             (b.0 + (q.0 - b.0) * by / l, b.1 + (q.1 - b.1) * by / l)
@@ -723,7 +740,21 @@ fn eased(p: &[Point]) -> Vec<Point> {
         let (s, e) = (toward(a, r), toward(c, r));
         out.extend([s, ((s.0 + e.0 + 2.0 * b.0) / 4.0, (s.1 + e.1 + 2.0 * b.1) / 4.0), e]);
     }
-    out.push(p[p.len() - 1]);
+    out.push(line[line.len() - 1]);
+    out
+}
+
+/// A way in the pieces one sees, between the names of sections it goes on behind.
+fn split(pts: &[Point], line: &[Point], pauses: &[(usize, f64, f64)]) -> Vec<(Vec<Point>, Vec<Point>)> {
+    let (mut out, mut from) = (vec![], 0);
+    let mut start: Option<Point> = None;
+    let piece = |p: &[Point], start: Option<Point>, from: usize, to: usize, end: Option<Point>| start.into_iter().chain(p[from..to].iter().copied()).chain(end).collect::<Vec<Point>>();
+    for (k, a, b) in pauses {
+        let end = Some((pts[*k].0, *a));
+        out.push((piece(pts, start, from, k + 1, end), piece(line, start, from, k + 1, end)));
+        (start, from) = (Some((pts[*k].0, *b)), k + 1);
+    }
+    out.push((piece(pts, start, from, pts.len(), None), piece(line, start, from, pts.len(), None)));
     out
 }
 
@@ -744,7 +775,8 @@ fn arrow(out: &mut String, item: &Item, route: &Route, paint: &Paint) {
     let faded = if item.maybe { " opacity=\"0.62\"" } else if item.done == Some(true) { " opacity=\"0.6\"" } else { "" };
     let dash = if item.style == Style::Fill { "" } else { " stroke-dasharray=\"7 6\"" };
     let (stroke, width) = if rule { (&paint.rule, if paint.drawn { 2.0 } else { 1.0 }) } else { (&color, paint.arrow) };
-    let d = if paint.drawn { through(&by_hand(&eased(&line), false, seed(&item.id), 1.1), false) } else { track(&line) };
+    let one = |pts: &[Point], line: &[Point]| if paint.drawn { through(&by_hand(&eased(pts, line, item.heads), false, seed(&item.id), 1.1), false) } else { track(pts, line, item.heads) };
+    let d: String = split(pts, &line, &route.pauses).iter().map(|(p, l)| one(p, l)).collect();
     let _ = write!(out, "<g{faded}><path d=\"{d}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{width}\"{dash}/>");
     if item.heads != Heads::None {
         head(out, pts[last - 1], pts[last], &color, paint);
@@ -943,6 +975,15 @@ pub fn tree_of(picture: &Picture) -> Result<usvg::Tree, String> {
     let image_href = usvg::ImageHrefResolver { resolve_string: Box::new(|_, _, _| None), ..Default::default() };
     let resolvers = usvg::Resolvers { font: fonts(), image_href };
     usvg::Tree::from_str(&picture.svg, &options, &resolvers).map_err(|e| e.to_string())
+}
+
+/// A chart that ECharts draws, without its name, and with its letters as outlines: a picture on a page has no fonts of ours.
+pub fn outlined(item: &Item, paint: &Paint) -> Result<String, String> {
+    let made = crate::echarts::svg(item, paint);
+    let body = made.as_ref().as_ref().map_err(Clone::clone)?;
+    let area = Rect::new(0.0, 0.0, item.w, item.h);
+    let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{0}\" height=\"{1}\" viewBox=\"0 0 {0} {1}\">{body}</svg>", n(item.w), n(item.h));
+    Ok(tree_of(&Picture { svg, area, solid: false })?.to_string(&usvg::WriteOptions::default()))
 }
 
 /// So many rows of points are drawn at once.

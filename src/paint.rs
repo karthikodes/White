@@ -55,6 +55,18 @@ struct Full {
     text: String,
     edge: String,
 }
+/// The colours of charts. They were tested together, also for people who see some colours alike, so their order never changes.
+#[derive(Deserialize)]
+pub struct Chart {
+    pub series: Vec<String>,
+    /// When there is only one series, and what steps back behind something that is lifted.
+    pub one: String,
+    pub rest: String,
+    /// Steps of a waterfall.
+    pub down: String,
+    pub up: String,
+    pub round: f64,
+}
 /// A font, how much larger it is than the one lines are broken with, and how much lower it stands.
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -100,6 +112,7 @@ pub struct Paint {
     /// Body, edge and shadow of the small squares in a legend.
     chips: HashMap<String, (String, String, String)>,
     pub patch: String,
+    pub chart: Chart,
     #[serde(rename = "type")]
     letters: HashMap<String, Letter>,
     tones: HashMap<String, String>,
@@ -208,6 +221,26 @@ impl Paint {
     /// A box that is ticked, and the tick in it.
     pub fn tick(&self) -> (&str, &str) {
         (&self.accent.low[..7], &self.accent.text)
+    }
+    /// A colour of a chart by its name in `src/plot.rs`: a series, a colour of the palette, or `on` one of them for words.
+    pub fn chart_ink(&self, ink: &str) -> String {
+        if let Some(under) = ink.strip_prefix("on ") {
+            let c = self.chart_ink(under);
+            return if contrast("#FFFFFF", &c) >= contrast("#1D1A14", &c) { "#FFFFFF" } else { "#1D1A14" }.into();
+        }
+        match ink {
+            "text" | "" => self.text.clone(),
+            "soft" => self.second.clone(),
+            "one" => self.chart.one.clone(),
+            "rest" => self.chart.rest.clone(),
+            "down" => self.chart.down.clone(),
+            "up" => self.chart.up.clone(),
+            "hurts" => self.coral.clone(),
+            _ => match ink.strip_prefix('s').and_then(|k| k.parse::<usize>().ok()) {
+                Some(k) => self.chart.series[k].clone(),
+                None => self.stroke(ink),
+            },
+        }
     }
     /// How a state or a colour looks in a legend: body, edge, shadow.
     pub fn chip(&self, what: &str) -> (String, String, String) {

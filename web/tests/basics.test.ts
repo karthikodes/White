@@ -157,7 +157,7 @@ for (const [look, w, h] of [["day", 1280, 800], ["night", 1280, 800], ["notebook
     await does("Insert has the rest, and finds it by a word", async () => {
       const was = overlaps(await all(p));
       await dock("Insert");
-      assert.deepEqual(await p.locator("#pop .thing b").allInnerTexts(), ["File", "Table", "Section", "Heading", "Checklist", "Bars", "Line"]);
+      assert.deepEqual(await p.locator("#pop .thing b").allInnerTexts(), ["File", "Table", "Section", "Heading", "Checklist", "Chart", "Line"]);
       await p.fill('#pop [aria-label="Find something to insert"]', "todo");
       assert.deepEqual(await p.locator("#pop .thing b").allInnerTexts(), ["Checklist"]);
       await p.keyboard.press("Enter");

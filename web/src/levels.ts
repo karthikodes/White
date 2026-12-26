@@ -4,6 +4,7 @@ import { LINES } from "./icons.ts";
 import { between, nameOf, type Item, type Rect } from "./look.ts";
 import { aim, fit, goTo, margins, overview, rebase, slideAll, still, stopTrip, takeView } from "./motion.ts";
 import { all, app, around, boundsOf, fold, here, hooks, inner, isDeep, items, on, opened, refold, select, tell, toWorld, version, view } from "./state.ts";
+import { seenOf } from "./legend.ts";
 import type { Route } from "./route.ts";
 import { room } from "./unfold.ts";
 
@@ -139,7 +140,7 @@ hooks.lost = () => {
 
 /** What one sees of a level when one comes to it. */
 function whole(level: string | null): View {
-  const r = level === here.inside ? around([...items.values()].filter((i) => i.kind !== "arrow")) : level ? insideOf(level).bounds : around([...fold(all, null).items.values()].filter((i) => i.kind !== "arrow"));
+  const r = seenOf((level === here.inside ? items : fold(all, level).items).values());
   if (!level) return aim(r);
   // At least as large as the room a box has, so that a single note is not huge. On a phone that would be too small to read.
   const b = r ?? { x: 0, y: 0, w: 0, h: 0 }, w = Math.max(b.w, narrow() ? 300 : 900), hi = Math.max(b.h, narrow() ? 420 : 520);

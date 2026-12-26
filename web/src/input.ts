@@ -7,6 +7,9 @@ import { pageId } from "./key.ts";
 import { safe } from "./rich.ts";
 import { addColumn, addRow, enter, pullBorder } from "./cells.ts";
 import { cellAt, grid, tint, cells as cellsOf } from "./table.ts";
+import { chartOf, isChart, isGrid } from "./chart.ts";
+import { markAt, onName, pull, rest, type Spot } from "./numbers.ts";
+import { LEAST } from "./plot.ts";
 import { arrive, fit, goTo, hasArrived, overview, slideAll, stopTrip, takeView, zoomAt } from "./motion.ts";
 import { ALL, back, enter as goInside, hasLevels, levelItems, showThem, toLevel, toggle } from "./levels.ts";
 import { bring, fetchFrom, openFile, takeWords, titleIn } from "./files.ts";
@@ -63,6 +66,8 @@ type Hit =
   /** The sign on a closed box that goes in. */
   | { at: "door"; id: string }
   | { at: "offer"; id: string; keep: boolean }
+  /** The end of a mark in the chosen chart. */
+  | { at: "pull"; id: string; spot: Spot }
   | null;
 
 function near(p: Point, x: number, y: number, far: number): boolean {
@@ -92,7 +97,7 @@ export function hit(x: number, y: number, touch: boolean): Hit {
         if (near(r.points[0]!, x, y, reach + 3)) return { at: "end", id, which: 0 };
       }
     }
-    const f = frame();
+    const f = overlay.quiet ? null : frame();
     if (f) {
       const { r, off } = f;
       for (const k of corners(r)) {
@@ -102,11 +107,13 @@ export function hit(x: number, y: number, touch: boolean): Hit {
     }
     const one = dotted();
     if (one) {
-      if (one.kind === "table" && y > one.y && y < bottom(one)) {
+      const mark = isChart(one) && !one.maybe && markAt(one, x - one.x, y - one.y, (touch ? 15 : 7) / view.zoom, true);
+      if (mark) return { at: "pull", id: one.id, spot: mark };
+      if (isGrid(one) && y > one.y && y < bottom(one)) {
         const k = grid(one).xs.findIndex((to, n) => n > 0 && Math.abs(one.x + to - x) < (touch ? 12 : 5) / view.zoom);
         if (k > 0) return { at: "border", which: k - 1 };
       }
-      for (const k of dotsOf(one, one)) {
+      if (!overlay.quiet) for (const k of dotsOf(one, one)) {
         if (near(plusAt(one, one, k), x, y, reach + 2)) return { at: "dot", which: k };
       }
     }
@@ -159,7 +166,7 @@ function under(x: number, y: number, not: string | null): Item | null {
 
 /** The words of the first cell of the row at this height, if arrows can hang on it. */
 function rowAt(i: Item | null, x: number, y: number): string {
-  if (i?.kind !== "table") return "";
+  if (!i || !isGrid(i)) return "";
   const row = cellAt(i, x, y)[0];
   return row > 0 ? tint(cellsOf(i.text.split("\n")[row + 1] ?? "")[0]!)[0] : "";
 }
@@ -472,7 +479,8 @@ function resizeThem(which: number, x0: number, y0: number): Gesture {
       const next = { ...one, w: round(w), h: round(h) };
       if (one.kind === "section") [next.w, next.h] = [Math.max(120, next.w), Math.max(80, next.h)];
       if (one.kind === "text") [next.w, next.h] = [Math.max(30, next.w), heightFor(next)];
-      if (one.kind === "table") {
+      if (isChart(one)) [next.w, next.h] = [Math.max(next.w, LEAST), heightFor({ ...next, w: Math.max(next.w, LEAST) })];
+      if (isGrid(one)) {
         next.w = Math.max(next.w, one.cols.length * 44);
         next.h = heightFor(next);
       }
@@ -485,7 +493,7 @@ function resizeThem(which: number, x0: number, y0: number): Gesture {
     const k = w / box.w, [ox, oy] = [u ? box.x : right(box) - w, v ? box.y : bottom(box) - h];
     return them.map((i) => {
       const next = { ...i, w: round(i.w * k), h: round(i.h * k) };
-      if (i.kind !== "pen" && i.kind !== "section") next.h = i.kind === "text" || i.kind === "table" ? heightFor(next) : Math.max(next.h, heightFor(next));
+      if (i.kind !== "pen" && i.kind !== "section") next.h = i.kind === "text" || isGrid(i) ? heightFor(next) : Math.max(next.h, heightFor(next));
       return { set: i.id, to: { x: round(ox + (i.x - box.x) * k), y: round(oy + (i.y - box.y) * k), w: next.w, h: next.h } };
     });
   };
@@ -563,7 +571,7 @@ function connect(x0: number, y0: number, from: Item | null, old: { arrow: Item; 
       if (!far) {
         clear();
         // A click does it too: on a dot for the next item, on an item to go on to another one.
-        if (dot && from?.kind === "table") (dot[0] ? addColumn : addRow)(from);
+        if (dot && from && isGrid(from)) (dot[0] ? addColumn : addRow)(from);
         else if (dot) void branch(false, SIDES[DOTS.findIndex((d) => d.dir === dot)]);
         else if (from && !old) {
           [tool.from, tool.fromRow] = [from.id, fromRow];
@@ -739,6 +747,25 @@ function thin(p: Point[], far: number): Point[] {
   return [...thin(p.slice(0, at + 1), far).slice(0, -1), ...thin(p.slice(at), far)];
 }
 
+/** Press on the end of a mark: a drag pulls it to another number, two clicks open the numbers, and one is as anywhere on the chart. */
+function pulled(i: Item, spot: Spot, x0: number, y0: number, e: PointerEvent, twice: boolean): Gesture {
+  let g: ReturnType<typeof pull> | null = null;
+  return {
+    move(x, y, e) {
+      if (!g && Math.hypot(x - x0, y - y0) * view.zoom > (e.pointerType === "mouse" ? 2 : 7)) {
+        clearTimeout(press);
+        g = pull(i, spot, x0, y0, stream(newId("m")));
+      }
+      g?.move(x, y, e);
+    },
+    end(x, y, e) {
+      if (g) return g.end(x, y, e), rest(null, null);
+      if (twice) startEditing(i.id);
+      else if (e.pointerType !== "mouse") rest(items.get(i.id)!, spot);
+    },
+    cancel: () => g?.cancel(),
+  };
+}
 /** Press on an item: a click chooses it, a drag moves it. */
 function press1(id: string, x0: number, y0: number, e: PointerEvent, twice: boolean): Gesture {
   const was = selection.has(id), add = e.shiftKey || e.metaKey || e.ctrlKey;
@@ -757,6 +784,8 @@ function press1(id: string, x0: number, y0: number, e: PointerEvent, twice: bool
       if (moving) moving.end(x, y, e);
       else if (twice) inner.has(id) && !opened.has(id) ? goInside(items.get(id)!) : items.get(id)?.kind === "box" && items.get(id)!.src ? void openFile(items.get(id)!) : startEditing(id);
       else if (!add && act(id, x, y, was)) return;
+      // A finger has nothing to rest with, so a tap on a mark says its number.
+      else if (e.pointerType !== "mouse" && !add && isChart(items.get(id)!)) rest(items.get(id)!, markAt(items.get(id)!, x - items.get(id)!.x, y - items.get(id)!.y, 12 / view.zoom));
       // Where boxes stand open, a click opens one more.
       else if (!add && opened.size && inner.has(id) && !opened.has(id)) last.t = 0, toggle(id);
       else if (was && !add && selection.size > 1) select([id]);
@@ -812,9 +841,12 @@ canvas.addEventListener("pointerdown", (e) => {
     if (twice) e.preventDefault();
     // A click in a table is about one cell of it.
     const table = h?.at === "item" ? items.get(h.id) : undefined;
-    if (table?.kind === "table") enter(table.id, ...cellAt(table, x, y));
+    if (table && isChart(table)) enter(table.id, onName(table, y) ? -1 : 0, 0);
+    else if (table?.kind === "table") enter(table.id, ...cellAt(table, x, y));
+    rest(null, null);
     if (h?.at === "border") doing = border(one!, h.which, x);
     else if (h?.at === "corner") doing = resizeThem(h.which, x, y);
+    else if (h?.at === "pull") doing = pulled(items.get(h.id)!, h.spot, x, y, e, twice);
     else if (h?.at === "dot" && one) doing = connect(x, y, one, null, DOTS[h.which]!.dir);
     else if (h?.at === "end") doing = connect(x, y, null, { arrow: items.get(h.id)!, which: h.which }, null);
     else if (h?.at === "offer") doing = { move: () => {}, end: () => (last.t = 0, decide([items.get(h.id)!], h.keep)) };
@@ -897,6 +929,7 @@ canvas.addEventListener("pointerup", lift);
 canvas.addEventListener("pointercancel", lift);
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 export const isBusy = () => doing !== null || pinch !== null;
+canvas.addEventListener("pointerleave", () => doing || rest(null, null));
 hooks.busy = () => isBusy() || app.editing !== null;
 hooks.held = () => doing !== null || app.editing !== null;
 // Two fingers may go on into a box and out of it again.
@@ -907,7 +940,7 @@ hooks.rebased = (by) => {
 };
 
 function cursor(x?: number, y?: number): void {
-  let c = "default", dot = -1, offer = "";
+  let c = "default", dot = -1, offer = "", under: Item | null = null;
   if (space || tool.now === "hand") c = "grab";
   else if (tool.now === "text") c = "text";
   else if (tool.now !== "select") c = "crosshair";
@@ -918,13 +951,16 @@ function cursor(x?: number, y?: number): void {
     else if (h?.at === "dot") [c, dot] = ["pointer", h.which];
     else if (h?.at === "offer") [c, offer] = ["pointer", `${h.id} ${h.keep}`];
     else if (h?.at === "door") c = "pointer";
+    else if (h?.at === "pull") [c, under] = [chartOf(items.get(h.id)!).kind === "bars" ? "ew-resize" : "ns-resize", items.get(h.id)!];
     else if (h?.at === "end") c = "crosshair";
     else if (h?.at === "item") {
       const i = items.get(h.id)!, u = wordsUnder(i, x, y);
       c = u?.lead || (u?.run?.mark.link && selection.has(i.id)) ? "pointer" : "move";
+      if (isChart(i)) under = i;
     }
   }
   canvas.style.cursor = c;
+  rest(under, under && x !== undefined && y !== undefined ? markAt(under, x - under.x, y - under.y, 8 / view.zoom) : null);
   if (offer !== overlay.offer) overlay.offer = offer, tell("paint");
   if (dot !== overlay.dot) {
     overlay.dot = dot;

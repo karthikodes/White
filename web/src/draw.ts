@@ -6,12 +6,15 @@ import {
 import { CODE, height, rows, type Row, type Run } from "./rich.ts";
 import { BAR, PAD, at as cell, grid, isBars, number, read, rowRect, tint } from "./table.ts";
 import { badgeOf, bodyOf, chipInks, faceOf, full, inLine, inWords, paint, tickInks, wash, type Badge, type Body, type Shadow } from "./paint.ts";
+import { isChart, isGrid } from "./chart.ts";
+import { chart, wearsColor } from "./draw-chart.ts";
 import { legends } from "./legend.ts";
 import { ARRIVE, GLOW, TICK, arrivals, ease, glows, hasArrived, landing, shownRect, sliding, ticks } from "./motion.ts";
 import { isPdf, sharp } from "./sharp.ts";
 import { insideOf, levelItems, roomOf, viewAround, wallOf, way, type Inside } from "./levels.ts";
 import { routes, type Route } from "./route.ts";
 import { NO, YES, ideas } from "./maybe.ts";
+import { nameRows } from "./plot.ts";
 import { allRoutes, app, around, has, here, inner, inOrder, items, opened, ordered, right, routesWith, selection, tell, touches, view } from "./state.ts";
 
 export const canvas = document.querySelector<HTMLCanvasElement>("#board")!;
@@ -175,7 +178,7 @@ function rowsOf(i: Item, room: number): { rows: Row[]; high: number } {
 
 /** Fonts are only loaded when the look or the board uses them. */
 const asked = new Set<Face>();
-function need(f: Face): Face {
+export function need(f: Face): Face {
   if (!asked.has(f)) {
     asked.add(f);
     void document.fonts.load(f.css(16)).then(() => tell("paint"));
@@ -501,9 +504,17 @@ function picture(i: Item, r: Rect): void {
 /** A table: its name as a heading, thin lines between the rows, the first cells bold. As bars, the second column is drawn as
  * boxes as long as their numbers. The same as in src/draw.rs. */
 function table(i: Item, r: Rect): void {
-  const g = grid(i), near = view.zoom > 0.2, writing = app.editing === i.id, all = read(i.text).rows;
-  const first = i.color === "ink" ? paint.text : inWords(i.color), plain: Inks = { first: paint.text, second: paint.second, plate: true };
-  if (!(writing && cell.row < 0) && g.name.length && !grown(i, g.name.map((l) => l.runs.map((t) => t.text).join("")).join(" "), r.x, r.y + 21.3, r.w, r.h, first)) for (const row of g.name) writeRow(i, row, r.x, r.y + row.y, r.w, false, { ...plain, first });
+  const writing = app.editing === i.id, plain: Inks = { first: paint.text, second: paint.second, plate: true };
+  const title = (name: Row[], first: string) => {
+    if (!(writing && cell.row < 0) && name.length && !grown(i, name.map((l) => l.runs.map((t) => t.text).join("")).join(" "), r.x, r.y + 21.3, r.w, r.h, first)) for (const row of name) writeRow(i, row, r.x, r.y + row.y, r.w, false, { ...plain, first });
+  };
+  if (isChart(i)) {
+    // One series takes the colour of the item, otherwise its name does.
+    title(nameRows(i, read(i.text).name), i.color === "ink" || wearsColor(i) ? paint.text : inWords(i.color));
+    return chart(c, i, r, view.zoom);
+  }
+  const g = grid(i), near = view.zoom > 0.2, all = read(i.text).rows;
+  title(g.name, i.color === "ink" ? paint.text : inWords(i.color));
   if (isBars(i)) {
     const high = fontSize(i.kind, i.size) * BAR[0], most = Math.max(1e-9, ...all.map((row) => number(row[1] ?? ""))), room = r.w - g.xs[1]!;
     all.forEach((row, n) => {
@@ -543,7 +554,10 @@ function table(i: Item, r: Rect): void {
     if (writing && cell.row === n && cell.column === k) return;
     // The colour of one cell is that of its words.
     const own = n && k ? tint(all[n]![k]!)[1] : null, color = own && own !== "aim" && own !== "hurts" ? inWords(own) : paint.text;
-    for (const l of words) writeRow(i, l, r.x + g.xs[k]! + PAD[0], r.y + g.ys[n]! + PAD[1] + l.y, g.xs[k + 1]! - g.xs[k]! - 2 * PAD[0], false, { ...plain, first: color });
+    for (const l of words) {
+      const room = g.xs[k + 1]! - g.xs[k]! - 2 * PAD[0], side = l.listed ? "left" : g.sides[n]![k]!;
+      writeRow(i, l, r.x + g.xs[k]! + PAD[0] + (side === "right" ? room - l.w : 0), r.y + g.ys[n]! + PAD[1] + l.y, room, side === "center", { ...plain, first: color });
+    }
   }));
 }
 const straight = (w: number) => new Path2D(`M0 0H${w}`);
@@ -899,13 +913,18 @@ function shortOf(a: Point, b: Point, by: number): Point {
   const l = Math.max(0.01, Math.hypot(a[0] - b[0], a[1] - b[1])), back = Math.min(by, l / 2);
   return [b[0] + ((a[0] - b[0]) * back) / l, b[1] + ((a[1] - b[1]) * back) / l];
 }
-function track(p: Point[], start: Point, end: Point): void {
+/** How round the corner at a point of a way is. A head has a straight line before it that is as long as the head itself. */
+function corner(p: Point[], k: number, heads: Item["heads"], most: number): number {
+  const long = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]), la = long(p[k - 1]!, p[k]!), lc = long(p[k]!, p[k + 1]!);
+  return Math.max(0, Math.min(most, la / 2, lc / 2, heads !== "none" && k === p.length - 2 ? lc - HEAD : most, heads === "both" && k === 1 ? la - HEAD : most));
+}
+const HEAD = 12;
+function track(p: Point[], start: Point, end: Point, heads: Item["heads"]): void {
   c.beginPath();
   c.moveTo(...start);
   for (let k = 1; k < p.length - 1; k++) {
-    const a = p[k - 1]!, b = p[k]!, d = p[k + 1]!;
-    const r = Math.min(14, Math.hypot(a[0] - b[0], a[1] - b[1]) / 2, Math.hypot(d[0] - b[0], d[1] - b[1]) / 2);
-    c.arcTo(b[0], b[1], d[0], d[1], r);
+    const b = p[k]!, d = p[k + 1]!;
+    c.arcTo(b[0], b[1], d[0], d[1], corner(p, k, heads, 14));
   }
   c.lineTo(...end);
 }
@@ -932,17 +951,20 @@ function head(a: Point, b: Point): void {
 }
 /** A way with its corners cut, for a line by hand. */
 const ways_ = new WeakMap<Route, { key: string; path: Path2D }>();
-function penWay(r: Route, id: string, p: Point[]): Path2D {
-  const key = p.join(), old = ways_.get(r);
+function penWay(r: Route, i: Item, pieces: [Point[], Point, Point][]): Path2D {
+  const key = `${pieces.join("|")} ${i.heads}`, old = ways_.get(r);
   if (old?.key === key) return old.path;
-  const out: Point[] = [p[0]!];
-  for (let k = 1; k < p.length - 1; k++) {
-    const a = p[k - 1]!, b = p[k]!, d = p[k + 1]!, la = Math.hypot(a[0] - b[0], a[1] - b[1]) || 0.01, ld = Math.hypot(d[0] - b[0], d[1] - b[1]) || 0.01, q = Math.min(la / 2, ld / 2, 12);
-    const s: Point = [b[0] + ((a[0] - b[0]) * q) / la, b[1] + ((a[1] - b[1]) * q) / la], e: Point = [b[0] + ((d[0] - b[0]) * q) / ld, b[1] + ((d[1] - b[1]) * q) / ld];
-    out.push(s, [(s[0] + e[0] + 2 * b[0]) / 4, (s[1] + e[1] + 2 * b[1]) / 4], e);
+  const path = new Path2D();
+  for (const [p, start, end] of pieces) {
+    const out: Point[] = [start];
+    for (let k = 1; k < p.length - 1; k++) {
+      const a = p[k - 1]!, b = p[k]!, d = p[k + 1]!, la = Math.hypot(a[0] - b[0], a[1] - b[1]) || 0.01, ld = Math.hypot(d[0] - b[0], d[1] - b[1]) || 0.01, q = corner(p, k, i.heads, 12);
+      const s: Point = [b[0] + ((a[0] - b[0]) * q) / la, b[1] + ((a[1] - b[1]) * q) / la], e: Point = [b[0] + ((d[0] - b[0]) * q) / ld, b[1] + ((d[1] - b[1]) * q) / ld];
+      out.push(s, [(s[0] + e[0] + 2 * b[0]) / 4, (s[1] + e[1] + 2 * b[1]) / 4], e);
+    }
+    out.push(end);
+    path.addPath(byHand(out, false, seedOf(i.id), 1.1));
   }
-  out.push(p[p.length - 1]!);
-  const path = byHand(out, false, seedOf(id), 1.1);
   ways_.set(r, { key, path });
   return path;
 }
@@ -970,9 +992,18 @@ function arrow(i: Item, r: Route, part = 1): void {
     for (let k = 1; k < p.length; k++) long += Math.hypot(p[k]![0] - p[k - 1]![0], p[k]![1] - p[k - 1]![1]);
     c.setLineDash([long * part, long * 2]);
   } else if (i.style !== "fill") c.setLineDash([7, 6]);
-  if (paint.drawn && view.zoom > 0.25) c.stroke(penWay(r, i.id, [from, ...p.slice(1, -1), to]));
-  else {
-    track(p, from, to);
+  // In the pieces one sees, between the names of sections it goes on behind. While it runs out, all of it.
+  let first = 0, start = from, begin: Point[] = [];
+  const pieces = (part < 1 ? [] : r.pauses).map(([k, a, b]): [Point[], Point, Point] => {
+    const end: Point = [p[k]![0], a], piece: [Point[], Point, Point] = [[...begin, ...p.slice(first, k + 1), end], start, end];
+    [first, start] = [k + 1, [p[k]![0], b]];
+    begin = [start];
+    return piece;
+  });
+  pieces.push([pieces.length ? [...begin, ...p.slice(first)] : p, start, to]);
+  if (paint.drawn && view.zoom > 0.25) c.stroke(penWay(r, i, pieces));
+  else for (const [p, from, to] of pieces) {
+    track(p, from, to, i.heads);
     c.stroke();
   }
   c.setLineDash([]);
@@ -1084,7 +1115,7 @@ export function dotsOf(i: Item, r: Rect): number[] {
   const near = inOrder().filter((o) => o.id !== i.id && o.kind !== "arrow" && o.kind !== "section" && o.kind !== "pen"), z = view.zoom;
   // A table grows to the right and down.
   return [...DOTS.keys()].filter((k) => {
-    if (i.kind === "table" && k > 1) return false;
+    if (isGrid(i) && k > 1) return false;
     const [x, y] = plusAt(i, r, k);
     return !near.some((o) => touches(o, { x: x - 6 / z, y: y - 6 / z, w: 12 / z, h: 12 / z }));
   });
@@ -1143,7 +1174,7 @@ function chosen(now: number, ways: Map<string, Route>): void {
   const one = dotted();
   if (one && !overlay.draft) {
     const r = shownRect(one, now);
-    if (one.kind === "table" && cell.id === one.id) {
+    if (isGrid(one) && cell.id === one.id) {
       // The cell that buttons and keys are about.
       const g = grid(one), n = cell.row;
       c.lineWidth = 2.5 / z;

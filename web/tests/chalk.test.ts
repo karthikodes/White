@@ -103,3 +103,13 @@ test("three hundred items are drawn from lines in a moment", async () => {
   assert.ok(took < 5000, `${took} ms`);
   assert.equal(JSON.parse((await pause(600), readFileSync(other.file, "utf8"))).format, "board 1");
 });
+
+test("an arrow that has to go through a box is told in the terminal as well, and arranging is offered only where it helps", async () => {
+  const s = await start(), lines = ["Left [at 0,0]", "Wall [at 300,-1500, 120x3000]", "Right [at 600,0]", "Left -> Right"];
+  const said = (await run(["draw", s.file], lines, 0, s.env)).out;
+  assert.match(said, /^Look out: the arrow Left -> Right runs through Wall\. Say where one of them stands, such as \[below X\]\.$/m);
+  const t = await start(), a = await overHttp(t.address);
+  assert.match((await a.call("draw", { lines: lines.join("\n") })).text, /Left -> Right runs through Wall\. arrange tidies\./);
+  await a.call("arrange");
+  assert.doesNotMatch((await a.call("draw", { lines: "Right -> End" })).text, /Look out/);
+});

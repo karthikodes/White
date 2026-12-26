@@ -1,5 +1,7 @@
 // Sizes and letter widths, from the same files the program reads. Mirrors src/look.rs. Colours are in paint.ts.
 import { height, rows } from "./rich.ts";
+import { isChart } from "./chart.ts";
+import { leastHigh } from "./plot.ts";
 import { grid } from "./table.ts";
 import icons from "../../shared/icons.json" with { type: "json" };
 import data from "../../shared/look.json" with { type: "json" };
@@ -8,7 +10,11 @@ import widths from "../../shared/metrics.json" with { type: "json" };
 export type Kind = "box" | "text" | "note" | "section" | "arrow" | "pen" | "image" | "table" | "legend";
 export type Heads = "end" | "both" | "none";
 export type Shape = "rounded" | "rectangle" | "ellipse" | "diamond" | "pill" | "cylinder";
-export type Style = "fill" | "outline" | "dashed" | "bare" | "bars";
+export type Style = "fill" | "outline" | "dashed" | "bare"
+  // How a table is shown as a chart.
+  | "bars" | "columns" | "stacked" | "line" | "share" | "ring" | "dots" | "waterfall" | "number" | "chart"
+  // These are drawn by ECharts, in the program.
+  | "funnel" | "sankey" | "heatmap" | "radar" | "treemap" | "sunburst" | "candles" | "boxplot" | "gauge" | "custom";
 export type Size = "s" | "m" | "l" | "xl";
 export type Font = "plain" | "hand" | "code";
 export type Meaning = "idea" | "step" | "system" | "pain" | "decision" | "question" | "task";
@@ -50,6 +56,10 @@ export interface Item extends Rect {
   points: number[];
   /** How wide the columns of a table are, compared with each other. */
   cols: number[];
+  /** A line across a chart: `20`, or `20: Break even`. */
+  goal: string;
+  /** For a chart that ECharts draws: what is laid over its description, as JSON. */
+  with: string;
   /** For an arrow at a row of a table: the words of its first cell. */
   from_row: string;
   to_row: string;
@@ -84,7 +94,7 @@ export function blank(id: string, kind: Kind): Item {
   return {
     id, kind, inside: null, shape: "rounded", x: 0, y: 0, w: 144, h: 72, text: "",
     color: "ink", style: kind === "box" || kind === "note" ? "outline" : "fill", size: "m", font: "plain", align: null,
-    meaning: null, state: null, icon: "", done: null, maybe: false, from: null, to: null, start: null, end: null, points: [], cols: [], from_row: "", to_row: "", heads: "end", src: "", z: 0, by: "", edited_by: "",
+    meaning: null, state: null, icon: "", done: null, maybe: false, from: null, to: null, start: null, end: null, points: [], cols: [], goal: "", with: "", from_row: "", to_row: "", heads: "end", src: "", z: 0, by: "", edited_by: "",
   };
 }
 
@@ -238,6 +248,8 @@ export function insets(i: Item, r: Rect = i): [number, number, number] {
 }
 
 export function heightFor(i: Item): number {
+  // A chart is as high as somebody made it.
+  if (isChart(i)) return Math.max(i.h, leastHigh(i));
   if (i.kind === "table") return Math.ceil(grid(i).ys.at(-1)!);
   const [side, top, bottom] = insets(i, { x: 0, y: 0, w: i.w, h: 1000 });
   const words = height(rows(i, i.w - 2 * side));

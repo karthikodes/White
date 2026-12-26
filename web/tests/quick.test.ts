@@ -52,6 +52,8 @@ test("Tab grows the next item, Enter one beside it, and typing never waits", asy
   await p.keyboard.type("Track");
   await p.keyboard.press("Enter");
   await until(7);
+  // The box is there a moment before its words are, on a slow machine.
+  await p.waitForFunction(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.text === "Track"));
   const [shop, pay, ship, track] = await Promise.all(["Shop", "Pay", "Ship", "Track"].map(byText));
   const arrows = (await all()).filter((i) => i.kind === "arrow").map((a) => `${a.from}>${a.to}`);
   assert.deepEqual(arrows.sort(), [`${shop.id}>${pay.id}`, `${shop.id}>${ship.id}`, `${ship.id}>${track.id}`].sort());

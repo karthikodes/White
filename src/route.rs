@@ -4,6 +4,7 @@
 //!    short, few corners, not through other items.
 //! 2. Arrows that share a side get their own spot along it and their own lane where they turn, and are
 //!    straightened where possible. Arrows between the same two items run next to each other.
+//!    Where something is in every one of these ways, it goes round it, right beside it.
 //!    An arrow goes through the frame of a section, or the wall of an opened box, once if it leads out of it, and around those
 //!    it has nothing to do with, if there is a way. It does not run along a frame, where one could not tell them apart.
 //! 3. The words on an arrow go in the middle of its longest part, or where they are clear of everything else.
@@ -18,9 +19,13 @@ pub type Point = (f64, f64);
 pub struct Route {
     pub points: Vec<Point>,
     pub label: Point,
+    /// Where a line that runs down pauses behind the name of a section: after which point, from where to where.
+    pub pauses: Vec<(usize, f64, f64)>,
 }
 
 const STUB: f64 = 22.0;
+/// The least before a head: the head itself, and a corner.
+const LAST: f64 = 18.0;
 const TIP: f64 = 1.0;
 const DIRS: [Point; 5] = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (0.0, 0.0)];
 /// Added when the two sides do not face each other. Keeps arrows calm when an item grows a little.
@@ -31,6 +36,18 @@ const LANE: f64 = 11.0;
 /// A line so close to a frame looks like a part of it.
 const NEAR: f64 = 5.0;
 const ALONG: f64 = 160.0;
+/// How often a way is mended that goes through something, and what it costs then to lie on another arrow or to cross it.
+const DODGES: usize = 2;
+const SHARED: f64 = 120.0;
+/// So many pairs of sides may try a way round, and so many arrows on one board. Beyond that it is a tangle, and only takes time.
+const PAIRS: usize = 3;
+const ROUND: usize = 16;
+/// So far beside something a straight arrow passes it.
+const ASIDE: f64 = 8.0;
+const SLIP: f64 = 6.0;
+/// So much longer has the way round the name of a section to be, before a line goes on behind the name.
+const MUCH: f64 = 2.0;
+const OVER: f64 = 40.0;
 /// Side number for an end that is not attached to anything.
 const FREE: usize = 4;
 
@@ -90,6 +107,16 @@ struct Bend {
 struct Path {
     points: Vec<Point>,
     cost: f64,
+    /// It goes through something.
+    through: bool,
+}
+
+/// What a detour has to look at: nothing yet, while the sides are chosen, or where all others run.
+#[derive(Clone, Copy)]
+enum Round<'a> {
+    Never,
+    Alone,
+    Beside(&'a [(Point, Point)]),
 }
 
 pub fn crosses(p: Point, q: Point, r: &Rect) -> bool {
@@ -162,21 +189,23 @@ struct Wall {
 
 #[allow(clippy::too_many_arguments)]
 fn best(
-    a: &End, sa: usize, pa: Point, b: &End, sb: usize, pb: Point, bend: Bend, blocks: &[Rect], walls: &[Wall], beat: f64,
+    a: &End, sa: usize, pa: Point, b: &End, sb: usize, pb: Point, bend: Bend, blocks: &[Rect], walls: &[Wall], around: Round, beat: f64,
 ) -> Option<Path> {
     let (da, db) = (DIRS[sa], DIRS[sb]);
     let p = (pa.0, pa.1);
     let q = (pb.0 + db.0 * TIP, pb.1 + db.1 * TIP);
     let facing = sa != FREE && sb != FREE && (sa + 2) % 4 == sb;
     let ahead = (q.0 - p.0) * da.0 + (q.1 - p.1) * da.1;
-    // Around something in a section, a way runs half way between the boxes and the frame. It does not start between them.
+    // Around something in a section, a way runs between the boxes and the frame, as near to the boxes as a head allows. It does
+    // not start between them.
     let home = walls.iter().any(|w| w.rect.contains(&a.rect) && w.rect.contains(&b.rect));
-    let stub = if facing && ahead > 0.0 { STUB.min(ahead / 2.0) } else if home && sa == sb { 12.0 } else { STUB };
-    let p1 = (p.0 + da.0 * stub, p.1 + da.1 * stub);
-    let q1 = (q.0 + db.0 * stub, q.1 + db.1 * stub);
+    // The last piece is longer than the head, with a corner before it.
+    let stubs = if facing && ahead > 0.0 { let last = STUB.min(ahead / 2.0).max(LAST.min(ahead - 6.0)); [STUB.min(ahead - last), last] } else if home && sa == sb { [LAST - 2.0; 2] } else { [STUB; 2] };
+    let p1 = (p.0 + da.0 * stubs[0], p.1 + da.1 * stubs[0]);
+    let q1 = (q.0 + db.0 * stubs[1], q.1 + db.1 * stubs[1]);
     let (mx, my) = ((p1.0 + q1.0) / 2.0, (p1.1 + q1.1) / 2.0);
     // Where a line between facing sides turns: near its end, or near its start.
-    let room = if facing { (ahead - 2.0 * stub).max(0.0) } else { 0.0 };
+    let room = if facing { (ahead - stubs[0] - stubs[1]).max(0.0) } else { 0.0 };
     let (from, by) = if bend.at_start { (p1, bend.by.clamp(0.0, room)) } else { (q1, -bend.by.clamp(0.0, room)) };
     let turn = (from.0 + da.0 * by, from.1 + da.1 * by);
     let lane = if da.1 == 0.0 { [(turn.0, p1.1), (turn.0, q1.1)] } else { [(p1.0, turn.1), (q1.0, turn.1)] };
@@ -188,7 +217,7 @@ fn best(
     }
     let (left, right) = (ra.x.min(rb.x) - STUB, ra.right().max(rb.right()) + STUB);
     let (top, bottom) = (ra.y.min(rb.y) - STUB, ra.bottom().max(rb.bottom()) + STUB);
-    let mut shapes = vec![
+    let mut shapes: Vec<[Point; 3]> = [
         lane,
         [(q1.0, p1.1), (q1.0, p1.1)],
         [(p1.0, q1.1), (p1.0, q1.1)],
@@ -198,16 +227,22 @@ fn best(
         [(left, p1.1), (left, q1.1)],
         [(p1.0, bottom), (q1.0, bottom)],
         [(p1.0, top), (q1.0, top)],
-    ];
+    ].map(|s| [s[0], s[1], s[1]]).to_vec();
     // Along the wall of an opened box, on either side of it.
     for Wall { rect: r, .. } in walls {
-        shapes.extend([r.x - LANE, r.x + LANE, r.right() - LANE, r.right() + LANE].map(|x| [(x, p1.1), (x, q1.1)]));
-        shapes.extend([r.y - LANE, r.y + LANE, r.bottom() - LANE, r.bottom() + LANE].map(|y| [(p1.0, y), (q1.0, y)]));
+        shapes.extend([r.x - LANE, r.x + LANE, r.right() - LANE, r.right() + LANE].map(|x| [(x, p1.1), (x, q1.1), (x, q1.1)]));
+        shapes.extend([r.y - LANE, r.y + LANE, r.bottom() - LANE, r.bottom() + LANE].map(|y| [(p1.0, y), (q1.0, y), (q1.0, y)]));
     }
+    // The corners of a diamond are drawn in. Whoever turns to go round something first leaves all of it behind.
+    let clear = |e: &End, at: Point, d: Point, stub: f64| {
+        let r = &e.rect;
+        let past = if d.0 > 0.0 { r.right() - at.0 } else if d.0 < 0.0 { at.0 - r.x } else if d.1 > 0.0 { r.bottom() - at.1 } else { at.1 - r.y };
+        if e.shape.is_some() && past > stub - 6.0 { let by = past + 10.0; (at.0 + d.0 * by, at.1 + d.1 * by) } else { (at.0 + d.0 * stub, at.1 + d.1 * stub) }
+    };
     let own = [ra.grow(-1.0), rb.grow(-1.0)];
-    let mut found: Option<Path> = None;
-    for s in shapes {
-        let (points, back) = tidy(&[p, p1, s[0], s[1], q1, q]);
+    // What a way costs by itself, wherever it leads through.
+    let alone = |s: &[Point; 3], p1: Point, q1: Point| {
+        let (points, back) = tidy(&[p, p1, s[0], s[1], s[2], q1, q]);
         let mut cost = turned + back * 5000.0 + (points.len() as f64 - 2.0) * 36.0 + if home && facing && points.len() > 4 { AROUND } else { 0.0 };
         for w in points.windows(2) {
             cost += (w[0].0 - w[1].0).abs() + (w[0].1 - w[1].1).abs();
@@ -218,25 +253,72 @@ fn best(
                 cost += 3000.0;
             }
         }
-        // Equally good ways differ in the last digits. The first one stays.
-        let limit = found.as_ref().map_or(beat, |f| f.cost) - 0.01;
-        if cost >= limit {
-            continue;
-        }
-        for r in blocks {
-            if points.windows(2).any(|w| crosses(w[0], w[1], r)) {
-                cost += 900.0;
+        (cost, points)
+    };
+    let (taken, lanes) = match around { Round::Beside(t) => (t, 3), _ => (&[][..], 1) };
+    let mut found: Option<Path> = None;
+    // The least bad way so far, and what it goes through.
+    let mut least = (f64::INFINITY, vec![]);
+    let mut ways: Vec<(f64, Vec<Point>)> = shapes.iter().map(|s| alone(s, p1, q1)).collect();
+    for round in 0.. {
+        for (mut cost, points) in ways {
+            // Equally good ways differ in the last digits. The first one stays.
+            let limit = found.as_ref().map_or(beat, |f| f.cost) - 0.01;
+            if cost >= limit {
+                continue;
+            }
+            let hit: Vec<&Rect> = blocks.iter().filter(|r| points.windows(2).any(|w| crosses(w[0], w[1], r))).collect();
+            cost += 900.0 * hit.len() as f64;
+            for w in walls {
+                cost += w.cost * crossings(&points, &w.rect).saturating_sub(w.free) as f64;
+                cost += if along(&points, &w.rect) > 24.0 { ALONG } else { 0.0 };
+            }
+            // Beside what is in the way others may run already, and on one of its two sides fewer are crossed.
+            if round > 0 {
+                for t in taken {
+                    if cost >= limit {
+                        break;
+                    }
+                    cost += SHARED * f64::from(points.windows(2).any(|w| lies_on((w[0], w[1]), *t)));
+                    cost += OVER * f64::from(points.windows(2).any(|w| cuts((w[0], w[1]), *t) || cuts(*t, (w[0], w[1]))));
+                }
+            }
+            let through = !hit.is_empty();
+            if cost < least.0 {
+                least = (cost, hit);
+            }
+            if cost < limit {
+                found = Some(Path { points, cost, through });
             }
         }
-        for w in walls {
-            cost += w.cost * crossings(&points, &w.rect).saturating_sub(w.free) as f64;
-            cost += if along(&points, &w.rect) > 24.0 { ALONG } else { 0.0 };
+        // Something is in every way: right beside it, on either side, there is one that goes round.
+        let Some(r) = least.1.first().filter(|_| round < DODGES && !matches!(around, Round::Never)) else { break };
+        let (p1, q1) = (clear(a, p, da, stubs[0]), clear(b, q, db, stubs[1]));
+        let (mut xs, mut ys) = (vec![p1.0, q1.0, mx], vec![p1.1, q1.1, my]);
+        for k in 0..lanes {
+            let by = 4.0 + LANE * k as f64;
+            xs.extend([r.x - by, r.right() + by]);
+            ys.extend([r.y - by, r.bottom() + by]);
         }
-        if cost < limit {
-            found = Some(Path { points, cost });
-        }
+        let both = |x: f64, y: f64| [[(x, p1.1), (x, y), (q1.0, y)], [(p1.0, y), (x, y), (x, q1.1)]];
+        ways = xs.iter().flat_map(|x| ys.iter().flat_map(|y| both(*x, *y))).map(|s| alone(&s, p1, q1)).collect();
     }
     found
+}
+
+/// Whether a piece that runs across goes over one that runs down.
+fn cuts(a: (Point, Point), b: (Point, Point)) -> bool {
+    let (x, y) = (b.0.0, a.0.1);
+    (a.0.1 - a.1.1).abs() < 0.5 && (b.0.0 - b.1.0).abs() < 0.5 && x > a.0.0.min(a.1.0) && x < a.0.0.max(a.1.0) && y > b.0.1.min(b.1.1) && y < b.0.1.max(b.1.1)
+}
+
+/// Whether two pieces run so close to each other for a while that one cannot tell them apart.
+fn lies_on(a: (Point, Point), b: (Point, Point)) -> bool {
+    let shared = |a: f64, b: f64, c: f64, d: f64| a.max(b).min(c.max(d)) - a.min(b).max(c.min(d)) > 12.0;
+    let flat = |w: (Point, Point)| (w.0.1 - w.1.1).abs() < 0.5;
+    let upright = |w: (Point, Point)| (w.0.0 - w.1.0).abs() < 0.5;
+    flat(a) && flat(b) && (a.0.1 - b.0.1).abs() < 6.0 && shared(a.0.0, a.1.0, b.0.0, b.1.0)
+        || upright(a) && upright(b) && (a.0.0 - b.0.0).abs() < 6.0 && shared(a.0.1, a.1.1, b.0.1, b.1.1)
 }
 
 fn end(board: &Board, id: &Option<String>, row: &str, point: &Option<[f64; 2]>) -> Option<End> {
@@ -248,6 +330,22 @@ fn end(board: &Board, id: &Option<String>, row: &str, point: &Option<[f64; 2]>) 
         return Some(End { rect: item.rect(), shape: Some(shape), row: false });
     }
     point.map(|p| End { rect: Rect::new(p[0], p[1], 0.0, 0.0), shape: None, row: false })
+}
+
+type Middle = fn(&Rect) -> f64;
+/// The sides that face each other, across and down, where the two stand like that.
+fn straight(a: &End, b: &End) -> Vec<([usize; 2], Middle)> {
+    let (r, q) = (&a.rect, &b.rect);
+    let mut out: Vec<([usize; 2], Middle)> = vec![];
+    if a.shape.is_none() || b.shape.is_none() {
+        return out;
+    }
+    if q.x > r.right() { out.push(([0, 2], Rect::cy)) } else if r.x > q.right() { out.push(([2, 0], Rect::cy)) }
+    if a.row || b.row {
+        return out;
+    }
+    if q.y > r.bottom() { out.push(([1, 3], Rect::cx)) } else if r.y > q.bottom() { out.push(([3, 1], Rect::cx)) }
+    out
 }
 
 fn label(points: &[Point]) -> Point {
@@ -270,6 +368,11 @@ struct Plan<'a> {
     b: End,
     sides: [usize; 2],
     off: [f64; 2],
+    /// Where it leaves and arrives beside the middle, to run straight past something that is in the way there.
+    aside: Option<[f64; 2]>,
+    /// The way straight on behind the name of a section, if there is one, and whether it takes it.
+    behind: Option<([usize; 2], [f64; 2])>,
+    paused: bool,
     /// Its place among the arrows on that side, counted from the middle one.
     nth: [f64; 2],
     /// How many arrows there are on that side.
@@ -293,6 +396,8 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
         .filter(|i| i.kind == Kind::Section)
         .map(|i| (i.id.clone(), i.rect(), if board.walls.contains(&i.id) { 900.0 } else { 260.0 }))
         .collect();
+    // The names of sections, and of boxes that are open.
+    let names: Vec<Rect> = walls.iter().filter(|i| i.kind == Kind::Section && !i.text.trim().is_empty()).map(|i| if board.walls.contains(&i.id) { wall_name(i) } else { title(i) }).collect();
     let mut between: BTreeMap<(String, String), [usize; 2]> = BTreeMap::new();
     for arrow in board.arrows() {
         let (Some(a), Some(b)) = (end(board, &arrow.from, &arrow.from_row, &arrow.start), end(board, &arrow.to, &arrow.to_row, &arrow.end)) else {
@@ -300,7 +405,7 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
         };
         if a.shape.is_none() && b.shape.is_none() {
             let points = vec![(a.rect.x, a.rect.y), (b.rect.x, b.rect.y)];
-            out.insert(arrow.id.clone(), Route { label: label(&points), points });
+            out.insert(arrow.id.clone(), Route { label: label(&points), points, pauses: vec![] });
             continue;
         }
         let near = a.rect.union(&b.rect).grow(60.0);
@@ -326,20 +431,87 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
             _ => None,
         }
         .filter(|_| a.shape.is_some() && b.shape.is_some());
+        let mut aside = None;
+        let mut paused = false;
+        let mut behind = None;
         if sides.is_none() {
             let mut cost = f64::INFINITY;
+            let mut through = false;
+            // How long the way is that was found.
+            let mut long = f64::INFINITY;
+            let at = |[sa, sb]: [usize; 2], off: [f64; 2], blocks: &[Rect], around: Round, beat: f64| best(&a, sa, a.at(sa, off[0]), &b, sb, b.at(sb, off[1]), Bend::default(), blocks, &open, around, beat);
+            let way = |sa: usize, sb: usize, around: Round, beat: f64| at([sa, sb], [0.0; 2], &blocks, around, beat);
             for &sa in a.sides() {
                 for &sb in b.sides() {
-                    if let Some(path) = best(&a, sa, a.at(sa, 0.0), &b, sb, b.at(sb, 0.0), Bend::default(), &blocks, &open, cost) {
-                        cost = path.cost;
+                    if let Some(path) = way(sa, sb, Round::Never, cost) {
+                        (cost, through, long) = (path.cost, path.through, length(&path.points));
                         sides = Some([sa, sb]);
+                    }
+                }
+            }
+            // Straight on, but not through the middle of both: through that of one of them, or right beside the name of a section, or
+            // a box, that is in the way there.
+            for (s, middle) in straight(&a, &b) {
+                let (ca, cb, ra, rb) = (middle(&a.rect), middle(&b.rect), a.reach(s[0]), b.reach(s[1]));
+                let (low, high) = ((ca - ra).max(cb - rb), (ca + ra).min(cb + rb));
+                let edges = |r: &Rect| if s[0] % 2 == 0 { [r.y - ASIDE, r.bottom() + ASIDE] } else { [r.x - ASIDE, r.right() + ASIDE] };
+                let mut spots: Vec<f64> = [ca, cb].into_iter().chain(blocks.iter().flat_map(edges)).filter(|v| *v >= low && *v <= high).collect();
+                spots.sort_by(|p, q| (p - ca).abs().total_cmp(&(q - ca).abs()));
+                for v in spots.into_iter().take(6) {
+                    if let Some(path) = at(s, [v - ca, v - cb], &blocks, Round::Never, cost - 24.0).filter(|p| !p.through) {
+                        (cost, through, long) = (path.cost + 24.0, false, length(&path.points));
+                        (sides, aside) = (Some(s), Some([v - ca, v - cb]));
+                    }
+                }
+            }
+            // Something is in the way from every side. The best few get a chance to go round it.
+            if through {
+                let mut all: Vec<(f64, [usize; 2])> = a.sides().iter().flat_map(|sa| b.sides().iter().map(|sb| [*sa, *sb])).filter_map(|s| Some((way(s[0], s[1], Round::Never, f64::INFINITY)?.cost, s))).collect();
+                all.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (_, s) in all.into_iter().take(PAIRS) {
+                    if let Some(path) = way(s[0], s[1], Round::Alone, cost) {
+                        (cost, long) = (path.cost, length(&path.points));
+                        (sides, aside) = (Some(s), None);
+                    }
+                }
+            }
+            // The name of a section over all of the box: where the way round is much longer, the line runs straight down and pauses
+            // behind the words, as it does at its own.
+            let pieces = |p: &Path| {
+                let (top, bottom) = (p.points[0].1.min(p.points[1].1), p.points[0].1.max(p.points[1].1));
+                let over: Vec<&Rect> = names.iter().filter(|r| r.x < p.points[0].0 && p.points[0].0 < r.right() && r.y > top && r.bottom() < bottom).collect();
+                let first = over.iter().map(|r| r.y).fold(bottom, f64::min) - top;
+                [first, bottom - over.iter().map(|r| r.bottom()).fold(top, f64::max)].into_iter()
+            };
+            let bare: Vec<Rect> = blocks.iter().filter(|r| !names.contains(r)).copied().collect();
+            for (s, middle) in straight(&a, &b).into_iter().filter(|s| s.0[0] % 2 == 1 && bare.len() < blocks.len()) {
+                let (ca, cb) = (middle(&a.rect), middle(&b.rect));
+                for v in [ca, cb].into_iter().filter(|v| (v - ca).abs() <= a.reach(s[0]) && (v - cb).abs() <= b.reach(s[1])) {
+                    let path = at(s, [v - ca, v - cb], &bare, Round::Never, f64::INFINITY).filter(|p| !p.through && p.points.len() == 2);
+                    // Its own words stand beside a piece of it, and not on the name.
+                    let path = path.filter(|p| crate::look::label(arrow).is_none_or(|l| pieces(p).any(|d| d > l.h + 20.0)));
+                    let Some(now) = path.map(|p| length(&p.points)).filter(|l| *l < long) else { continue };
+                    if now * MUCH < long {
+                        (long, sides, aside, paused) = (now, Some(s), Some([v - ca, v - cb]), true);
+                    } else if !paused && behind.is_none() {
+                        behind = Some((s, [v - ca, v - cb]));
                     }
                 }
             }
         }
         let sides = sides.unwrap_or([0, 0]);
         between.insert(ends.clone(), sides);
-        plans.push(Plan { arrow, ends: [ends.0, ends.1], a, b, sides, off: [0.0; 2], nth: [0.0; 2], count: [1.0; 2], back: false, blocks, walls: open });
+        plans.push(Plan { arrow, ends: [ends.0, ends.1], a, b, sides, off: [0.0; 2], aside, nth: [0.0; 2], count: [1.0; 2], back: false, blocks, walls: open, behind, paused });
+    }
+    // Where one line goes on behind a name to reach a box, the others that come from there do the same.
+    let reached: Vec<String> = plans.iter().filter(|p| p.paused).flat_map(|p| p.ends.clone()).collect();
+    for p in &mut plans {
+        if let Some((sides, aside)) = p.behind.filter(|_| !p.paused && p.ends.iter().any(|e| reached.contains(e))) {
+            (p.sides, p.aside, p.paused) = (sides, Some(aside), true);
+        }
+        if p.paused {
+            p.blocks.retain(|r| !names.contains(r));
+        }
     }
 
     // Arrows on the same side of the same item, in the order of where they go.
@@ -370,6 +542,31 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
         plans[n].off[which] = nth * step;
         plans[n].nth[which] = nth;
         plans[n].count[which] = count;
+    }
+
+    // Several that come straight from where they are, into a wide side: each goes straight on, if they do not get too close.
+    for ((_, side), ends) in &shared {
+        let mid = |r: &Rect| if side % 2 == 0 { r.cy() } else { r.cx() };
+        let to: Vec<(usize, usize, f64)> = ends.iter().map(|(_, n, which)| {
+            let p = &plans[*n];
+            let (mine, other) = if *which == 0 { (&p.a, &p.b) } else { (&p.b, &p.a) };
+            (*n, *which, mid(&other.rect) - mid(&mine.rect))
+        }).collect();
+        let alone = |&(n, which, off): &(usize, usize, f64)| {
+            let p = &plans[n];
+            let (mine, facing) = (if which == 0 { &p.a } else { &p.b }, (p.sides[which] + 2) % 4 == p.sides[1 - which]);
+            facing && p.count[1 - which] == 1.0 && p.a.shape.is_some() && p.b.shape.is_some() && off.abs() <= mine.reach(*side)
+        };
+        if to.len() > 1 && to.iter().all(alone) && to.windows(2).all(|w| w[1].2 - w[0].2 >= 24.0) {
+            to.into_iter().for_each(|(n, which, off)| plans[n].off[which] = off);
+        }
+    }
+
+    // Beside the middle only where no other arrow needs the room.
+    for p in &mut plans {
+        if let Some(aside) = p.aside.filter(|_| p.count == [1.0, 1.0]) {
+            p.off = aside;
+        }
     }
 
     // Arrows that join the same two facing sides: give them the same spots at both ends, so they run straight.
@@ -415,9 +612,21 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
         }
     }
     backs.into_iter().for_each(|n| plans[n].back = true);
-    for p in &mut plans {
+    // First all whose way is free, then those that have to go round something: they see where the others run.
+    let mut taken: Vec<(Point, Point)> = vec![];
+    let mut later = vec![];
+    let lead = |p: &Plan, around: Round| {
         let [sa, sb] = p.sides;
-        let (pa, pb) = (p.a.at(sa, p.off[0]), p.b.at(sb, p.off[1]));
+        let (mut pa, mut pb) = (p.a.at(sa, p.off[0]), p.b.at(sb, p.off[1]));
+        // A step of a few points looks like a slip. One end moves over, and the line is straight.
+        let step = if sa % 2 == 0 { pb.1 - pa.1 } else { pb.0 - pa.0 };
+        if sa != FREE && sb != FREE && (sa + 2) % 4 == sb && step.abs() < SLIP {
+            if (p.off[1] - step).abs() <= p.b.reach(sb) {
+                pb = p.b.at(sb, p.off[1] - step);
+            } else if (p.off[0] + step).abs() <= p.a.reach(sa) {
+                pa = p.a.at(sa, p.off[0] + step);
+            }
+        }
         // Lines that turn next to each other must not cross: going down, the lower one turns first.
         // The way back of another arrow turns at the same end as that one does.
         let ahead = if sa % 2 == 0 { pb.1 - pa.1 } else { pb.0 - pa.0 };
@@ -425,11 +634,47 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
         let most = (p.count[0] + p.count[1]) / 2.0 - 1.0;
         let lane = (p.nth[0] + p.nth[1]) * way;
         let bend = Bend { at_start: p.back, by: LANE * if p.back { most - lane } else { most + lane } };
-        if let Some(path) = best(&p.a, sa, pa, &p.b, sb, pb, bend, &p.blocks, &p.walls, f64::INFINITY) {
-            out.insert(p.arrow.id.clone(), Route { label: label(&path.points), points: path.points });
+        best(&p.a, sa, pa, &p.b, sb, pb, bend, &p.blocks, &p.walls, around, f64::INFINITY)
+    };
+    let mut keep = |p: &Plan, points: Vec<Point>, taken: &mut Vec<(Point, Point)>| {
+        taken.extend(points.windows(2).map(|w| (w[0], w[1])));
+        out.insert(p.arrow.id.clone(), Route { label: label(&points), points, pauses: vec![] });
+    };
+    for p in &plans {
+        match lead(p, Round::Never) {
+            Some(path) if path.through && later.len() < ROUND => later.push(p),
+            Some(path) => keep(p, path.points, &mut taken),
+            None => {}
         }
     }
+    for p in later {
+        if let Some(path) = lead(p, Round::Beside(&taken)) {
+            keep(p, path.points, &mut taken);
+        }
+    }
+    for r in out.values_mut() {
+        r.pauses = pauses(&r.points, &names);
+    }
     place_labels(board, &walls, &mut out);
+    out
+}
+
+fn length(p: &[Point]) -> f64 {
+    p.windows(2).map(|w| (w[0].0 - w[1].0).abs() + (w[0].1 - w[1].1).abs()).sum()
+}
+/// Where lines that run down cross the name of a section. There is always some line left before and after, and room for a head.
+fn pauses(points: &[Point], names: &[Rect]) -> Vec<(usize, f64, f64)> {
+    let mut out = vec![];
+    for (k, w) in points.windows(2).enumerate().filter(|(_, w)| (w[0].0 - w[1].0).abs() < 0.5) {
+        let (top, bottom) = (w[0].1.min(w[1].1) + LAST, w[0].1.max(w[1].1) - LAST);
+        let mut here: Vec<(usize, f64, f64)> = names.iter().filter(|r| r.x - 3.0 < w[0].0 && w[0].0 < r.right() + 3.0 && r.y - 1.0 > top && r.bottom() + 1.0 < bottom).map(|r| (k, r.y - 1.0, r.bottom() + 1.0)).collect();
+        here.sort_by(|a, b| a.1.total_cmp(&b.1));
+        // In the direction of the line.
+        if w[0].1 > w[1].1 {
+            here = here.into_iter().rev().map(|(k, a, b)| (k, b, a)).collect();
+        }
+        out.extend(here);
+    }
     out
 }
 

@@ -6,7 +6,7 @@ use crate::inside::{Level, Tree, can_hold};
 use crate::look::look;
 use crate::rich::bare;
 use crate::styles::Styles;
-use crate::table;
+use crate::table::{self, Side};
 use crate::model::{Align, Board, Fields, Font, Heads, Item, Kind, Meaning, Shape, Size, Style, check_id, read_color};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -55,6 +55,10 @@ pub enum Line {
     Section(Mention),
     /// A row of a table: `| Apple | 3 |`
     Row(Vec<String>),
+    /// `|---|---:|` under the head of a table, if it says where the words stand.
+    Sides(Vec<Option<Side>>),
+    /// `with {"series": ...}`: what is laid over the description of a chart.
+    With(String),
     /// `inside Checkout:`, with the way there if one name is not enough.
     Inside(Vec<String>),
     Reword(Mention, Mention),
@@ -120,6 +124,17 @@ fn split_outside<'a, T>(text: &'a str, mut at: impl FnMut(&str, &str) -> Option<
         }
     }
     None
+}
+/// The parts between commas. One in quotes separates nothing: `below "Alpha, first", green`.
+fn at_commas(text: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let mut rest = text;
+    while let Some((part, (), after)) = split_outside(rest, |_, r| r.starts_with(',').then_some((1, ()))) {
+        out.push(part);
+        rest = after;
+    }
+    out.push(rest);
+    out
 }
 fn closes(rest: &str) -> bool {
     let mut skip = false;
@@ -187,7 +202,7 @@ fn detail(word: &str) -> Option<Vec<(&'static str, Value)>> {
         "outline" | "outlined" => return Some(vec![("style", json!("outline"))]),
         "dashed" | "dotted" => return Some(vec![("style", json!("dashed"))]),
         "bare" => return Some(vec![("style", json!("bare"))]),
-        "bars" => return Some(vec![("kind", json!("table")), ("style", json!("bars"))]),
+        "no goal" => return Some(vec![("kind", json!("table")), ("goal", json!(""))]),
         "hurts" => return Some(vec![("meaning", json!("pain"))]),
         "small" => return Some(vec![("size", json!("s"))]),
         "medium" | "normal" => return Some(vec![("size", json!("m"))]),
@@ -201,6 +216,13 @@ fn detail(word: &str) -> Option<Vec<(&'static str, Value)>> {
         "left" => return Some(vec![("align", json!("left"))]),
         "centre" | "center" | "centered" => return Some(vec![("align", json!("center"))]),
         _ => {}
+    }
+    if let Some((style, true)) = chart_word(&w) {
+        return Some(vec![("kind", json!("table")), ("style", json!(style.word()))]);
+    }
+    if w.starts_with("goal ") {
+        let goal = word.trim()[5..].trim();
+        return crate::chart::number(goal, false).map(|_| vec![("kind", json!("table")), ("goal", json!(goal))]);
     }
     let state = match w.as_str() {
         "works" | "works today" | "built" | "live" => "works",
@@ -231,15 +253,45 @@ fn detail(word: &str) -> Option<Vec<(&'static str, Value)>> {
     read_color(&json!(w)).ok().map(|c| vec![("color", json!(c))])
 }
 
+/// The kinds of charts by all their names. The second says whether the word can mean nothing else. The others count only for something
+/// that has rows, as `price [number]` or `route [line]` may just be a name.
+fn chart_word(w: &str) -> Option<(Style, bool)> {
+    let known = |w: &str| Some(match w {
+        "chart" | "graph" | "plot" => (Style::Chart, w == "chart"),
+        "bars" | "bar" => (Style::Bars, w == "bars"),
+        "columns" | "column" | "histogram" => (Style::Columns, w != "column"),
+        "stacked" | "stacked bars" | "stacked bar" | "stacked columns" | "stacked column" => (Style::Stacked, true),
+        "line" | "lines" | "trend" | "area" | "sparkline" => (Style::Line, false),
+        "share" | "shares" | "parts" | "part of whole" | "parts of a whole" => (Style::Share, false),
+        "ring" | "pie" | "donut" | "doughnut" => (Style::Ring, !matches!(w, "ring")),
+        "dots" | "scatter" | "scatterplot" => (Style::Dots, w != "dots"),
+        "waterfall" | "bridge" => (Style::Waterfall, w == "waterfall"),
+        "number" | "kpi" | "metric" | "stat" => (Style::Number, w == "kpi"),
+        "funnel" => (Style::Funnel, false),
+        "sankey" | "flows" => (Style::Sankey, w == "sankey"),
+        "heatmap" | "heat map" => (Style::Heatmap, true),
+        "radar" | "spider" => (Style::Radar, false),
+        "treemap" | "tree map" => (Style::Treemap, true),
+        "sunburst" => (Style::Sunburst, true),
+        "candles" | "candlestick" | "candlesticks" | "ohlc" => (Style::Candles, w != "candles"),
+        "boxplot" | "box plot" | "box plots" | "boxplots" => (Style::Boxplot, true),
+        "gauge" => (Style::Gauge, false),
+        "custom" | "chart custom" | "echarts" => (Style::Custom, w != "custom"),
+        _ => return None,
+    });
+    known(w).or_else(|| Some((known([" chart", " graph", " plot"].iter().find_map(|e| w.strip_suffix(e))?.trim())?.0, true)))
+}
+
 /// The fields for a shape or kind by its name here.
 pub fn shape_fields(name: &str) -> Fields {
     detail(name).unwrap_or_default().into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
-fn known_details() -> Vec<String> {
+pub fn known_details() -> Vec<String> {
     let words = [
         "box", "rectangle", "ellipse", "diamond", "pill", "db", "database", "note", "text", "maybe", "keep", "done", "open", "fill", "outline", "dashed", "small",
-        "heading", "title", "large", "huge", "hand", "code", "left", "centre", "works", "partly", "suggested", "later", "hurts", "bars",
+        "heading", "title", "large", "huge", "hand", "code", "left", "centre", "works", "partly", "suggested", "later", "hurts", "bars", "columns", "stacked", "waterfall", "chart",
+        "sankey", "heatmap", "treemap", "sunburst", "candlestick", "boxplot", "chart custom",
     ];
     words.iter().map(|w| w.to_string()).chain(Meaning::ALL.iter().map(|w| w.to_string())).chain(look().colors.iter().cloned()).collect()
 }
@@ -250,12 +302,15 @@ pub fn is_detail(name: &str) -> bool {
     detail(name).is_some() || ON_THE_PAGE.contains(&low.as_str()) || PLACES.iter().any(|(w, _)| low.starts_with(w)) || low.starts_with("at ")
 }
 
-/// What is in the brackets. `Err` when it is not a list of details but part of the words.
-fn read_details(inside: &str) -> Result<(Details, Vec<String>), Option<String>> {
-    // A comma also stands in "at 120,80".
+/// What is in the brackets. `Err` when it is not a list of details but part of the words. `rows`: it is about something with rows.
+fn read_details(inside: &str, rows: bool) -> Result<(Details, Vec<String>), Option<String>> {
+    // A comma also stands in "at 120,80" and in "goal 1,500".
     let mut parts: Vec<String> = vec![];
-    for p in inside.split(',') {
+    for p in at_commas(inside) {
         match parts.last_mut() {
+            Some(last) if last.trim().to_lowercase().starts_with("goal ") && last.ends_with(|c: char| c.is_ascii_digit()) && p.starts_with(|c: char| c.is_ascii_digit()) => {
+                *last = format!("{last},{p}");
+            }
             Some(last) if last.trim().to_lowercase().starts_with("at ") && !last.contains(',') && p.trim().parse::<f64>().is_ok() => {
                 *last = format!("{last},{p}");
             }
@@ -272,8 +327,10 @@ fn read_details(inside: &str) -> Result<(Details, Vec<String>), Option<String>> 
         } else if ON_THE_PAGE.contains(&low.as_str()) {
             out.place.push(("on the page".into(), String::new()));
         } else if let Some((w, way)) = PLACES.iter().find(|(w, _)| low.starts_with(w)) {
-            out.place.push((way.to_string(), p[w.len()..].trim().to_string()));
-        } else if let Some(fields) = detail(p) {
+            let name = p[w.len()..].trim();
+            // Two names are taken apart first.
+            out.place.push((way.to_string(), if *way == "between" { name.to_string() } else { unquote(name) }));
+        } else if let Some(fields) = detail(p).or_else(|| chart_word(&low).filter(|_| rows).map(|(s, _)| vec![("kind", json!("table")), ("style", json!(s.word()))])) {
             out.fields.extend(fields.into_iter().map(|(k, v)| (k.to_string(), v)));
         } else if let Some(fields) = crate::styles::named(p) {
             saved.extend(fields);
@@ -286,6 +343,10 @@ fn read_details(inside: &str) -> Result<(Details, Vec<String>), Option<String>> 
             continue;
         }
         good += 1;
+    }
+    // `[line, goal 20]` can only be about a chart.
+    if !rows && !unknown.is_empty() && out.fields.get("kind") == Some(&json!("table")) {
+        return read_details(inside, true);
     }
     // What was written beside the name of a saved style wins over it.
     for (k, v) in saved {
@@ -300,6 +361,9 @@ fn read_details(inside: &str) -> Result<(Details, Vec<String>), Option<String>> 
 
 /// Takes `[...]` off the end of some words.
 fn take_details(text: &str, notes: &mut Vec<String>) -> Result<(String, Details), String> {
+    take_details_of(text, false, notes)
+}
+fn take_details_of(text: &str, rows: bool, notes: &mut Vec<String>) -> Result<(String, Details), String> {
     let t = text.trim_end();
     if t.ends_with(']') {
         // The bracket that belongs to the last one, outside quotes.
@@ -313,7 +377,7 @@ fn take_details(text: &str, notes: &mut Vec<String>) -> Result<(String, Details)
         }
         if let Some(at) = start {
             let inside = &t[at + 1..t.len() - 1];
-            match read_details(inside) {
+            match read_details(inside, rows) {
                 Ok((details, unknown)) => {
                     if !unknown.is_empty() {
                         notes.push(format!("left out \"{}\", which is no detail I know", unknown.join(", ")));
@@ -328,7 +392,18 @@ fn take_details(text: &str, notes: &mut Vec<String>) -> Result<(String, Details)
     Ok((t.to_string(), Details::default()))
 }
 
+/// `Two shops [line]`, now that it is known to have rows: words at its end that say what kind of chart it is.
+fn as_chart(words: &str) -> Option<(String, Fields)> {
+    let (name, inside) = words.trim_end().strip_suffix(']')?.rsplit_once('[')?;
+    let (d, unknown) = read_details(inside, true).ok()?;
+    (unknown.is_empty() && d.fields.contains_key("style") && d.place.is_empty() && d.id.is_none()).then(|| (name.trim_end().to_string(), d.fields))
+}
+
 fn read_mention(text: &str, notes: &mut Vec<String>) -> Result<Mention, String> {
+    read_mention_of(text, false, notes)
+}
+/// `rows`: it has a colon behind it, so rows may follow.
+fn read_mention_of(text: &str, rows: bool, notes: &mut Vec<String>) -> Result<Mention, String> {
     let mut t = text.trim();
     let mut sign = None;
     for (s, meaning, done) in SIGNS {
@@ -343,7 +418,7 @@ fn read_mention(text: &str, notes: &mut Vec<String>) -> Result<Mention, String> 
             break;
         }
     }
-    let (mut words, mut details) = take_details(t, notes)?;
+    let (mut words, mut details) = take_details_of(t, rows, notes)?;
     // `* Spare oven [maybe]: the old one may fail`. A note is one run of words, but its marks may stand before the colon, as
     // on a box. Brackets that hold no detail stay words.
     if sign.is_some() {
@@ -429,9 +504,42 @@ fn into_with_details(line: &str) -> Option<(String, String)> {
     let t = line.trim_start();
     let whole = t.strip_prefix("inside ")?.trim_end().strip_suffix(':')?.trim_end().strip_suffix(']')?;
     let (name, details) = whole.rsplit_once('[')?;
-    read_details(details).ok()?;
+    read_details(details, false).ok()?;
     let indent = &line[..line.len() - t.len()];
     Some((format!("{indent}{whole}]"), format!("{indent}inside {}:", name.trim_end())))
+}
+
+/// What stands behind `with`, if it is JSON.
+fn is_with(line: &str) -> Option<&str> {
+    line.trim_start().strip_prefix("with").map(str::trim_start).filter(|t| t.starts_with('{'))
+}
+/// `Steps [funnel]: Visits 4,200, Baskets 1,900` says a chart in one line: its name and its rows.
+fn chart_in_one(line: &str) -> Option<(String, Vec<String>)> {
+    let (name, rest) = line.split_once("]: ")?;
+    let name = format!("{name}]");
+    as_chart(&name)?;
+    let rows: Vec<String> = rest.split(", ").map(|p| {
+        let p = p.trim().trim_end_matches(['.', ';']);
+        let (words, n) = p.rsplit_once([' ', ':', '='])?;
+        let words = words.trim_end_matches([' ', ':', '=']).trim();
+        (!words.is_empty() && crate::chart::number(n, false).is_some()).then(|| format!("| {} | {n} |", words.replace('|', "\\|")))
+    }).collect::<Option<_>>()?;
+    (rows.len() > 1).then_some((name, rows))
+}
+/// Whether each bracket that is opened outside of words is closed as well.
+fn whole(json: &str) -> bool {
+    let (mut deep, mut words, mut skip) = (0i64, false, false);
+    for c in json.chars() {
+        match c {
+            _ if skip => skip = false,
+            '\\' if words => skip = true,
+            '"' => words = !words,
+            '{' | '[' if !words => deep += 1,
+            '}' | ']' if !words => deep -= 1,
+            _ => {}
+        }
+    }
+    deep <= 0
 }
 
 /// Reads one line. `Ok(None)` for an empty one.
@@ -450,9 +558,13 @@ pub fn read_line(raw: &str) -> Result<Option<Read>, String> {
     if let Some(row) = t.strip_prefix('|') {
         let row = row.trim_end();
         let cells = table::cells(row.strip_suffix('|').filter(|r| !r.ends_with('\\')).unwrap_or(row));
-        // The line of dashes in Markdown is only for looks.
+        // The line of dashes in Markdown. Without a colon it is only for looks.
         let dashes = cells.iter().all(|c| !c.is_empty() && c.contains('-') && c.chars().all(|c| "-: ".contains(c)));
-        return if dashes { Ok(None) } else { done(Line::Row(cells), notes) };
+        let sides: Vec<Option<Side>> = if dashes { cells.iter().map(|c| Side::of_dashes(c)).collect() } else { vec![] };
+        return if sides.iter().any(Option::is_some) { done(Line::Sides(sides), notes) } else if dashes { Ok(None) } else { done(Line::Row(cells), notes) };
+    }
+    if let Some(json) = is_with(t) {
+        return done(Line::With(json.trim_end().into()), notes);
     }
     if let Some(words) = t.strip_prefix("//") {
         return done(Line::Doing(unquote(words)), notes);
@@ -542,7 +654,7 @@ pub fn read_line(raw: &str) -> Result<Option<Read>, String> {
         _ => (t, ""),
     };
     if before.ends_with(':') && !(before.starts_with('"') && before.ends_with(":\"")) {
-        let mut m = read_mention(&format!("{} {bracket}", before.trim_end_matches(':')), &mut notes)?;
+        let mut m = read_mention_of(&format!("{} {bracket}", before.trim_end_matches(':')), true, &mut notes)?;
         m.details.fields.insert("kind".into(), json!("section"));
         return done(Line::Section(m), notes);
     }
@@ -551,7 +663,7 @@ pub fn read_line(raw: &str) -> Result<Option<Read>, String> {
 }
 
 /// "Web shop / Checkout" as its names.
-fn steps(way: &str) -> Vec<String> {
+pub fn steps(way: &str) -> Vec<String> {
     let mut out = vec![];
     let mut rest = way;
     while let Some((name, _, after)) = split_outside(rest, |_, r| r.starts_with(" / ").then_some((3, ()))) {
@@ -643,6 +755,12 @@ pub struct Reader {
     table: Option<String>,
     seen: HashMap<String, usize>,
     count: usize,
+    /// JSON behind `with` that goes on in the next line, and where it began.
+    json: Option<(usize, String)>,
+    /// What looked odd about the last line has been understood.
+    understood: bool,
+    /// Places in the line at hand that lead nowhere.
+    wrong_places: Vec<String>,
     ended: bool,
     /// How often new words looked like a mistake. Said a few times only.
     hints: usize,
@@ -990,26 +1108,37 @@ impl Reader {
         Ok(())
     }
 
+    /// What a place in brackets means: how, by what, and for "between" the other one.
+    fn place(&mut self, book: &mut Book, id: &str, way: &str, name: &str, here: Option<&str>) -> Result<(String, String, Option<String>), String> {
+        if way == "on the page" {
+            return Ok((way.into(), String::new(), None));
+        }
+        if way == "between" {
+            let (a, (), b) = split_outside(name, |_, r| r.starts_with(" and ").then_some((5, ()))).ok_or("write \"between A and B\"")?;
+            return Ok((way.into(), self.known(book, &unquote(a), here)?, Some(self.known(book, &unquote(b), here)?)));
+        }
+        match self.find(book, name, here, (way == "inside").then_some(true), Reach::Anywhere) {
+            Found::One(i) if i == id => Err("it cannot be placed by itself".into()),
+            Found::One(i) => Ok((way.into(), i, None)),
+            Found::Many(ids) => Err(several(book, name, &ids)),
+            Found::None => {
+                // `below Alpha, first`: the comma ended the name.
+                let whole = book.by_words.keys().find(|w| w.strip_prefix(&norm(name)).is_some_and(|r| r.starts_with(',')));
+                let hint = whole.map_or_else(|| book.hint(name), |w| format!(". A name with a comma needs quotes, as in {way} \"{w}\""));
+                Err(format!("there is no \"{}\" to place it {way}{hint}", short(name, 60)))
+            }
+        }
+    }
+
     /// Adds details to an item. On something that is already on the board only what is different counts,
     /// so sending a line again changes nothing.
     fn details(&mut self, book: &mut Book, id: &str, d: &Details, here: Option<&str>) -> Result<(), String> {
         let mut place = vec![];
         for (way, name) in &d.place {
-            if way == "on the page" {
-                place.push((way.clone(), String::new(), None));
-            } else if way == "between" {
-                let (a, b) = name.split_once(" and ").ok_or("write \"between A and B\"")?;
-                place.push((way.clone(), self.known(book, a, here)?, Some(self.known(book, b, here)?)));
-            } else {
-                let other = match self.find(book, name, here, (way == "inside").then_some(true), Reach::Anywhere) {
-                    Found::One(i) => i,
-                    Found::Many(ids) => return Err(several(book, name, &ids)),
-                    Found::None => return Err(format!("there is no \"{}\" to place it {way}{}", short(name, 60), book.hint(name))),
-                };
-                if other == id {
-                    return Err("it cannot be placed by itself".into());
-                }
-                place.push((way.clone(), other, None));
+            match self.place(book, id, way, name, here) {
+                Ok(p) => place.push(p),
+                // A wrong place is no reason to lose the colour, the kind and the arrows of the line.
+                Err(e) => self.wrong_places.push(format!("{e}{} The rest of the line is drawn.", if e.ends_with(['.', '?']) { "" } else { "." })),
             }
         }
         let words = |p: &(String, String, Option<String>)| match &p.2 {
@@ -1047,6 +1176,10 @@ impl Reader {
         let sign = fields.get("kind") == Some(&json!("note")) && !fields.contains_key("shape") && fields.contains_key("meaning");
         // `API [heading]` makes the words of a box that is there larger, and no more.
         let larger = fields.get("kind") == Some(&json!("text")) && matches!(fields.get("size").and_then(Value::as_str), Some("l" | "xl")) && item.kind != Kind::Text;
+        // `Prices [table]` takes a chart back to its rows.
+        if item.kind == Kind::Table && fields.get("kind") == Some(&json!("table")) && !fields.contains_key("style") && !fields.contains_key("goal") {
+            fields.insert("style".into(), json!("fill"));
+        }
         if sign || larger || matches!(item.kind, Kind::Section | Kind::Arrow | Kind::Pen | Kind::Image | Kind::Table) {
             fields.shift_remove("kind");
         }
@@ -1145,6 +1278,64 @@ impl Reader {
             book.edit(id).insert("text".into(), json!(text));
         }
     }
+    /// A new thing without anything in it becomes a table, now that rows follow. Whether it is one.
+    fn make_table(&mut self, book: &mut Book, id: &str) -> bool {
+        if book.all.get(id).is_some_and(|a| a.0 == Kind::Table) {
+            return true;
+        }
+        let full = self.new.iter().any(|n| n.section.as_deref() == Some(id));
+        let Some(n) = self.new.iter_mut().find(|n| n.id == id).filter(|_| !full) else { return false };
+        n.fields.insert("kind".into(), json!("table"));
+        n.fields.shift_remove("shape");
+        book.all.entry(id.to_string()).and_modify(|a| a.0 = Kind::Table);
+        if let Some((name, fields)) = n.fields.get("text").and_then(Value::as_str).and_then(as_chart) {
+            n.fields.extend(fields);
+            n.fields.insert("text".into(), json!(name));
+            book.add_words(id, &name, true);
+        }
+        true
+    }
+    fn style_of(&self, book: &Book, id: &str) -> Option<Style> {
+        let fresh = self.new.iter().find(|n| n.id == id).and_then(|n| n.fields.get("style"));
+        let edited = book.edits.iter().find(|(i, _)| i == id).and_then(|(_, f)| f.get("style"));
+        fresh.or(edited).and_then(Value::as_str).and_then(Style::read).or_else(|| Some(book.board?.get(id)?.style))
+    }
+    /// `with {...}` below a chart.
+    fn lay_over(&mut self, book: &mut Book, json: &str) -> Result<(), String> {
+        let id = self.table.clone().ok_or("`with` belongs below a chart: its name with a colon, then its rows, then `with {...}`")?;
+        let words = crate::echarts::read_with(&json!(json))?;
+        let kinds = crate::echarts::names();
+        match self.style_of(book, &id) {
+            Some(s) if crate::echarts::KINDS.contains(&s) => {}
+            Some(s) if crate::chart::is_style(s) => return Err(format!("`with` is for charts that ECharts draws: {kinds}. A [{}] chart has `goal` and colours. For more write it as [chart custom] with a whole ECharts description", s.word())),
+            _ => return Err(format!("`with` needs a kind of chart in brackets behind the name: {kinds}")),
+        }
+        if !self.make_table(book, &id) {
+            return Err("`with` belongs below a chart, and this is a section with other things in it".into());
+        }
+        let v = json!(words);
+        if let Some(n) = self.new.iter_mut().find(|n| n.id == id) {
+            n.fields.insert("with".into(), v);
+        } else if book.board.and_then(|b| b.get(&id)).is_none_or(|i| i.with != words) {
+            book.edit(&id).insert("with".into(), v);
+        }
+        Ok(())
+    }
+    /// Where the words of the columns stand. It is kept with the head, `Price {right}`.
+    fn sides(&mut self, book: &mut Book, sides: &[Option<Side>]) {
+        let Some(id) = self.table.clone().filter(|t| book.all.get(t).is_some_and(|a| a.0 == Kind::Table)) else { return };
+        // A chart puts its numbers where they belong.
+        if self.style_of(book, &id).is_some_and(crate::chart::is_style) {
+            return;
+        }
+        let old = self.text_of(book, &id);
+        let mut lines: Vec<String> = old.split('\n').map(str::to_string).collect();
+        if let Some(head) = lines.get_mut(1) {
+            let put = |(k, c): (usize, String)| sides.get(k).copied().flatten().map_or(c.clone(), |s| table::put(&c, s));
+            *head = table::line(&table::cells(head).into_iter().enumerate().map(put).collect::<Vec<_>>());
+            self.put_text(book, &id, lines.join("\n"));
+        }
+    }
     /// A row goes to the table named on the line before. One with the same first cell is replaced, others are added.
     fn row(&mut self, book: &mut Book, here: Option<&str>, cells: &[String]) -> Result<(), String> {
         let named = self.table.clone().or(here.map(str::to_string)).map(|t| self.table_in(book, &t).unwrap_or(t));
@@ -1152,8 +1343,9 @@ impl Reader {
             Some(id) => id,
             None => {
                 // One without a name is known by its first row.
-                let head = table::line(cells);
-                let there = book.board.filter(|_| !self.apart).and_then(|b| b.solids().find(|i| i.kind == Kind::Table && i.inside == self.level && called(i).is_empty() && i.text.split('\n').nth(1) == Some(&head)));
+                let bare = |r: &[String]| r.iter().map(|c| table::tint(c).0.to_string()).collect::<Vec<_>>();
+                let head = bare(cells);
+                let there = book.board.filter(|_| !self.apart).and_then(|b| b.solids().find(|i| i.kind == Kind::Table && i.inside == self.level && called(i).is_empty() && i.text.split('\n').nth(1).is_some_and(|l| bare(&table::cells(l)) == head)));
                 there.map(|i| i.id.clone()).unwrap_or_else(|| {
                     let id = (1..).map(|k| if k == 1 { "table".into() } else { format!("table-{k}") }).find(|i| !book.all.contains_key(i) && book.board.is_none_or(|b| !b.items.contains_key(i))).unwrap();
                     let fields = Map::from_iter([("id".to_string(), json!(id)), ("kind".into(), json!("table")), ("text".into(), json!(""))]);
@@ -1164,31 +1356,25 @@ impl Reader {
                 })
             }
         };
-        if book.all.get(&id).is_none_or(|a| a.0 != Kind::Table) {
-            let full = self.new.iter().any(|n| n.section.as_deref() == Some(&id));
-            let Some(n) = self.new.iter_mut().find(|n| n.id == id).filter(|_| !full) else {
-                return Err("rows need a table: its name with a colon on the line before, one that is not a section or box already".into());
-            };
-            n.fields.insert("kind".into(), json!("table"));
-            n.fields.shift_remove("shape");
-            book.all.entry(id.clone()).and_modify(|a| a.0 = Kind::Table);
+        if !self.make_table(book, &id) {
+            return Err("rows need a table: its name with a colon on the line before, one that is not a section or box already".into());
         }
         if self.table.as_ref() != Some(&id) {
             self.seen.clear();
             self.table = Some(id.clone());
         }
         let old = self.text_of(book, &id);
-        let (mut lines, key) = (old.split('\n').map(str::to_string).collect::<Vec<_>>(), table::key(&cells[0]));
+        // A flow is known by both of its ends, and what is in a group by the group and its name.
+        let both = cells.len() > 2 && matches!(self.style_of(book, &id), Some(Style::Sankey | Style::Treemap | Style::Sunburst));
+        let key_of = |cells: &[String]| if both { format!("{}\u{1}{}", table::key(&cells[0]), cells.get(1).map_or(String::new(), |c| table::key(c))) } else { table::key(&cells[0]) };
+        let (mut lines, key) = (old.split('\n').map(str::to_string).collect::<Vec<_>>(), key_of(cells));
         let nth = self.seen.entry(key.clone()).or_default();
-        let same: Vec<usize> = (1..lines.len()).filter(|k| table::key(&table::cells(&lines[*k])[0]) == key).collect();
+        let same: Vec<usize> = (1..lines.len()).filter(|k| key_of(&table::cells(&lines[*k])) == key).collect();
         match same.get(*nth) {
             Some(k) => {
-                // A colour that was there stays, unless a new one is given.
+                // A colour that was there stays, and where the words stand, unless something new is said.
                 let was = table::cells(&lines[*k]);
-                let keep = |(k, c): (usize, &String)| match was.get(k).map(|w| table::tint(w)) {
-                    Some((_, Some(color))) if table::tint(c).1.is_none() => format!("{c} {{{color}}}"),
-                    _ => c.clone(),
-                };
+                let keep = |(k, c): (usize, &String)| was.get(k).map_or(c.clone(), |w| table::like(w, c));
                 lines[*k] = table::line(&cells.iter().enumerate().map(keep).collect::<Vec<_>>());
             }
             None => lines.push(table::line(cells)),
@@ -1276,6 +1462,27 @@ impl Reader {
         let mut rest = text.lines();
         while let Some(l) = rest.next() {
             self.count += 1;
+            if let Some((at, mut all)) = self.json.take() {
+                all.push('\n');
+                all.push_str(l);
+                if whole(&all) { out.push((at, read_line(&all))) } else { self.json = Some((at, all)) }
+                continue;
+            }
+            if let Some((name, rows)) = chart_in_one(l).filter(|_| !self.ended) {
+                let indent = " ".repeat(name.chars().take_while(|c| c.is_whitespace()).count() + 2);
+                out.push((self.count, read_line(&format!("{name}:"))));
+                out.extend(rows.iter().map(|r| (self.count, read_line(&format!("{indent}{r}")))));
+                continue;
+            }
+            // Words behind the colon of a chart that has its rows below are no part of it.
+            if let Some((name, _)) = l.split_once("]: ").filter(|(name, _)| !self.ended && as_chart(&format!("{name}]")).is_some() && rest.clone().find(|n| !n.trim().is_empty()).is_some_and(|n| n.trim_start().starts_with('|'))) {
+                out.push((self.count, read_line(&format!("{name}]:"))));
+                continue;
+            }
+            if !self.ended && is_with(l).is_some_and(|j| !whole(j)) {
+                self.json = Some((self.count, l.into()));
+                continue;
+            }
             // Under this `look` says other things, which are not to be drawn.
             self.ended |= l.starts_with("--- ");
             if let Some((details, inside)) = into_with_details(l).filter(|_| !self.ended) {
@@ -1299,6 +1506,11 @@ impl Reader {
         out
     }
 
+    /// What is missing when no more lines come.
+    pub fn end(&mut self) -> Option<Numbered> {
+        self.json.take().map(|(at, _)| (at, Err("a bracket in the JSON behind `with` is never closed".into())))
+    }
+
     /// What these lines have made so far.
     pub fn made(&self) -> HashSet<String> {
         self.new.iter().chain(&self.arrows).map(|n| n.id.clone()).collect()
@@ -1315,7 +1527,7 @@ impl Reader {
             let ours = |n: &New| seen.contains(&n.id) && !changed(&n.id);
             self.new.retain(ours);
             let left: HashSet<String> = self.new.iter().map(|n| n.id.clone()).collect();
-            self.arrows.retain(|n| ours(n) && n.id != LEGEND && ["from", "to"].iter().any(|e| n.fields[*e].as_str().is_some_and(|i| left.contains(i))));
+            self.arrows.retain(|n| ours(n) && n.fields.get("kind") != Some(&json!("legend")) && ["from", "to"].iter().any(|e| n.fields[*e].as_str().is_some_and(|i| left.contains(i))));
             work.again = self.new.iter().chain(&self.arrows).map(|n| n.id.clone()).collect();
         }
         let mut book = Book {
@@ -1355,9 +1567,14 @@ impl Reader {
                     continue;
                 }
             };
-            work.notes.extend(read.notes.iter().map(|n| (number, n.clone())));
             let mut notes = vec![];
-            if let Err(e) = self.one(&mut book, &read, &mut work, &mut notes) {
+            let made = self.one(&mut book, &read, &mut work, &mut notes);
+            // `[line]` behind the name of a table looked like a part of it, until that table was found.
+            if !std::mem::take(&mut self.understood) {
+                work.notes.extend(read.notes.iter().map(|n| (number, n.clone())));
+            }
+            work.problems.extend(self.wrong_places.drain(..).map(|e| (number, e)));
+            if let Err(e) = made {
                 work.problems.push((number, e));
             }
             work.notes.extend(notes.into_iter().map(|n| (number, n)));
@@ -1365,6 +1582,11 @@ impl Reader {
         // As `change` wants it.
         let mut add: Vec<Value> = vec![];
         let only_tables = self.only_tables(board, &work.again);
+        // A chart that has no rows yet is one all the same. A section with something in it is not.
+        let filled: HashSet<String> = self.new.iter().chain(&self.arrows).filter_map(|n| n.section.clone()).collect();
+        for n in self.new.iter_mut().filter(|n| n.fields.get("kind") == Some(&json!("section")) && n.fields.get("style").and_then(Value::as_str).and_then(Style::read).is_some_and(crate::chart::is_style)) {
+            if filled.contains(&n.id) { n.fields.shift_remove("style"); } else { n.fields.insert("kind".into(), json!("table")); }
+        }
         for n in &self.new {
             if only_tables.values().any(|s| *s == n.id) {
                 continue;
@@ -1388,6 +1610,16 @@ impl Reader {
                 if let Some((own, rows)) = words.split_once('\n').filter(|(own, _)| is_plain(own) && !own.is_empty() && n.section.as_ref().is_some_and(alone)) {
                     f.insert("text".into(), json!(format!("\n{rows}")));
                     work.notes.push((0, format!("the table \"{own}\" goes by the name of its part: one title is enough")));
+                }
+            }
+            // Whoever wrote only `[chart]` hears once what it became, and what else there is.
+            if f.get("style") == Some(&json!("chart")) {
+                let mut i = Item::new("t", Kind::Table);
+                (i.style, i.text) = (Style::Chart, f.get("text").and_then(Value::as_str).unwrap_or("").into());
+                let c = crate::chart::read(&i);
+                if c.rows.len() > 1 {
+                    let others: Vec<&str> = ["columns", "stacked", "bars", "line", "share", "ring", "waterfall", "dots", "number"].into_iter().filter(|k| *k != c.kind.word()).collect();
+                    work.notes.push((0, format!("{} is drawn as [{}]. Other words there: {}, goal 20. For more: {}", if c.name.is_empty() { "the chart".into() } else { quote(&c.name) }, c.kind.word(), others.join(", "), crate::echarts::names())));
                 }
             }
             f.insert("level".into(), json!(n.level));
@@ -1444,6 +1676,13 @@ impl Reader {
     fn as_row(&self, book: &Book, read: &Read) -> Option<Read> {
         let Line::Items(items, links) = &read.line else { return None };
         let [m] = &items[..] else { return None };
+        // `Visits: 4,200`, deeper than the name of a chart.
+        if let Some(n) = m.under.as_ref().filter(|n| links.is_empty() && m.details == Details::default() && crate::chart::number(n, false).is_some_and(|n| n.tail.trim().chars().count() < 4)) {
+            let (at, home) = self.open.iter().rev().find(|(i, _)| *i < read.indent)?;
+            let id = self.table.as_deref().unwrap_or(home.id());
+            let chart = self.style_of(book, id).is_some_and(crate::chart::is_style) && table::read(&self.text_of(book, id)).1.iter().all(|r| r.len() < 3);
+            return chart.then(|| Read { indent: read.indent.max(at + 1), line: Line::Row(vec![m.words.clone(), n.clone()]), notes: vec![] });
+        }
         if !links.is_empty() || m.exact || m.under.is_some() || m.details != Details::default() || !m.words.contains(" | ") {
             return None;
         }
@@ -1491,25 +1730,48 @@ impl Reader {
             }
             Line::Means(color, words) => {
                 // One line for each colour, in an item that is not on the board itself.
-                let old = self.text_of(book, LEGEND);
+                let there = self.arrows.iter().find(|n| n.fields.get("kind") == Some(&json!("legend"))).map(|n| n.id.clone());
+                let there = there.or_else(|| book.board?.legend().map(|l| l.id.clone()));
+                let old = there.as_deref().map_or(String::new(), |id| self.text_of(book, id));
                 let mut lines: Vec<String> = old.split('\n').filter(|l| !l.is_empty() && l.split_once(": ").is_none_or(|(c, _)| c != color)).map(str::to_string).collect();
                 if !words.is_empty() {
                     lines.push(format!("{color}: {words}"));
                 }
-                if book.all.contains_key(LEGEND) || book.board.is_some_and(|b| b.items.contains_key(LEGEND)) {
-                    self.put_text(book, LEGEND, lines.join("\n"));
+                if let Some(id) = there {
+                    self.put_text(book, &id, lines.join("\n"));
                 } else if !lines.is_empty() {
-                    let fields = Map::from_iter([("id".to_string(), json!(LEGEND)), ("kind".into(), json!("legend")), ("text".into(), json!(lines.join("\n")))]);
-                    self.arrows.push(New { id: LEGEND.into(), fields, place: vec![], section: None, level: None, outside: true });
-                    book.all.insert(LEGEND.into(), (Kind::Legend, None));
+                    // In a file from before, a box may have this id.
+                    let used = |id: &String| book.all.contains_key(id) || book.board.is_some_and(|b| b.items.contains_key(id));
+                    let id = (1..).map(|k| if k == 1 { LEGEND.to_string() } else { format!("{LEGEND}-{k}") }).find(|id| !used(id)).unwrap();
+                    let fields = Map::from_iter([("id".to_string(), json!(id)), ("kind".into(), json!("legend")), ("text".into(), json!(lines.join("\n")))]);
+                    self.arrows.push(New { id: id.clone(), fields, place: vec![], section: None, level: None, outside: true });
+                    book.all.insert(id, (Kind::Legend, None));
                 }
                 return Ok(());
             }
             _ => {}
         }
+        if let Line::With(json) = &read.line {
+            return self.lay_over(book, json);
+        }
+        // `Goal: 350` right after the rows of a chart.
+        if let (Line::Items(items, links), Some(id)) = (&read.line, self.table.clone()) {
+            let goal = items[0].under.as_deref().filter(|_| links.is_empty() && crate::chart::GOALS.contains(&norm(&items[0].words).as_str())).and_then(|u| crate::chart::number(u.split(' ').next()?, false).map(|_| u.split(' ').next().unwrap().to_string()));
+            if let Some(goal) = goal.filter(|_| self.style_of(book, &id).is_some_and(crate::chart::is_style) && book.all.get(&id).is_some_and(|a| a.0 == Kind::Table)) {
+                match self.new.iter_mut().find(|n| n.id == id) {
+                    Some(n) => { n.fields.insert("goal".into(), json!(goal)); }
+                    None => { book.edit(&id).insert("goal".into(), json!(goal)); }
+                }
+                return Ok(());
+            }
+        }
         let row = self.as_row(book, read);
         let read = row.as_ref().unwrap_or(read);
         let under = self.under.take();
+        if let Line::Sides(sides) = &read.line {
+            self.sides(book, sides);
+            return Ok(());
+        }
         if let Line::Row(cells) = &read.line {
             // Under a plain name, deeper than it: that is what the table is called.
             if let Some((_, id)) = self.last.take().filter(|(indent, _)| *indent < read.indent) {
@@ -1585,6 +1847,13 @@ impl Reader {
             }
             Line::Items(mentions, links) => {
                 let alone = links.is_empty();
+                // `Two shops [line]` for a table that is there shows it another way.
+                let shown = as_chart(&mentions[0].words).filter(|_| alone && !mentions[0].exact).and_then(|(words, fields)| match self.find(book, &words, here, None, Reach::Here) {
+                    Found::One(id) if book.all[&id].0 == Kind::Table => Some([Mention { words, details: Details { fields, ..Default::default() }, ..Default::default() }]),
+                    _ => None,
+                });
+                self.understood = shown.is_some();
+                let mentions = shown.as_ref().map_or(&mentions[..], |m| &m[..]);
                 if !alone {
                     let mut ends = vec![];
                     for m in mentions {
@@ -1659,7 +1928,7 @@ impl Reader {
                     Ok(id) => vec![id],
                     Err(e) => {
                         // Perhaps a list.
-                        let each: Vec<Result<String, String>> = name.split(',').map(|n| self.known(book, &unquote(n), here)).collect();
+                        let each: Vec<Result<String, String>> = at_commas(name).into_iter().map(|n| self.known(book, &unquote(n), here)).collect();
                         if each.len() < 2 || each.iter().any(Result::is_err) {
                             let quoted = format!("remove {name}");
                             return Err(if e.contains("Did you mean") || e.contains("several") { e } else { format!("{e}. If these are the words of an item, write \"{quoted}\" in quotes") });
@@ -1682,7 +1951,7 @@ impl Reader {
                     self.drop(book, &id);
                 }
             }
-            Line::Title(_) | Line::Doing(_) | Line::Row(_) | Line::Means(..) | Line::Rule => {}
+            Line::Title(_) | Line::Doing(_) | Line::Row(_) | Line::Sides(_) | Line::With(_) | Line::Means(..) | Line::Rule => {}
         }
         Ok(())
     }
@@ -1830,6 +2099,13 @@ impl<'a> Names<'a> {
     }
 }
 
+/// The way to an item from the page itself, as `look` writes it.
+pub fn whole_way(board: &Board, id: &str) -> String {
+    let mut way: Vec<String> = [id].into_iter().chain(board.around(id)).filter_map(|i| board.get(i)).map(step).collect();
+    way.reverse();
+    way.join(" / ")
+}
+
 /// One name on a way, where " / " would be read as the next step.
 fn step(i: &Item) -> String {
     if called(i).contains(" / ") { in_quotes(called(i)) } else { quote(called(i)) }
@@ -1860,7 +2136,7 @@ fn at_row(row: &str) -> String {
     if row.is_empty() { String::new() } else { format!(" | {row}") }
 }
 
-/// The id of what the colours mean.
+/// The id of what the colours mean, if no box has it already. It is found by its kind.
 pub const LEGEND: &str = "legend";
 
 /// The name of an item: its words, with the way there if it is in a box, or its id where that is not enough.
@@ -1932,6 +2208,9 @@ fn details_of(i: &Item, by_sign: bool, twice: bool, places: bool, inside: Option
     let plain = if matches!(i.kind, Kind::Box | Kind::Note) { Style::Outline } else { Style::Fill };
     if i.style != plain && i.kind != Kind::Arrow {
         d.push(i.style.word().into());
+    }
+    if !i.goal.is_empty() && i.kind == Kind::Table {
+        d.push(format!("goal {}", i.goal));
     }
     match i.size {
         Size::S => d.push("small".into()),
@@ -2092,7 +2371,21 @@ impl<'a> Writer<'a> {
         for t in here.iter().filter(|i| i.kind == Kind::Table) {
             self.rule(&t.id, depth);
             let mut words = format!("{indent}{}{}:\n", quote(called(t)), details_of(t, false, self.names.twice(t) && !called(t).is_empty(), self.show.places, None));
-            t.text.split('\n').skip(1).for_each(|r| words.push_str(&format!("{indent}  | {r} |\n")));
+            for (k, r) in t.text.split('\n').skip(1).enumerate() {
+                let cells = table::cells(r);
+                let sides = table::sides(&cells);
+                if k > 0 || sides.iter().all(|s| *s == Side::Left) {
+                    words.push_str(&format!("{indent}  | {r} |\n"));
+                    continue;
+                }
+                // Where the words stand is written as everybody knows it.
+                let head: Vec<String> = cells.iter().map(|c| table::put(c, Side::Left)).collect();
+                let dashes: Vec<&str> = sides.iter().map(|s| s.dashes()).collect();
+                words.push_str(&format!("{indent}  | {} |\n{indent}  |{}|\n", table::line(&head), dashes.join("|")));
+            }
+            if !t.with.is_empty() {
+                words.push_str(&format!("{indent}  with {}\n", t.with));
+            }
             self.out.push_str(&words);
             self.introduced.insert(&t.id);
         }
@@ -2201,7 +2494,7 @@ pub fn written(board: &Board, show: &Show) -> (String, Option<String>) {
     // Arrows between sections or levels come last, when everything has a home.
     w.at = None;
     w.arrows(arrows, "");
-    if let Some(l) = board.get(LEGEND).filter(|_| show.only.is_none() && show.inside.is_none()) {
+    if let Some(l) = board.legend().filter(|_| show.only.is_none() && show.inside.is_none()) {
         l.text.split('\n').filter_map(|l| l.split_once(": ")).for_each(|(c, t)| w.out.push_str(&format!("[{c}] means {t}\n")));
     }
     (w.out, summary.flatten())

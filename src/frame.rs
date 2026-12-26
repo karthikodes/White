@@ -9,6 +9,7 @@ mod tests;
 pub use find::find;
 pub use serve::{command, left, look, offer, routes, rows, words};
 
+use crate::swap::{Put, put};
 use crate::chalk::{Line, norm, read_line};
 use crate::change::{distance, short, slug};
 use crate::hub::Hub;
@@ -610,13 +611,19 @@ pub fn from_board(board: &Board, title: &str, name: &str, form: Option<&Form>) -
     Ok(out.join("\n") + "\n")
 }
 
+fn there_is(path: &Path) -> String {
+    format!("There is a framework {} already. Give this one another name.", path.display())
+}
 /// Writes a new form and never over an old one.
 pub fn save(folder: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
     let key: Vec<String> = name.split_whitespace().take(6).map(slug).collect();
     let path = folder.join(format!("{}.md", key.join("-")));
     if path.exists() {
-        return Err(format!("There is a framework {} already. Give this one another name.", path.display()));
+        return Err(there_is(&path));
     }
-    std::fs::create_dir_all(folder).and_then(|()| crate::store::replace(&path, text)).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
-    Ok(path)
+    // Somebody else in this project may have written one by this name a moment ago.
+    match std::fs::create_dir_all(folder).and_then(|()| put(&path, None, text)).map_err(|e| format!("Cannot write {}: {e}", path.display()))? {
+        Put::Done { .. } => Ok(path),
+        _ => Err(there_is(&path)),
+    }
 }

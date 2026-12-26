@@ -204,8 +204,7 @@ export async function run(words: string[], lines: string[] = [], wait = 0, env =
   return { out, code };
 }
 
-/** The browser Playwright already keeps on this computer. Nothing is downloaded, and no personal profile is used. */
-/** The newest headless browser that Playwright keeps on this computer. */
+/** The newest headless browser that Playwright keeps on this computer. Nothing is downloaded, and no personal profile is used. */
 function headless(): string | undefined {
   const usual = { darwin: "Library/Caches", win32: "AppData/Local" }[process.platform as string] ?? ".cache";
   let at = process.env.PLAYWRIGHT_BROWSERS_PATH || join(homedir(), usual, "ms-playwright");
@@ -219,7 +218,8 @@ function headless(): string | undefined {
 export async function browser(args: string[] = []): Promise<Browser> {
   const path = process.env.CHROME ?? headless();
   if (!path || !existsSync(path)) throw new Error("No headless browser found. `npx playwright-core install --only-shell chromium` gets one, or set CHROME to one.");
-  const b = await chromium.launch({ executablePath: path, args });
+  // Letters as wide as they are. Else a browser on Linux rounds each to whole pixels, and words end somewhere else than in White's pictures.
+  const b = await chromium.launch({ executablePath: path, args: ["--font-render-hinting=none", ...args] });
   started.push(() => b.close());
   return b;
 }
@@ -290,8 +290,8 @@ export function pdf(pages: string[], [w, h] = [600, 800]): string {
   return `${out}xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer<</Size ${at.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
 }
 
-/** Whether the window of White on a Mac can be tried here, or why not. For `skip`. */
-export const noWindow = !(process.platform === "darwin" && /debug/.test(program)) && "only with a debug build on a Mac";
+/** Whether the window of White on a Mac can be tried here, or why not. For `skip`. WHITE_NO_WINDOW leaves these out where somebody is working. */
+export const noWindow = process.env.WHITE_NO_WINDOW ? "no windows wanted" : !(process.platform === "darwin" && /debug/.test(program)) && "only with a debug build on a Mac";
 /** Opens a window behind all others, does these things in it one after the other, and gives back what came of them. */
 export async function inWindow(env: NodeJS.ProcessEnv, lines: string[], file: string[] = []): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), "white-window-"));

@@ -38,7 +38,9 @@ pub enum Block {
     Points(Vec<Point>),
     /// Things with arrows between them: as sentences, which ones, and where they are on their level.
     Flow { chains: Vec<String>, ids: Vec<String>, area: Rect },
-    Table { name: String, rows: Vec<Vec<String>> },
+    Table { name: String, rows: Vec<Vec<String>>, sides: Vec<crate::table::Side> },
+    /// A table that is shown as a chart, with its rows for whoever cannot draw one.
+    Chart { item: Item, name: String, rows: Vec<Vec<String>> },
     Picture(Item),
 }
 pub struct Part {
@@ -338,8 +340,21 @@ fn flush(out: &mut Vec<Block>, points: &mut Vec<Point>) {
 }
 fn table(i: &Item) -> Block {
     let (name, mut rows) = crate::table::read(&i.text);
+    let sides = crate::table::sides(&rows[0]);
     rows.iter_mut().flatten().for_each(|c| *c = crate::table::tint(c).0.to_string());
-    Block::Table { name, rows }
+    if crate::chart::is(i) {
+        let c = crate::chart::read(i);
+        let first = usize::from(c.head);
+        for r in &c.rows {
+            // Sums that White works out, and names without their sign.
+            rows[r.at][0] = r.name.clone();
+            c.series.iter().zip(&r.said).filter(|(s, _)| rows[r.at][s.column].is_empty()).map(|(s, t)| (s.column, t.clone())).collect::<Vec<_>>().into_iter().for_each(|(k, t)| rows[r.at][k] = t);
+        }
+        if first == 0 {
+            rows.insert(0, vec![String::new(); rows[0].len()]);
+        }
+    }
+    if crate::chart::is(i) { Block::Chart { item: i.clone(), name, rows } } else { Block::Table { name, rows, sides } }
 }
 pub fn point(i: &Item) -> Point {
     let mut all = lines(i);
@@ -422,7 +437,7 @@ pub fn chains(board: &Board, items: &[&Item]) -> Vec<String> {
 /// list helps where one would have to look for it.
 pub fn open(parts: &[Part]) -> Vec<(Meaning, Vec<(String, Point)>)> {
     fn count(p: &Part) -> usize {
-        1 + p.blocks.iter().map(|b| match b { Block::Points(l) => l.len(), Block::Flow { .. } | Block::Table { .. } => 2, _ => 1 }).sum::<usize>() + p.parts.iter().map(count).sum::<usize>()
+        1 + p.blocks.iter().map(|b| match b { Block::Points(l) => l.len(), Block::Flow { .. } | Block::Table { .. } | Block::Chart { .. } => 2, _ => 1 }).sum::<usize>() + p.parts.iter().map(count).sum::<usize>()
     }
     if parts.iter().map(count).sum::<usize>() < 30 {
         return vec![];

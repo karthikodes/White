@@ -12,6 +12,9 @@ mod ask;
 mod bundle;
 mod cage;
 mod chalk;
+mod chart;
+#[cfg(test)]
+mod chart_tests;
 mod check;
 mod connect;
 mod change;
@@ -19,6 +22,9 @@ mod clean;
 mod desk;
 mod door;
 mod draw;
+mod echarts;
+#[cfg(test)]
+mod echarts_tests;
 mod files;
 mod frame;
 mod home;
@@ -39,6 +45,7 @@ mod page_tests;
 mod paint;
 mod paste;
 mod pdf;
+mod plot;
 mod rich;
 mod rescue;
 mod route;
@@ -47,11 +54,16 @@ mod setup;
 mod shell;
 mod start;
 mod store;
+mod swap;
+#[cfg(test)]
+mod swap_tests;
 mod styles;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod chalk_tests;
+#[cfg(test)]
+mod flow_tests;
 mod table;
 mod tools;
 mod unfold;
@@ -80,7 +92,7 @@ fn help() -> String {
 {NAME}, a whiteboard you and an AI agent use at the same time.
 
   {PROGRAM}                 open the board you had last, or a new one
-  {PROGRAM} <file>          open one board file, or start a new one there
+  {PROGRAM} <file>          open one board file, or start a new one there: plan.board.json. Plan alone opens one that is there
   {PROGRAM} <folder>        the boards about this folder. --here keeps them in the folder, for everybody who has it
   {PROGRAM} app [folder]    on a Mac: make {NAME}.app there, a small app for the Dock that is this same program
   {PROGRAM} stop            save and stop. It also stops by itself half an hour after the last tab is closed
@@ -94,7 +106,8 @@ For agents and scripts:
   {PROGRAM} look [file]     print the board in {LANGUAGE}
   {PROGRAM} export <file or folder> --to docx    a Word document. Also xlsx, pptx, md, mmd (Mermaid), pdf, png and svg.
                         A folder gives all boards of the project in one file. It is written beside the board, or with
-                        --out <file> where you say
+                        --out <file> where you say. --in <box> takes what is inside one box, --level 2 also opens what is in it,
+                        --look day, night or notebook is for png and svg
   {PROGRAM} map <folder>    print a picture of a codebase in 10 to 20 boxes. --deeper <part> opens one of them
   {PROGRAM} frameworks      standard forms to fill in: contract, decision, architecture and more. --help says how
 
@@ -110,7 +123,7 @@ For agents and scripts:
   --order               with look: how tidy it is, from 0 to 100, and what costs points
   --level <number>      with look: 2 also says what is inside each box, 3 goes deeper
   --framework <words>   with look: the standard form for what you want to make
-  --version, --help
+  --version, --help      also as {PROGRAM} help
 
 {PROGRAM} draw <<< 'Idea -> Try it -> Ship it'"
     )
@@ -133,6 +146,33 @@ enum Do {
     /// On a Mac: a window of its own, and the app that opens it.
     Window,
     App,
+}
+
+impl Do {
+    /// Its word, and the options it knows. Those that start White also know its port and its model for talking.
+    fn knows(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            Do::Open | Do::Window => ("", &["--app", "--no-open", "--here", "--port", "--voice-model"]),
+            Do::Mcp => ("mcp", &["--project", "--wait", "--plugin", "--ask", "--port", "--voice-model"]),
+            Do::Draw => ("draw", &["--project", "--page", "--new", "--as", "--port", "--voice-model"]),
+            Do::Look => ("look", &["--project", "--page", "--as", "--in", "--places", "--open", "--order", "--level", "--framework", "--port", "--voice-model"]),
+            Do::Export => ("export", &["--to", "--out", "--in", "--level", "--look", "--port", "--voice-model"]),
+            Do::Setup => ("setup", &["--look", "--ideas", "--with", "--connect", "--first", "--app", "--no-open", "--port", "--voice-model"]),
+            Do::Stop => ("stop", &["--anyway"]),
+            Do::Serve => ("serve", &["--port", "--voice-model"]),
+            Do::Connect => ("connect", &[]),
+            Do::App => ("app", &[]),
+        }
+    }
+    fn check(self, given: &[String]) -> Result<(), String> {
+        let (word, known) = self.knows();
+        let Some(wrong) = given.iter().find(|g| !known.contains(&g.as_str())) else { return Ok(()) };
+        let command = format!("{PROGRAM} {word}");
+        // Two are only for the programs that start this one.
+        let said: Vec<&str> = known.iter().copied().filter(|k| !["--plugin", "--ask"].contains(k)).collect();
+        let said = if said.is_empty() { "It takes no options".into() } else { format!("It knows {}", said.join(", ")) };
+        Err(format!("`{}` does not know {wrong}. {said}.", command.trim_end()))
+    }
 }
 
 struct Asked {
@@ -163,8 +203,11 @@ struct Asked {
 
 fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, String> {
     let mut asked = Asked { what: Do::Open, file: None, port: None, app: false, show: true, here: false, wait: None, project: None, called: None, look: vec![], setup: vec![], plugin: false, anyway: false, to: None, out: None, more: vec![] };
-    let mut words = vec![];
+    let (mut words, mut given) = (vec![], vec![]);
     while let Some(a) = args.next() {
+        if a.starts_with("--") {
+            given.push(a.clone());
+        }
         let mut next = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
         match a.as_str() {
             "--help" | "-h" => return Ok(None),
@@ -207,6 +250,7 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
         }
     }
     let what = match words.first().map(String::as_str) {
+        Some("help") => return Ok(None),
         Some("mcp") => Do::Mcp,
         Some("connect") => Do::Connect,
         Some("setup") => Do::Setup,
@@ -223,6 +267,7 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
         asked.what = what;
         words.remove(0);
     }
+    what.check(&given)?;
     match words.len() {
         0 => Ok(Some(asked)),
         1 => {
@@ -537,14 +582,35 @@ async fn run(asked: Asked) -> Result<(), String> {
             let kind = asked.to.or(named).ok_or("As what? Say --to docx, xlsx, pptx, md, mmd, pdf, png or svg.")?.to_lowercase();
             let r = door::reach(&home, asked.port, &asked.more).await?;
             let opened: Value = serde_json::from_str(&answer(door::ask(&r, "POST", "/open", Some(&json!({ "path": file.display().to_string() }))).await)?).map_err(|e| e.to_string())?;
-            let ask = json!({ "kind": kind, "all": file.is_dir(), "sharp": 4 });
             if !["pdf", "png", "svg"].contains(&kind.as_str()) && !office::KINDS.iter().any(|k| k.0 == kind) {
                 return Err(format!("There is no export to {kind}. There are docx, xlsx, pptx, md, mmd, pdf, png and svg."));
+            }
+            let mut ask = json!({ "kind": kind, "all": file.is_dir(), "sharp": 4 });
+            let inside = asked.look.iter().find(|l| l.0 == "in").map(|l| l.1.trim().to_string());
+            if let Some((_, look)) = asked.setup.iter().find(|a| a.0 == "look") {
+                if !["png", "svg"].contains(&kind.as_str()) {
+                    return Err("--look is for png and svg. Everything else is made for white paper.".into());
+                }
+                if !["day", "night", "notebook"].contains(&look.as_str()) {
+                    return Err(format!("--look can be day, night or notebook, not {look}."));
+                }
+                ask["look"] = json!(look);
+            }
+            if let Some(box_) = &inside {
+                if file.is_dir() {
+                    return Err("--in is for one board. Give its file and not a folder.".into());
+                }
+                ask["in"] = json!(box_);
+            }
+            if let Some((_, level)) = asked.look.iter().find(|l| l.0 == "level") {
+                ask["level"] = json!(if level == "all" { 99 } else { level.parse::<u64>().map_err(|_| "--level needs a number, or all")? });
             }
             let bytes = door::ask(&r, "POST", &format!("/export?page={}", opened["page"].as_str().unwrap_or("")), Some(&ask)).await.map_err(|e| answer(Err(e)).unwrap_err())?;
             let to = asked.out.unwrap_or_else(|| {
                 // Beside the board, where one looks for it, and never over something that is there already.
                 let stem = if file.is_dir() { file.file_name().and_then(|n| n.to_str()).unwrap_or("project").to_string() } else { store::stem(&file) };
+                // What is inside a box is called after it.
+                let stem = inside.as_deref().map_or(stem.clone(), |i| format!("{stem}, {}", home::safe_name(&i.replace('"', ""))));
                 let folder = if file.is_dir() { file.as_path() } else { file.parent().unwrap_or(Path::new("")) };
                 (1..).map(|k| folder.join(if k == 1 { format!("{stem}.{kind}") } else { format!("{stem} {k}.{kind}") })).find(|p| !p.exists()).unwrap()
             });
@@ -557,6 +623,12 @@ async fn run(asked: Asked) -> Result<(), String> {
             door::pour(&r, &format!("/lines?{}", &words()[1..])).await
         }
         Do::Open => {
+            // `exprot` is a slip and no new board. One has a whole name or a place.
+            if let (Some(word), Some(f)) = (asked.file.as_deref().and_then(Path::to_str), file.as_deref()) {
+                if !f.exists() && !word.contains(['/', '\\', '.']) {
+                    return Err(format!("There is no command and no board \"{word}\" here. A new board begins with `{PROGRAM} {word}.board.json`.\n\n{}", help()));
+                }
+            }
             // A browser that somebody chose on purpose comes first, as before.
             if asked.app && asked.show && cfg!(target_os = "macos") && !std::env::var_os("BROWSER").is_some_and(|b| Path::new(&b).exists()) {
                 return window_beside();

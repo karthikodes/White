@@ -111,6 +111,7 @@ pub fn router(house: Arc<House>) -> Router {
         .route("/lines", get(lines))
         .route("/look", get(look))
         .route("/chalk", post(chalk))
+        .route("/chart", post(chart).layer(DefaultBodyLimit::max(1 << 20)))
         .route("/files", post(keep_file).layer(DefaultBodyLimit::max(crate::files::LARGEST)))
         .route("/files/open", post(open_file))
         .route("/files/from", post(files_from))
@@ -454,6 +455,23 @@ async fn files_from(State(house): State<Arc<House>>, Page(hub): Page, headers: H
     done.await.unwrap_or_else(|_| Err("The files could not be brought along.".into())).map_or_else(refused, |()| StatusCode::OK.into_response())
 }
 
+/// A chart that ECharts draws, as a picture without letters that need a font. It is made of what the page sends and of nothing
+/// on the board, so the page can ask for what it shows while it is still being changed.
+async fn chart(axum::Json(ask): axum::Json<Value>) -> Response {
+    let made = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let mut i = crate::model::Item::new("chart", crate::model::Kind::Table);
+        for k in ["text", "style", "with", "goal", "w", "h", "size", "font", "color"] {
+            i.set(k, &ask[k])?;
+        }
+        (i.w, i.h) = (i.w.clamp(24.0, 8000.0), i.h.clamp(24.0, 8000.0));
+        crate::draw::outlined(&i, crate::paint::paint(ask["look"].as_str().unwrap_or("day")))
+    }).await.unwrap_or_else(|_| Err("White could not draw it".into()));
+    match made {
+        Ok(svg) => ([(header::CONTENT_TYPE, "image/svg+xml")], svg).into_response(),
+        Err(why) => (StatusCode::UNPROCESSABLE_ENTITY, why).into_response(),
+    }
+}
+
 /// The board, or some items of it, as lines.
 async fn chalk(Page(hub): Page, axum::Json(ask): axum::Json<Value>) -> String {
     let mut only: Option<std::collections::HashSet<String>> = ask["ids"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect());
@@ -669,7 +687,30 @@ async fn document(house: Arc<House>, hub: Arc<Hub>, ask: Value) -> Response {
 
 /// What the Export window asks for: `kind` png, pdf or svg, or one of the documents (docx, xlsx, pptx, md, mmd), `ids` for some items only, `all` for every page of the project,
 /// `inside`, `level` and `open` for the level somebody is on and the boxes that are open for them, `sharp` for how many points one of ours becomes, `most` for a small preview, `ground` false for nothing behind it.
-async fn export(State(house): State<Arc<House>>, Page(hub): Page, axum::Json(ask): axum::Json<Value>) -> Response {
+/// `in` is the same as `inside`, in words, for the command line.
+async fn export(State(house): State<Arc<House>>, Page(hub): Page, axum::Json(mut ask): axum::Json<Value>) -> Response {
+    if let Some(words) = ask["in"].as_str() {
+        let board = hub.state().board.clone();
+        match crate::change::find_on(&board, words) {
+            Ok(id) if board.items.values().any(|i| i.inside.as_deref() == Some(&id)) => ask["inside"] = json!(id),
+            // A section lies on the page itself, so it is its things that are taken.
+            Ok(id) if board.items[&id].kind == crate::model::Kind::Section => {
+                let home = board.items[&id].inside.clone();
+                let mut ids: std::collections::HashSet<String> = board.contents(&id).into_iter().map(|i| i.to_string()).collect();
+                ids.extend(ids.clone().iter().flat_map(|i| board.deep(i)));
+                ids.insert(id);
+                let joins = |a: &crate::model::Item| [&a.from, &a.to].into_iter().all(|e| e.as_ref().is_some_and(|e| ids.contains(e)));
+                let arrows: Vec<String> = board.arrows().filter(|a| joins(a)).map(|a| a.id.clone()).collect();
+                ids.extend(arrows);
+                ask["ids"] = json!(ids);
+                if let Some(home) = home {
+                    ask["inside"] = json!(home);
+                }
+            }
+            Ok(id) => return refused(format!("\"{}\" has nothing inside.", crate::office::called(&board.items[&id]))),
+            Err(e) => return refused(e),
+        }
+    }
     if crate::office::KINDS.iter().any(|k| ask["kind"] == k.0) {
         return document(house, hub, ask).await;
     }
@@ -743,8 +784,13 @@ async fn lines(State(house): State<Arc<House>>, Query(q): Asked, headers: Header
         let _busy = house.busy();
         if let Ok(stream) = hyper::upgrade::on(request).await {
             let (read, write) = tokio::io::split(hyper_util::rt::TokioIo::new(stream));
-            let place = if q.contains_key("file") { String::new() } else { format!(" {}", tools::place(&house, &hub)) };
-            serve_lines(hub, who.clone(), read, write, &place).await;
+            // Asked for at the end: a title in the lines changes the name.
+            let before = q.contains_key("page").then(|| hub.state().title.clone());
+            let place = |hub: &Hub| {
+                let new = tools::new_name(hub, before.as_deref()).map(|l| format!("\n{l}")).unwrap_or_default();
+                if q.contains_key("file") { new } else { format!(" {}{new}", tools::place(&house, hub)) }
+            };
+            serve_lines(hub, who.clone(), read, write, place).await;
         }
         house.agent_gone(&who.key);
     });
@@ -757,7 +803,7 @@ async fn lines(State(house): State<Arc<House>>, Query(q): Asked, headers: Header
 }
 
 /// Draws lines as they come in, all as one step, and says what came of them.
-pub async fn serve_lines<R, W>(hub: Arc<Hub>, who: Who, mut read: R, mut write: W, place: &str)
+pub async fn serve_lines<R, W>(hub: Arc<Hub>, who: Who, mut read: R, mut write: W, place: impl Fn(&Hub) -> String)
 where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
@@ -767,6 +813,7 @@ where
     let mut reader = Reader::on(&hub);
     let (mut rest, mut chunk) = (vec![], vec![0u8; 64 * 1024]);
     let mut all = Drawn::default();
+    let before = hub.state().board.clone();
     loop {
         let got = read.read(&mut chunk).await.unwrap_or(0);
         rest.extend_from_slice(&chunk[..got]);
@@ -790,6 +837,14 @@ where
             break;
         }
     }
+    let open = reader.end().and_then(|(n, l)| Some(format!("Line {n}: {}", l.err()?)));
+    let mut missing = tokio::task::block_in_place(|| tools::undrawn(&hub, &all));
+    // The same look at what this made worse as an agent with tools gets.
+    if all.step != 0 {
+        let after = hub.state().board.clone();
+        missing.extend(tokio::task::block_in_place(|| crate::check::worse(&before, &after, false)));
+    }
+    let _ = write.write_all(open.iter().chain(&missing).map(|l| format!("{l}\n")).collect::<String>().as_bytes()).await;
     // Whoever reads the file next finds it there.
     let form = tokio::task::block_in_place(|| {
         let form = crate::frame::left(&hub, &who).map(|l| format!("{l}\n")).unwrap_or_default();
@@ -797,6 +852,6 @@ where
         form
     });
     let trouble = hub.not_saved().map(|l| format!("{l}\n")).unwrap_or_default();
-    let _ = write.write_all(format!("{trouble}{}{place}\n{form}", tools::summary(&all)).as_bytes()).await;
+    let _ = write.write_all(format!("{trouble}{}{}\n{form}", tools::summary(&all), place(&hub)).as_bytes()).await;
     let _ = write.shutdown().await;
 }

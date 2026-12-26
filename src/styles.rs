@@ -3,7 +3,8 @@
 //! else can do nothing but look bad. An item gets the fields and not the name: a board shows right without the file.
 
 use crate::chalk;
-use crate::home::{files_in, safe_name, shared_folder, write_private};
+use crate::home::{files_in, safe_name, shared_folder};
+use crate::swap::{Put, put};
 use crate::house::House;
 use crate::hub::Hub;
 use crate::model::{Board, Fields, Item, Kind, Rect};
@@ -183,9 +184,19 @@ fn keep(folder: &Path, there: &Styles, new: &Saved, replace: bool) -> Result<Pat
     }
     // Two names can come to the same file name, such as "a&b" and "a b" on some systems.
     let free = || (1..).map(|k| folder.join(if k == 1 { format!("{}.json", safe_name(&new.name)) } else { format!("{} {k}.json", safe_name(&new.name)) })).find(|p| !crate::home::is_taken(p)).unwrap();
-    let file = old.map_or_else(free, |o| o.file.clone());
-    std::fs::create_dir_all(folder).and_then(|()| write_private(&file, &text(new))).map_err(|e| format!("The style could not be saved: {e}"))?;
-    Ok(file)
+    std::fs::create_dir_all(folder).map_err(|e| format!("The style could not be saved: {e}"))?;
+    for _ in 0..5 {
+        let file = old.map_or_else(free, |o| o.file.clone());
+        let known = old.and_then(|_| std::fs::read_to_string(&file).ok());
+        match put(&file, known.as_deref(), &text(new)).map_err(|e| format!("The style could not be saved: {e}"))? {
+            Put::Done { .. } => return Ok(file),
+            // Somebody has changed this very one a moment ago, so the person looks again before it is replaced.
+            Put::Other { .. } if old.is_some() => return Err(No::Taken(format!("Somebody has just changed the style \"{}\".", new.name))),
+            // Or has taken the name of the file. There are others.
+            _ => {}
+        }
+    }
+    Err(No::Wrong("The style could not be saved: its folder changes all the time.".into()))
 }
 
 fn remove(there: &Styles, name: &str) -> Result<Saved, String> {

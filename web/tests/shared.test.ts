@@ -11,6 +11,7 @@ import { routes } from "../src/route.ts";
 interface Case {
   items: Fields[];
   routes: Record<string, [number, number][]>;
+  pauses: Record<string, [number, number, number][]>;
   heights: Record<string, number>;
   open: string[];
 }
@@ -37,6 +38,7 @@ test("arrows take the same way, and carry their words at the same place, in the 
     for (const [id, points] of Object.entries(c.routes)) {
       const r = found.get(id)!;
       assert.deepEqual([...r.points, r.label].map((p) => [n(p[0]), n(p[1])]), points, `case ${k}, arrow ${id}`);
+      assert.deepEqual(r.pauses.map((p) => p.map(n)), c.pauses[id] ?? [], `case ${k}, pauses of arrow ${id}`);
       count++;
     }
   }

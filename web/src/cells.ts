@@ -1,9 +1,11 @@
 // Working in a table: which cell somebody is in, and rows and columns that come, go and get a colour.
 import { blank, heightFor, type Item } from "./look.ts";
+import { isChart } from "./chart.ts";
 import { startEditing } from "./edit.ts";
+import { refit } from "./plot.ts";
 import { freeRoom } from "./more.ts";
 import { arrive } from "./motion.ts";
-import { at, cells, grid, key, line, read, text, tint, tinted, usual } from "./table.ts";
+import { at, cells, grid, key, line, read, reworded, side, text, tint, tinted, usual } from "./table.ts";
 import { all, commit, items, newId, select, toWorld, type Op } from "./state.ts";
 
 export function enter(id: string, row: number, column: number): void {
@@ -21,7 +23,7 @@ export function withWords(i: Item, words: string): string {
   if (at.row < 0) return text(words.replaceAll("\n", " "), rows);
   const old = rows[at.row]?.[at.column];
   if (old === undefined) return i.text;
-  rows[at.row]![at.column] = tint(old)[1] ? tinted(words, tint(old)[1]) : words;
+  rows[at.row]![at.column] = tint(old)[1] || side(old) ? reworded(old, words) : words;
   return text(name, rows);
 }
 /** Arrows at a row go by its first cell, so they follow when those words change. */
@@ -38,6 +40,11 @@ export function renamed(id: string, was: string, now: string): Op[] {
 }
 
 function put(i: Item, rows: string[][], cols = i.cols, w = i.w, gesture?: string): void {
+  if (isChart(i)) {
+    // A chart has a size of its own.
+    const next = { ...i, text: text(read(i.text).name, rows) };
+    return commit([{ set: i.id, to: { text: next.text, ...refit(i, next) } }], gesture);
+  }
   const next = { ...i, text: text(read(i.text).name, rows), cols, w };
   commit([{ set: i.id, to: { text: next.text, cols, w, h: heightFor(next) } }], gesture);
 }

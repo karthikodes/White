@@ -215,6 +215,7 @@ mod tests {
 
     /// Ten boards of `bench/order`, sorted by eye before there was a number, the tidiest first. With the level they are shown at.
     /// The second level of `delivery` stood in seventh place until rows of open boxes went on below. It was looked at again then.
+    /// So was `bakery` when arrows began to go round boxes: it is still the last but one, but no longer a tangle.
     const BY_EYE: [(&str, usize); 11] = [
         ("swot", 1), ("shop-by-hand", 1), ("delivery", 2), ("delivery", 1), ("shop-sonnet", 1), ("notes", 1), ("decision", 1), ("lending", 1), ("parcel", 1), ("bakery", 1), ("scattered", 1),
     ];
@@ -233,7 +234,7 @@ mod tests {
         let apart: f64 = (0..points.len()).map(|k| (rank(k) - k as f64).powi(2)).sum();
         let alike = 1.0 - 6.0 * apart / (n * (n * n - 1.0));
         assert!(alike > 0.92, "{alike:.2}: {points:.0?}");
-        assert!(points[0] > 90.0 && points[9] < 50.0 && points[10] < 25.0, "{points:.0?}");
+        assert!(points[0] > 90.0 && points[9] < 65.0 && points[10] < 25.0, "{points:.0?}");
     }
 
     #[test]

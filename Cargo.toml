@@ -1,6 +1,6 @@
 [package]
 name = "white"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.92"
 description = "A whiteboard a person and an AI agent use at the same time"
@@ -20,6 +20,8 @@ ignore = "0.4"
 miniz_oxide = "0.9"
 png = "0.18"
 resvg = "0.51"
+# A small JavaScript engine for the charts that Apache ECharts draws. Nothing else runs in it.
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -39,6 +41,10 @@ codegen-units = 1
 [profile.dev.package."*"]
 opt-level = 2
 
+# For renaming that takes nobody's place. It is in the program anyway, for tokio.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
 muda = "0.22.3"
@@ -52,3 +58,7 @@ wry = "0.58.2"
 # What reads PDFs is built small. A page takes 28 ms that way instead of 17, and nobody sees that.
 [profile.release.package.hayro]
 opt-level = "z"
+
+# The engine only draws charts, and each is drawn once.
+[profile.release.package.rquickjs-sys]
+opt-level = "s"

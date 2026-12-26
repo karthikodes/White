@@ -1,7 +1,10 @@
 // Tables. Their words are one text: the name in the first line, then a line for each row with ` | ` between the cells.
-// `{green}` at the end of a header colours its column, at the end of a first cell its row, elsewhere only its words. A cell
+// `{green}` at the end of a header colours its column, at the end of a first cell its row, elsewhere only its words.
+// `{right}` or `{center}` before that says where the words stand, in the head for the whole column. A cell
 // that begins with `! ` hurts. With the style `bars` the second column is drawn as boxes as long as their numbers. Mirrors src/table.rs.
 import { COLORS, LINE, LOOK, blank, fontSize, up, type Item, type Rect, type Role } from "./look.ts";
+import { isChart } from "./chart.ts";
+import { rowBand } from "./plot.ts";
 import { height, inline, leadOf, natural, rows as layout, type Row } from "./rich.ts";
 
 export const PAD: [number, number] = [14, 8.39];
@@ -13,6 +16,24 @@ export const at = { id: "", row: 0, column: 0 };
 /** The cells of one line. `\|` is a stroke that does not end a cell. */
 export const cells = (line: string) => line.replace(/\\\|/g, "\u0001").split("|").map((c) => c.replace(/\u0001/g, "|").trim().replaceAll("<br>", "\n"));
 export const line = (cells: string[]) => cells.map((c) => c.trim().replaceAll("|", "\\|").replaceAll("\n", "<br>")).join(" | ");
+/** Cells separated by commas, semicolons or tabs, with quotes around those that hold one. */
+export function cellsOf(words: string): string[][] {
+  const head = words.split("\n", 1)[0]!, by = ["\t", ";", ","].map((c) => [c, head.split(c).length] as const).sort((a, b) => b[1] - a[1])[0]![0];
+  const rows: string[][] = [[""]];
+  let quoted = false;
+  for (let k = 0; k < words.length; k++) {
+    const c = words[k]!, row = rows.at(-1)!;
+    if (quoted) {
+      if (c === '"' && words[k + 1] === '"') row[row.length - 1] += words[++k];
+      else if (c === '"') quoted = false;
+      else row[row.length - 1] += c;
+    } else if (c === '"' && !row.at(-1)) quoted = true;
+    else if (c === by) row.push("");
+    else if (c === "\n") rows.push([""]);
+    else if (c !== "\r") row[row.length - 1] += c;
+  }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
 /** The name, and the rows, all with the same number of cells. */
 export function read(text: string): { name: string; rows: string[][] } {
   const [name, ...rest] = text.split("\n"), rows = rest.map(cells), wide = Math.max(1, ...rows.map((r) => r.length));
@@ -24,13 +45,26 @@ const color = (word: string) => {
   const w = word.trim().toLowerCase(), known = (LOOK.aliases as Record<string, string>)[w] ?? w;
   return w === "aim" || COLORS.includes(known) || /^#[0-9a-f]{6}$/.test(known) ? known : null;
 };
-/** The words of a cell, and the colour in braces after them, or `hurts`. */
+export type Side = "left" | "center" | "right";
+const SIDE = /\s*\{(right|center)\}\s*$/;
+/** Where the words of this cell stand, if it says so. */
+export const side = (cell: string): Side | null => (coloured(cell)[0].match(SIDE)?.[1] as Side | undefined) ?? null;
+/** The words of a cell, and the colour in braces after them, or `hurts`. Where they stand is left out. */
 export function tint(cell: string): [string, string | null] {
+  const [words, color] = coloured(cell);
+  return [words.replace(SIDE, ""), color];
+}
+function coloured(cell: string): [string, string | null] {
   if (cell.startsWith("! ")) return [cell.slice(2), "hurts"];
   const m = cell.match(/^([^]*)\{([^{]*)\}$/), c = m && color(m[2]!);
   return c ? [m![1]!.trimEnd(), c] : [cell, null];
 }
-export const tinted = (cell: string, c: string | null) => (c === "hurts" ? `! ${tint(cell)[0]}` : c ? `${tint(cell)[0]} {${c}}` : tint(cell)[0]);
+export function tinted(cell: string, c: string | null): string {
+  const s = side(cell), words = `${tint(cell)[0]}${s ? ` {${s}}` : ""}`;
+  return c === "hurts" ? `! ${words}` : c ? `${words} {${c}}` : words;
+}
+/** New words in a cell. Its colour and where they stand stay. */
+export const reworded = (old: string, words: string) => tinted(side(old) && !side(words) ? `${tint(words)[0]} {${side(old)}}` : words, tint(old)[1]);
 /** What a row goes by: the words of its first cell. */
 export function key(cell: string): string {
   const bare = tint(cell)[0].split("\n").map((t) => inline(t.trimStart().slice(leadOf(t.trimStart())?.[1] ?? 0)).map((l) => l[0]).join(""));
@@ -51,6 +85,7 @@ export interface Grid {
   ys: number[];
   cells: Row[][][];
   tints: (string | null)[][];
+  sides: Side[][];
   keys: string[];
 }
 /** A cell as an item, so its words are laid out like all others. */
@@ -84,6 +119,7 @@ export function grid(i: Item): Grid {
   });
   const g: Grid = {
     name: title, xs, ys, cells: laid, keys: rows.map((r) => key(r[0]!)),
+    sides: rows.map((r) => r.map((c, k) => side(c) ?? side(rows[0]![k]!) ?? "left")),
     tints: rows.map((r, n) => columns.map((c) => (n > 0 || bars ? tint(r[0]!)[1] : null) ?? c)),
   };
   made.set(i, { key: now, grid: g });
@@ -106,6 +142,7 @@ export function widened(i: Item): { cols: number[]; w: number } | null {
 /** The part of a table an arrow to one of its rows ends at. */
 export function rowRect(i: Item, name: string): Rect | null {
   if (i.kind !== "table" || !name) return null;
+  if (isChart(i)) return rowBand(i, key(name));
   const g = grid(i), n = g.keys.indexOf(key(name));
   return n < 0 ? null : { x: i.x, y: i.y + g.ys[n]!, w: i.w, h: g.ys[n + 1]! - g.ys[n]! };
 }

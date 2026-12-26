@@ -318,3 +318,22 @@ fn the_page_and_the_program_agree_on_insides() {
         std::fs::write(path, text).unwrap();
     }
 }
+
+/// From a report: a box stands open, a section is at the top of what is in it, and the two names were drawn over each other.
+#[test]
+fn no_name_lies_on_another_name_or_on_a_box() {
+    let inside = |name: &str, lines: &str, tab: &str| format!("inside {name}:\n{}\n", lines.lines().map(|l| format!("{tab}{l}")).collect::<Vec<_>>().join("\n"));
+    let mut all = vec![inside("Oven", "Heat first:\n  Fire -> Stone\nStone -> Door", "  ")];
+    all.extend((0..40).map(|n| inside(&format!("Kitchen {n}"), &crate::flow_tests::flow(n), "  ") + &format!("Before -> Kitchen {n} -> After")));
+    for (n, lines) in all.iter().enumerate() {
+        let b = crate::chalk_tests::board(&format!("names-{n}"), lines);
+        let v = unfold(&b, &b.tree(), None, 2, &Default::default()).board;
+        let names: Vec<(&str, Rect)> = v.solids().filter(|i| i.kind == Kind::Section && !i.text.is_empty()).map(|i| (i.text.as_str(), if v.walls.contains(&i.id) { crate::look::wall_name(i) } else { crate::look::title(i) })).collect();
+        assert!(names.len() > 1 || n % 5 == 1, "{lines}");
+        for (k, (a, r)) in names.iter().enumerate() {
+            let other = names[k + 1..].iter().find(|o| o.1.touches(r)).map(|o| o.0);
+            let on = v.solids().find(|i| i.kind != Kind::Section && i.rect().touches(r)).map(|i| i.text.as_str());
+            assert_eq!((other, on), (None, None), "{a} in {lines}");
+        }
+    }
+}

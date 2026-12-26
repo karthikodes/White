@@ -19,7 +19,8 @@ fn describe(b: &Board, i: &Item) -> String {
     }
     if i.kind == Kind::Table {
         let rows: Vec<String> = i.text.split('\n').skip(1).take(30).map(|r| format!("| {r} |")).collect();
-        return format!("the table \"{}\": {}", chalk::called(i), rows.join(" "));
+        let kind = if crate::chart::is_style(i.style) { format!(" [{}]", i.style.word()) } else { String::new() };
+        return format!("the table \"{}\"{kind}: {}", chalk::called(i), rows.join(" "));
     }
     if i.kind != Kind::Arrow {
         return chalk::say(i, false, false, None);
@@ -229,10 +230,18 @@ impl Net {
         if has("from") || has("to") || has("start") || has("end") {
             did.push(format!("connected it as {}", describe(&s.board, i)));
         }
+        if has("with") {
+            did.push(if i.with.is_empty() { "took away what was laid over the chart".into() } else { format!("tuned the chart with {}", short(&i.with, 200)) });
+        }
+        if has("goal") {
+            did.push(if i.goal.is_empty() { "took the goal away".into() } else { format!("set the goal to {}", i.goal) });
+        }
         for (field, word) in
             [("kind", i.kind.word()), ("shape", i.shape.word()), ("color", &i.color), ("style", i.style.word()), ("size", i.size.word())]
         {
-            if has(field) {
+            if has(field) && field == "style" && i.kind == Kind::Table {
+                did.push(if crate::chart::is_style(i.style) { format!("shows it as [{word}]") } else { "shows it as a table".into() });
+            } else if has(field) {
                 did.push(format!("set {field} to {word}"));
             }
         }

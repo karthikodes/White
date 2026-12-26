@@ -65,7 +65,9 @@ impl Setup {
 
 /// The answers as they are kept. `look` is `null` until somebody chooses one: a page may have a choice from before.
 fn read(home: &crate::home::Home) -> Value {
-    let kept = home.read(FILE);
+    tidy(&home.read(FILE))
+}
+fn tidy(kept: &Value) -> Value {
     let one = |k: &str, of: &[&str]| kept[k].as_str().filter(|w| of.contains(w)).map(str::to_string);
     json!({ "done": kept["done"] == true, "look": one("look", LOOKS), "ideas": one("ideas", IDEAS).unwrap_or(IDEAS[0].into()) })
 }
@@ -171,8 +173,7 @@ async fn give(State(house): State<Arc<House>>) -> Response {
 
 /// Keeps some of the answers. Says in one line each what is so now.
 pub fn answer(house: &House, new: &Value) -> Result<Vec<String>, String> {
-    let mut kept = read(&house.home);
-    let mut said = vec![];
+    let (mut change, mut said) = (serde_json::Map::new(), vec![]);
     let word = |k: &str, of: &[&str]| match &new[k] {
         Value::Null => Ok(None),
         v => v.as_str().filter(|w| of.contains(w)).map(|w| Some(w.to_string())).ok_or(format!("{k} can be {}, not {v}.", of.join(", "))),
@@ -194,17 +195,23 @@ pub fn answer(house: &House, new: &Value) -> Result<Vec<String>, String> {
     }
     if let Some(l) = look {
         said.insert(0, match l.as_str() { "auto" => "The board looks as this computer does, light or dark.".into(), l => format!("The board has its {l} look.") });
-        kept["look"] = json!(l);
+        change.insert("look".into(), json!(l));
     }
     if let Some(i) = ideas {
         said.push(if i == "draw" { "An AI draws its ideas right away.".into() } else { "An AI suggests its ideas, and you keep or drop them.".into() });
-        kept["ideas"] = json!(i);
+        change.insert("ideas".into(), json!(i));
     }
     if let Some(d) = new["done"].as_bool() {
-        kept["done"] = json!(d);
+        change.insert("done".into(), json!(d));
     }
     house.home.make()?;
-    house.home.write(FILE, &kept).map_err(|e| format!("The answers could not be kept: {e}"))?;
+    // Only what was answered now: the welcome sends its answers one by one, and two can come at the same moment.
+    let kept = |v: &mut Value| {
+        let mut whole = tidy(v);
+        whole.as_object_mut().unwrap().extend(change);
+        *v = whole;
+    };
+    let kept = house.home.update(FILE, kept).map_err(|e| format!("The answers could not be kept: {e}"))?;
     house.setup.shared.learn(&kept);
     tell(house);
     Ok(said)
@@ -352,6 +359,23 @@ mod tests {
         // A file somebody has written in by hand.
         std::fs::write(d.join("data/setup.json"), r#"{"look":"pink","ideas":[],"done":"yes","more":1}"#).unwrap();
         assert_eq!(read(&h.home), json!({ "done": false, "look": null, "ideas": "suggest" }));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn answers_that_come_at_the_same_moment_are_all_kept() {
+        let (h, d) = house("at-once");
+        for _ in 0..60 {
+            let _ = std::fs::remove_file(d.join("data/setup.json"));
+            std::thread::scope(|s| {
+                for one in [json!({ "look": "night" }), json!({ "ideas": "draw" }), json!({ "done": true })] {
+                    let h = &h;
+                    s.spawn(move || answer(h, &one).unwrap());
+                }
+            });
+            assert_eq!(read(&h.home), json!({ "done": true, "look": "night", "ideas": "draw" }));
+        }
+        assert!(std::fs::read_dir(d.join("data")).unwrap().all(|f| !f.unwrap().file_name().to_string_lossy().contains(".tmp-")));
         std::fs::remove_dir_all(d).unwrap();
     }
 

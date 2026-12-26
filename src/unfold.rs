@@ -7,6 +7,7 @@
 //! one inside an opened box, goes on in a second line. The page does the same; `web/tests/inside-cases.json` keeps the two equal.
 
 use crate::inside::Tree;
+use crate::look::over;
 use crate::model::{Board, Item, Kind, Rect};
 use crate::page::{CLEAR, LINES, MANY, fits};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -91,6 +92,8 @@ struct Unfolding<'a> {
     chosen: &'a HashMap<String, bool>,
     /// New places, in the coordinates of each thing's own level.
     places: HashMap<Thing<'a>, Rect>,
+    /// All of what is in a box that is open, with the names of sections.
+    bounds: HashMap<Option<&'a str>, Rect>,
     open: HashSet<&'a str>,
 }
 
@@ -133,11 +136,17 @@ impl<'a> Unfolding<'a> {
                 let (sx, sy, w, h): (f64, f64, f64, f64) = shifts[t];
                 let r = Rect::new(r.x + dx + sx, r.y + dy + sy, w, h);
                 self.places.insert(*t, r);
+                // The name of a section stands above it, and needs room as well: the name of the box around it is right there.
+                let over = if t.1.is_none() { over(&self.board.items[t.0]) } else { 0.0 };
+                let r = Rect::new(r.x, r.y - over, r.w, r.h + over);
                 bounds = Some(bounds.map_or(r, |b| b.union(&r)));
                 if t.1.is_none() && groups.contains_key(&Some(t.0)) && section != Some(t.0) {
                     next.push((Some(t.0), dx + sx, dy + sy));
                 }
             }
+        }
+        if let Some(b) = bounds {
+            self.bounds.insert(box_, b);
         }
         bounds
     }
@@ -282,7 +291,7 @@ pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, ch
         levels.entry(i.inside.as_deref()).or_default().push(i);
     }
     let start = inside.and_then(|b| board.items.get_key_value(b)).map(|(k, _)| k.as_str());
-    let mut all = Unfolding { board, shape: ONE_LINE, breaks: (0, 0), levels, level, chosen, places: HashMap::new(), open: HashSet::new() };
+    let mut all = Unfolding { board, shape: ONE_LINE, breaks: (0, 0), levels, level, chosen, places: HashMap::new(), bounds: HashMap::new(), open: HashSet::new() };
     all.best(start);
 
     // From the outside in, each level gets its place in the box around it.
@@ -302,9 +311,7 @@ pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, ch
             }
             if all.open.contains(i.id.as_str()) {
                 out.kind = Kind::Section;
-                let things = all.levels[&Some(i.id.as_str())].iter();
-                let ends = things.clone().flat_map(|t| [0, 1].map(|n| Thing(&t.id, Some(n))));
-                let inner = Rect::around(things.clone().map(|t| Thing(&t.id, None)).chain(ends).filter_map(|t| all.places.get(&t))).unwrap();
+                let inner = all.bounds[&Some(i.id.as_str())];
                 next.push((Some(&i.id), out.x + (out.w - inner.w) / 2.0 - inner.x, out.y + BAND - inner.y));
                 view.open.insert(i.id.clone());
                 view.board.walls.insert(i.id.clone());
@@ -313,6 +320,10 @@ pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, ch
         }
     }
     arrows(board, tree, &mut view);
+    // What the colours mean is said once for the whole page, and holds inside a box as well.
+    if let Some(l) = board.get(crate::chalk::LEGEND) {
+        view.board.items.insert(l.id.clone(), l.clone());
+    }
     view.board.inner = board.counts(tree).into_iter().filter(|(id, _)| view.board.items.contains_key(id) && !view.open.contains(id)).collect();
     view
 }

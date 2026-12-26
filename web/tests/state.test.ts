@@ -1,8 +1,9 @@
 // How far things are, small icons, and the legend that makes itself.
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright-core";
-import { type AgentHands, type Running, browser, open, overHttp, pause, spot, start, stopAll } from "./kit.ts";
+import { type AgentHands, type Running, browser, newFile, open, overHttp, pause, rest, run, spot, start, stopAll } from "./kit.ts";
 
 let s: Running, b: Browser, p: Page, claude: AgentHands;
 const all = (): Promise<any[]> => p.evaluate(() => [...(window as any).whiteboard.items.values()].map((i: any) => ({ ...i })));
@@ -62,4 +63,32 @@ test("somebody says what a colour means, agents read it, and it is in the pictur
   await p.keyboard.press("Backspace");
   await p.waitForFunction(() => !document.querySelector<HTMLElement>("#empty")!.hidden);
   assert.deepEqual(await legend(), []);
+});
+
+test("a box called Legend is no legend, also on the page", async () => {
+  const file = newFile("old.board.json"), item = (id: string, text: string, x: number, more = {}) => ({ id, kind: "box", text, x, y: 0, w: 140, h: 60, ...more });
+  writeFileSync(file, JSON.stringify({ format: "board 1", title: "Old", items: [item("legend", "Legend\ngreen: old", 0), item("shop", "Shop", 300, { color: "green" })], chat: [] }));
+  const old = await start(file), q = await open(b, old.address);
+  const at = await spot(q, "shop");
+  await q.mouse.click(at.x, at.y);
+  await q.click('#bar [aria-label^="Colour"]');
+  await q.fill('[aria-label="What green means"]', "earns money");
+  await q.keyboard.press("Enter");
+  await q.waitForFunction(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.kind === "legend" && i.text === "green: earns money"));
+  assert.equal(await q.evaluate(() => (window as any).whiteboard.items.get("legend").text), "Legend\ngreen: old");
+  assert.match((await run(["look", file])).out, /^\[green\] means earns money$/m);
+});
+
+test("inside a box the legend is in its picture as well, and does not lie under the buttons", async () => {
+  const s = await start(), steps = ["Flour", "Dough", "Rest", "Bake", "Cool", "Slice", "Pack"];
+  await run(["draw", s.file], ["[green] means made fresh every day", "inside Kitchen:", ...steps.map((t, k) => `  ${t} [${k === 1 ? "green, " : ""}at 0,${k * 120}]`), `  ${steps.join(" -> ")}`], 0, s.env);
+  const p = await open(b, s.address, { w: 1200, h: 760, calm: true });
+  const id: string = await p.evaluate(() => { const w = (window as any).whiteboard, k = [...w.all.values()].find((i: any) => i.text === "Kitchen"); w.enter(k.id); return k.id; });
+  await rest(p);
+  const at = await p.evaluate(() => { const w = (window as any).whiteboard; return (w.legends()[0].at[1] - 12 - w.view.y) * w.view.zoom; });
+  const under = await p.evaluate(() => Math.max(...["#title", "#path", "#actions"].map((q) => document.querySelector(q)?.getBoundingClientRect().bottom ?? 0)));
+  assert.ok(under > 20 && at > under + 8, `the legend begins at ${at}, the buttons end at ${under}`);
+  assert.match(await (await s.ask(`/export.svg?inside=${id}`)).text(), /fresh/);
+  // And nothing changes where no colour has a meaning.
+  assert.doesNotMatch(await (await s.ask("/export.svg")).text(), /fresh/);
 });

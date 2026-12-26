@@ -7,7 +7,7 @@ description: Draw on a whiteboard that the user sees and changes at the same tim
 The tools `look`, `draw`, `arrange`, `say`, `wait`, `picture` and `map` belong to the server `white`. If they are missing, tell the user to run
 `white connect` in a terminal.
 
-**It helps** when things have connections or an order, when the user has to choose, or when you both have to see the same picture.
+**It helps** when things have connections or an order, when numbers are to be compared (`Sales [chart]:` and rows with strokes below it), when the user has to choose, or when you both have to see the same picture.
 **It does not** for one fact, a short list or code. Then just answer.
 
 1. **Look first.** `look` says what is there and what they selected or moved. Leave what they arranged.

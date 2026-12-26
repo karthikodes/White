@@ -678,3 +678,49 @@ body:has(#trial:not([hidden])) #dock { visibility: hidden; }
 .savestyle { width: 300px; }
 #pop .savestyle .yes { display: block; margin: 10px 6px 4px auto; height: 36px; padding: 0 18px; border-radius: 18px; background: var(--accent); color: var(--accent-text); font-weight: 500; }
 @media (hover: none) { .styles .drop { opacity: 1; } }
+
+/* Charts: all kinds as small pictures, the sheet with the numbers, and what a mark says */
+#pop:has(.kinds) { max-width: calc(100vw - 20px); }
+#pop .kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+#pop .kinds button { display: grid; justify-items: center; gap: 5px; padding: 10px 9px 7px; border-radius: 13px; font-size: 13.5px; font-weight: 500; }
+#pop .kinds button:hover, #pop .kinds button:focus-visible { background: var(--hover); }
+#pop .more-kinds { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 4px 2px; max-width: 380px; }
+#pop .more-kinds button { padding: 7px 11px; border-radius: 11px; font-size: 13.5px; font-weight: 500; }
+#pop .more-kinds button:hover, #pop .more-kinds button:focus-visible { background: var(--hover); }
+#pop .more-kinds [aria-pressed="true"] { background: var(--hover); box-shadow: inset 0 0 0 1.5px var(--line); }
+#pop .kinds [aria-pressed="true"] { background: var(--hover); box-shadow: inset 0 0 0 1.5px var(--line); }
+#numbers { position: fixed; z-index: 4; display: flex; flex-direction: column; max-width: min(460px, calc(100vw - 28px)); max-height: min(520px, calc(100dvh - 160px)); background: var(--panel); border: var(--rim) solid var(--edge); border-radius: var(--corner); box-shadow: var(--lift); animation: rise .14s ease-out; }
+#numbers .top { display: flex; align-items: center; gap: 8px; padding: 10px 10px 6px 16px; }
+#numbers .top input { flex: 1; min-width: 0; font: 500 18px/1.3 var(--title); }
+.drawn #numbers .top input { font-weight: 400; font-size: 24px; }
+#numbers input { border: 0; background: none; padding: 0; outline: none; min-width: 0; }
+#numbers input::placeholder { color: var(--soft); opacity: .75; }
+#numbers .round { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 50%; color: var(--soft); }
+#numbers .round:hover { background: var(--hover); color: var(--text); }
+#numbers .scroll { overflow: auto; overscroll-behavior: contain; padding: 0 12px 4px 4px; }
+#numbers .cells { display: grid; }
+#numbers .cells input { height: 32px; padding: 0 8px; border-bottom: 1px solid var(--faint); border-right: 1px solid var(--faint); text-align: right; font-size: 14.5px; text-overflow: ellipsis; }
+#numbers .cells .name { text-align: left; }
+#numbers .cells .head { color: var(--soft); font-size: 13.5px; }
+#numbers .cells .more { border-bottom-style: dashed; border-right-color: transparent; }
+#numbers .cells input:hover { background: var(--hover); }
+#numbers .cells input:focus { box-shadow: inset 0 0 0 2px var(--me); border-radius: 5px; background: none; }
+#numbers .cells input::selection { background: color-mix(in srgb, var(--me) 26%, transparent); }
+#numbers .line { display: grid; place-items: center; }
+#numbers .line i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+#numbers .line:hover i { transform: scale(1.4); }
+#numbers .line:disabled { visibility: hidden; }
+#numbers .foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 16px 11px; color: var(--soft); font-size: 13.5px; }
+#numbers .foot small { font-size: 12.5px; text-align: right; }
+#numbers .foot label { display: flex; align-items: center; gap: 8px; }
+#numbers .foot input { width: 112px; height: 28px; padding: 0 9px; border-radius: 8px; background: var(--hover); font-size: 14px; }
+#numbers .foot .wrong { box-shadow: inset 0 0 0 1.5px var(--hurts); }
+#numbers.low { max-width: none; max-height: none; right: 0; border-radius: var(--corner) var(--corner) 0 0; padding-bottom: env(safe-area-inset-bottom); }
+#numbers.low .scroll { flex: 1; }
+#numbers.low small { display: none; }
+#numbers.low .foot input { width: 200px; }
+.numbered #dock { visibility: hidden; }
+#numbers.low .cells input { height: 38px; font-size: 16px; }
+#numbers.low .foot input, #numbers.low .top input { font-size: 16px; }
+#tip { position: fixed; z-index: 3; display: flex; gap: 7px; align-items: baseline; padding: 5px 10px; border-radius: 9px; background: var(--panel); border: var(--rim) solid var(--edge); box-shadow: var(--lift); font-size: 13.5px; pointer-events: none; white-space: nowrap; max-width: calc(100vw - 16px); overflow: hidden; text-overflow: ellipsis; }
+#tip span { color: var(--soft); overflow: hidden; text-overflow: ellipsis; }

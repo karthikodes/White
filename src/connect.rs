@@ -4,6 +4,7 @@
 //! Whether White is there already stands in the settings of each program. They are only read. Asking the program itself
 //! takes half a second, and Claude Code would start White for it.
 
+use crate::swap::{Put, put};
 use crate::ask::{With, command, find};
 use crate::name::{NAME, PROGRAM};
 use serde_json::Value;
@@ -245,7 +246,13 @@ impl Program {
                     }
                 }
                 Step::Write { file, .. } => {
-                    let made = std::fs::create_dir_all(file.parent().unwrap_or(file)).and_then(|()| crate::store::replace(file, SKILL));
+                    let made = std::fs::create_dir_all(file.parent().unwrap_or(file)).and_then(|()| {
+                        let there = std::fs::read_to_string(file).ok();
+                        match put(file, there.as_deref(), SKILL)? {
+                            Put::Done { .. } => Ok(()),
+                            _ => Err(std::io::Error::other("somebody else is writing it")),
+                        }
+                    });
                     made.map_err(|e| Wrong { why: format!("{NAME} is a tool of {} now, but the page could not be written: {e}", self.name()), next: "again", run: String::new() })?;
                 }
             }

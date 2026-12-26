@@ -255,9 +255,13 @@ pub async fn pour(r: &Running, path: &str) -> Result<(), String> {
         }
     }
     if !head.starts_with(b"HTTP/1.1 101") {
-        let mut why = String::new();
-        let _ = tokio::time::timeout(Duration::from_millis(500), s.read_to_string(&mut why)).await;
-        return Err(if why.trim().is_empty() { "The board did not let me in".into() } else { why });
+        // As much as is promised and no more: the connection stays open after it.
+        let head = String::from_utf8_lossy(&head).to_lowercase();
+        let long = head.lines().find_map(|l| l.strip_prefix("content-length:")?.trim().parse::<usize>().ok()).unwrap_or(0).min(64 * 1024);
+        let mut why = vec![0; long];
+        let _ = tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut why)).await;
+        let why = String::from_utf8_lossy(&why).trim_matches(['\0', ' ', '\n']).to_string();
+        return Err(if why.is_empty() { "The board did not let me in, and gave no reason.".into() } else { why });
     }
     let (mut read, mut write) = s.into_split();
     tokio::spawn(async move {

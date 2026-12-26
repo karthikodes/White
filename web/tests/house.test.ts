@@ -1,7 +1,7 @@
 // One White for all boards: who gets in, what happens when others touch the files, and that nothing is ever lost.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -321,18 +321,24 @@ test("a file that is moved is followed, and one that is removed comes back only 
   await run(["draw", file], ["Here"]);
   const p = await open(b, s.address);
   await pause(400);
-  execFileSync("mv", [file, join(repo, ".white/renamed.board.json")]);
-  await p.waitForFunction(() => (window as any).whiteboard.app.file.endsWith("renamed.board.json"));
+  // Windows is not asked which file it is, so there a file with a new name is one that is gone.
+  const name = process.platform === "win32" ? "plan.board.json" : "renamed.board.json", there = join(repo, ".white", name);
+  // A copy that says the same is never taken for it.
+  const copy = join(repo, ".white/a copy.board.json"), before = readFileSync(file);
+  writeFileSync(copy, before);
+  if (there !== file) renameSync(file, there);
+  await p.waitForFunction((name) => (window as any).whiteboard.app.file.endsWith(name), name);
   await write(p, 300, 700, "Still here");
   await pause(400);
-  assert.deepEqual(readdirSync(join(repo, ".white")), ["renamed.board.json"]);
-  execFileSync("rm", [join(repo, ".white/renamed.board.json")]);
+  assert.deepEqual(readdirSync(join(repo, ".white")).filter((n) => !n.includes(".tmp-")), ["a copy.board.json", name]);
+  rmSync(there);
   await p.waitForFunction(() => /moved or removed/.test((window as any).whiteboard.app.trouble?.text ?? ""));
   await pause(1200);
-  assert.deepEqual(readdirSync(join(repo, ".white")), []);
+  assert.deepEqual(readdirSync(join(repo, ".white")).filter((n) => !n.includes(".tmp-")), ["a copy.board.json"]);
   await write(p, 300, 500, "Back again");
   await pause(500);
-  assert.equal(read(join(repo, ".white/renamed.board.json")).items.length, 3);
+  assert.equal(read(there).items.length, 3);
+  assert.ok(readFileSync(copy).equals(before));
 });
 
 test("a board from before pages opens, and looking at it changes no byte", async () => {
@@ -530,7 +536,7 @@ test("two agents work on two pages, and a person who looks elsewhere moves neith
   assert.match((await claude.call("draw", { lines: "# Plan\nAPI -> Orders" })).text, /\[page Plan, project white-repo-/);
   const typo = await codex.call("draw", { page: "Bakend", lines: "X" });
   assert.ok(typo.wrong);
-  assert.match(typo.text, /There is no page "Bakend"\. Pages here: Plan\. To make it, add new: true\./);
+  assert.match(typo.text, /There is no page "Bakend"\. Pages here: "Plan"\. To make it here, add new: true\./);
   assert.match((await codex.call("draw", { page: "Backend", new: true, lines: "Worker" })).text, /\[page Backend, /);
   // The person goes to another board altogether.
   await list(p);

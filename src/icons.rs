@@ -15,6 +15,10 @@ fn file() -> &'static File {
     static FILE: OnceLock<File> = OnceLock::new();
     FILE.get_or_init(|| serde_json::from_str(include_str!("../shared/icons.json")).expect("shared/icons.json"))
 }
+#[cfg(test)]
+pub fn names() -> impl Iterator<Item = &'static str> {
+    file().paths.keys().map(String::as_str)
+}
 /// Our name for an icon somebody calls by this or another word.
 pub fn find(word: &str) -> Option<&'static str> {
     let w = word.trim().to_lowercase();

@@ -138,9 +138,7 @@ pub async fn sure(house: &Arc<House>, program: &Path, folder: &Path, own: &Path,
         return Err(refuse(format!("it could not be seen which tools it has ({said}).")));
     }
     judge(&seen.tools, seen.tried.as_deref(), left.trim() == word).map_err(refuse)?;
-    let mut v = house.home.read(super::FILE);
-    v["codex"] = json!({ "stamp": stamp, "switches": switches });
-    let _ = house.home.write(super::FILE, &v);
+    let _ = house.home.update(super::FILE, |v| v["codex"] = json!({ "stamp": stamp, "switches": switches }));
     Ok(switches)
 }
 

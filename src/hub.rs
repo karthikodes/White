@@ -512,14 +512,21 @@ impl Hub {
         if self.trashed.load(Ordering::Relaxed) {
             return;
         }
+        self.take_late(&mut keeper);
         let mut cause = None;
-        for _ in 0..5 {
+        for round in 0..5 {
             let text = self.state().saved(&self.id).text();
             match keeper.save(&text) {
                 Ok(Saving::Same | Saving::Done) => break,
                 Ok(Saving::Outside(there)) => {
+                    let half = store::is_half(&there);
                     cause = self.take_in(&mut keeper, there);
                     if cause.is_some() {
+                        // Somebody may be in the middle of writing it.
+                        if half && round < 3 && !self.is_unsaved() {
+                            std::thread::sleep(Duration::from_millis(40));
+                            continue;
+                        }
                         break;
                     }
                 }
@@ -529,7 +536,30 @@ impl Hub {
                 }
             }
         }
+        self.follow_name(&keeper);
         self.came_of(&mut keeper, cause);
+    }
+    /// Somebody gave the file another name, and saving went there.
+    fn follow_name(&self, keeper: &Keeper) {
+        if keeper.path == self.file() {
+            return;
+        }
+        *self.place.write().unwrap_or_else(|e| e.into_inner()) = keeper.path.clone();
+        self.tell(None, json!({ "t": "place", "file": keeper.path.display().to_string() }));
+    }
+    /// What somebody wrote into the file that was replaced under his hands. It is on the board now, like any change from outside.
+    fn take_late(&self, keeper: &mut Keeper) {
+        for (before, late) in keeper.late() {
+            let (Ok(base), Ok(theirs)) = (store::read(&before), store::read(&late)) else { continue };
+            let mut s = self.state();
+            let merged = crate::merge::merge(&base, &s.saved(&self.id), &theirs);
+            if let Some(aside) = keeper.aside.as_ref().filter(|_| merged.clashes > 0) {
+                let _ = crate::home::keep_version(aside, &late, "outside");
+            }
+            if self.become_like(&mut s, merged.saved, &Who { key: "file".into(), name: "Another program".into(), agent: false }, None) {
+                self.dirty.notify_one();
+            }
+        }
     }
 
     /// What came of trying to save. If it did not work, everything is kept somewhere else, and everybody hears it.
@@ -598,7 +628,10 @@ impl Hub {
         if self.trashed.load(Ordering::Relaxed) {
             return;
         }
+        self.take_late(&mut keeper);
         match keeper.outside() {
+            // Somebody is in the middle of writing it. There is another look in a second.
+            Ok(Some(there)) if store::is_half(&there) && keeper.is_fresh() => {}
             Ok(Some(there)) => {
                 match self.take_in(&mut keeper, there) {
                     // What only this side had is written into it.
@@ -743,6 +776,39 @@ impl Hub {
                 self.came_of(&mut keeper, Some(cause));
             }
         }
+    }
+
+    /// White, or the whole computer, went down in the middle of saving this board. What still lies beside it can be somebody else's words
+    /// that were never looked at. They go to the earlier versions, and the next person who comes hears of it.
+    pub fn take_what_was_left(&self) {
+        let keeper = self.keeper.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(aside) = keeper.aside.clone() else { return };
+        let mut kept = false;
+        for file in crate::swap::left_beside(&keeper.path) {
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            // Half a board says nothing, and is not ours to throw away.
+            if text.trim().is_empty() || store::read(&text).is_err() {
+                continue;
+            }
+            let is_kept = || crate::home::versions(&aside).iter().any(|v| crate::home::version(&aside, v.at).as_ref() == Some(&text));
+            if keeper.known.as_ref() != Some(&text) && !is_kept() {
+                if crate::home::keep_version(&aside, &text, "outside").is_err() {
+                    continue;
+                }
+                kept = true;
+            }
+            let _ = std::fs::remove_file(file);
+        }
+        if kept {
+            let words = "White was stopped in the middle of saving this board. What still lay beside the file is under Earlier versions.";
+            crate::home::log(format_args!("{}: {words}", keeper.path.display()));
+            let mut s = self.state();
+            s.notice = Some(s.notice.take().map_or(words.into(), |n| format!("{n} {words}")));
+        }
+    }
+    /// Whether this is the file of this board under another name.
+    pub fn is_this(&self, file: &Path) -> bool {
+        self.keeper.lock().unwrap_or_else(|e| e.into_inner()).is_this(file)
     }
 
     /// The file and the folder of its pictures got another name, by `act`, which nobody can disturb meanwhile.
@@ -1020,7 +1086,7 @@ impl Hub {
         let doing = work.doing.unwrap_or_default();
         let (report, step) = self.put_in_place(&mut s, who, &doing, work.title, how.more, after, report, &held, &untold);
         let kind = |id: &String| s.board.get(id).map(|i| i.kind);
-        let (arrows, items) = report.added.iter().partition::<Vec<&String>, _>(|i| kind(i) == Some(Kind::Arrow));
+        let (arrows, items) = report.added.iter().filter(|i| kind(i) != Some(Kind::Legend)).partition::<Vec<&String>, _>(|i| kind(i) == Some(Kind::Arrow));
         (drawn.items, drawn.arrows) = (items.len(), arrows.len());
         if !report.refused.is_empty() || !report.notes.is_empty() {
             drawn.names = crate::chalk::names(&s.board);
