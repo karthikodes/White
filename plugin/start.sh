@@ -10,13 +10,13 @@
 # The same lines stand in install.sh. `node tools/ready.mjs` writes them after a release, and a test compares them.
 # >>> ready programs
 ready() {
-  VERSION="0.3.0"
+  VERSION="0.4.0"
   PROGRAMS="
-    6da7cbf13cbdef2979c59b31329b9a267ad61082aee0e9d27bf385675cf6c47b  white-0.3.0-linux-arm64.gz
-    9e6597714269ebef63cb813055484f61ac70e9c25a989dfec94cb5554cb2d9c4  white-0.3.0-linux-x64.gz
-    614922e4da5de7bdf5ea500482bef550009791f9034c26cb78965a0abe1127e2  white-0.3.0-mac-arm64.gz
-    ba46b1ea0d71dea482c0d89cec576c761b20da9cf5fcfc0cdc69320c2823fb2f  white-0.3.0-mac-x64.gz
-    b5c42a0518abc9ba1d9cf711b45189a34f4731f119061a2689d55b9d7238ebe4  white-0.3.0-windows-x64.exe
+    aaa841f3ea24e4705226c06ece6202a3db53bb05191ab1a8d77cb1a4c4ccf88e  white-0.4.0-linux-arm64.gz
+    b5fc11b18e854024c3a442731737960a5ccdbedaa38624807d3661639eb45305  white-0.4.0-linux-x64.gz
+    80d5677cfb31fd490865f6da9b18b900d98fe9b63c63e5e627573733f01a2f29  white-0.4.0-mac-arm64.gz
+    4cf481ce2b9c641dc501712856b508b34c5baa2e8b96d563689541d41fcbdf13  white-0.4.0-mac-x64.gz
+    15b1ad5ce37117d784765da5004c94420fb80694bfdca2ecfb0616e1bdfea6f5  white-0.4.0-windows-x64.exe
   "
 }
 
