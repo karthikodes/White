@@ -331,13 +331,9 @@ fn web_view(window: &Rc<Window>, to_loop: &EventLoopProxy<Said>, first: Result<S
         .with_document_title_changed_handler(move |t| title(Said::Title(t)))
         .with_on_page_load_handler(move |e, _| if matches!(e, PageLoadEvent::Finished) { load(Said::Loaded) })
         .with_permission_handler(|_| PermissionResponse::Deny)
-        .with_navigation_handler(move |address| {
-            let ours = is_ours(&address, &to.borrow());
-            if !ours {
-                elsewhere(&address);
-            }
-            ours
-        })
+        // A link that somebody clicks comes as a new window, below. This is asked for frames, too, so nothing goes from here to
+        // the browser: a part that found a way to move its frame could put anything into the address.
+        .with_navigation_handler(move |address| is_ours(&address, &to.borrow()))
         .with_new_window_req_handler(|address, _| {
             elsewhere(&address);
             NewWindowResponse::Deny

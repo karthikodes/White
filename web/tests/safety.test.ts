@@ -16,8 +16,10 @@ test("killed at any moment, the file is whole and holds a recent state", async (
     for (let k = 0; k < 60; k += 10) await a.call("change", { add: add.slice(k, k + 10) });
     // Somewhere between "just changed" and "just saved".
     await pause(180 + round * 25);
+    const gone = new Promise((done) => s.child.once("exit", done));
     s.child.kill("SIGKILL");
-    await pause(60);
+    // Its lock is free when it is really gone. On a busy computer that takes longer than one would think.
+    await gone;
     const file = JSON.parse(readFileSync(s.file, "utf8"));
     assert.ok(file.items.length >= most, `${file.items.length} after ${most}`);
     most = file.items.length;

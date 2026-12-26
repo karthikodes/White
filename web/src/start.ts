@@ -1,5 +1,8 @@
 // An empty board starts with buttons. Each draws a small beginning that is ready to be written over.
 import { $, h, html, keep, kept, note, pop } from "./dom.ts";
+import { called } from "./ask.ts";
+import { blank, fontSize, heightFor, up } from "./look.ts";
+import { natural } from "./rich.ts";
 import { startEditing } from "./edit.ts";
 import { overview } from "./motion.ts";
 import { app, ask, here, isEmpty, items, on, toWorld } from "./state.ts";
@@ -59,13 +62,18 @@ box.append(
   h("h1", {}, "Where do we start?"),
   h("div", { id: "starts" }, ...STARTS.map(([name, d, lines]) => {
     const b = h("button", { class: "start" }, html(`<svg viewBox="0 0 146 52" aria-hidden="true">${d}</svg>`), h("b", {}, name));
-    b.addEventListener("click", () => void (lines ? begin(lines) : folders(b)));
+    b.addEventListener("click", () => void (lines ? begin(name as Begin) : askFolder(b)));
     return b;
   })),
   h("p", {}, h("span", { class: "mouse" }, "Or double click anywhere and write"), h("span", { class: "finger" }, "Or tap twice anywhere and write")),
 );
-async function begin(lines: string): Promise<void> {
+export type Begin = "Flow" | "Mind map" | "Architecture" | "Pros and cons" | "Plan";
+/** Lays one of the beginnings out, ready to be written over. `about` is what the person said it is for. */
+export async function begin(name: Begin, about = ""): Promise<void> {
   if (!app.linked) return note("Not connected to the board program.");
+  const words = JSON.stringify(about.replace(/\s+/g, " ").trim()), own = STARTS.find((s) => s[0] === name)![2];
+  // It takes the place of the words in the middle, or it stands above.
+  const lines = !about.trim() ? own : name === "Mind map" ? around(own, about.replace(/\s+/g, " ").trim()).replaceAll("Main idea", words) : name === "Pros and cons" ? own.replace("What do we decide?", words) : `${words} [heading]\n${own}`;
   const [x, y] = toWorld(innerWidth / 2, innerHeight / 2);
   const { made } = await ask({ t: "paste", text: lines, x, y }) as { made: string[] };
   overview(false);
@@ -74,8 +82,22 @@ async function begin(lines: string): Promise<void> {
   if (over.length) startEditing(over[0]!, { over: over.slice(1) });
 }
 
+/** The middle of a mind map stays in the middle however much is written in it, and all others make room. */
+function around(own: string, about: string): string {
+  // As wide as src/look.rs makes it.
+  const size = (text: string) => {
+    const i = { ...blank("x", "box"), shape: "ellipse" as const, size: "l" as const, text };
+    i.w = up((Math.min(natural(i), (170 * fontSize("box", "l")) / 16.5) + 9) / 0.706, 24);
+    return { w: i.w, h: up(heightFor(i), 24) };
+  };
+  const was = size("Main idea"), is = size(about);
+  const [x, y] = [is.w - was.w, is.h - was.h].map((d) => Math.round(d / 2)) as [number, number];
+  return own.replace(/at (-?\d+),(-?\d+)/g, (_, a, b) => `at ${+a === 0 ? -x : +a + Math.sign(+a) * Math.max(0, x)},${+b === 0 ? -y : +b + Math.sign(+b) * Math.max(0, y)}`);
+}
+
 /** Asks which folder. The program knows some that hold code, and any other one can be typed. */
-async function folders(by: HTMLElement): Promise<void> {
+export const folders = () => void askFolder($("#starts").lastElementChild as HTMLElement);
+async function askFolder(by: HTMLElement): Promise<void> {
   if (!app.linked) return note("Not connected to the board program.");
   const { list } = await ask({ t: "folders" }) as { list: [name: string, path: string][] };
   const map = async (folder: string) => {
@@ -102,10 +124,21 @@ async function folders(by: HTMLElement): Promise<void> {
 }
 // Whoever writes to an AI has started already.
 const line = $<HTMLInputElement>("#say");
+/** Who draws the first board, until the first thing stands there. Then nothing is as good as the board itself. */
+let first = "", since = 0;
+export function drawsFirst(name: string): void {
+  [first, since] = [name, performance.now()];
+  show();
+}
 const show = () => {
+  // It takes a moment until the call is known here.
+  if (first && (!isEmpty() || (!called.since && performance.now() - since > 3000))) first = "";
+  box.classList.toggle("waits", !!first);
+  box.firstElementChild!.textContent = first ? `${first} is drawing` : "Where do we start?";
+  if (first) return void (box.hidden = false);
   box.hidden = !app.ready || !isEmpty() || !!line.value.trim() || app.lines.some((l) => !l.agent && !l.step);
   // In a box there is only one way to begin: write.
   box.classList.toggle("inside", !!here.inside);
 };
-on(["items", "link", "chat", "level"], show);
+on(["items", "link", "chat", "level", "agents"], show);
 line.addEventListener("input", show);

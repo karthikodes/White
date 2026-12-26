@@ -1,14 +1,14 @@
 // Calling an AI from the board. The programs are made up here, so nothing is paid and no real AI is asked. The real Codex,
 // if it is on this computer, is only looked at with the pretended model that White itself plays.
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright-core";
-import { browser, newFile, open, overStdio, ownFolders, pause, pdf, program, run, start, stopAll } from "./kit.ts";
+import { browser, newFile, open, overStdio, pause, pdf, program, run, start, stopAll, surroundings } from "./kit.ts";
 
 let b: Browser;
 before(async () => {
@@ -102,20 +102,6 @@ out({ type: "result", subtype: "success", is_error: false, result: "Done.", sess
 await c.close();
 process.exit(0);
 `;
-/** Folders of their own, with only these programs to be found. */
-function surroundings(programs: Record<string, string>, real: string[] = []): { env: NodeJS.ProcessEnv; log: () => any[] } {
-  const bin = join(realpathSync(mkdtempSync(join(tmpdir(), "white-bin-"))), "bin");
-  mkdirSync(bin);
-  writeFileSync(join(bin, "package.json"), '{"type":"module"}');
-  for (const [name, text] of Object.entries(programs)) {
-    writeFileSync(join(bin, name), text.replaceAll("LOG", join(bin, `${name}.log`)));
-    chmodSync(join(bin, name), 0o755);
-  }
-  for (const r of real) symlinkSync(r, join(bin, r.split("/").at(-1)!));
-  const env = { ...ownFolders(), WHITE_ONLY_PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, ANTHROPIC_API_KEY: "sk-not-to-be-passed-on", CODEX_HOME: join(bin, "codex-home") };
-  mkdirSync(env.CODEX_HOME);
-  return { env, log: () => existsSync(join(bin, "claude.log")) ? readFileSync(join(bin, "claude.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [] };
-}
 /** What the page is told about calling, and what stands in the chat. */
 async function listening(p: Page): Promise<{ states: () => any[]; chat: () => Promise<string[]> }> {
   const states: any[] = [];
@@ -365,10 +351,13 @@ test("a model on this computer reads the board, answers with lines, and may corr
 test("lines of a drawing are on the board while they are being written, and the call that follows draws only the rest", async () => {
   const { env } = surroundings({ claude: CLAUDE }), s = await start(newFile("quay.board.json"), undefined, [], env), p = await open(b, s.address), on = await listening(p);
   await s.ask("/ask/with", { body: { with: "claude" } });
+  // The page itself keeps what it had on the board one after the other. Asking from outside can miss a step.
+  await p.evaluate(() => {
+    const seen: string[] = ((window as any).seen = []), items = (window as any).whiteboard.items;
+    setInterval(() => { const now = [...items.values()].filter((i: any) => i.kind === "box").map((i: any) => i.text).join(); if (seen.at(-1) !== now) seen.push(now); }, 4);
+  });
   await write(p, "bit by bit");
-  const solid = () => p.evaluate(() => [...(window as any).whiteboard.items.values()].filter((i: any) => i.kind === "box").map((i: any) => i.text));
-  const seen: string[] = [];
-  await until(async () => { const now = (await solid()).join(); if (seen.at(-1) !== now) seen.push(now); return seen; }, (l) => l.at(-1) === "Ship,Quay,Crane,Truck");
+  const seen = await until(() => p.evaluate(() => (window as any).seen as string[]), (l) => l.at(-1) === "Ship,Quay,Crane,Truck");
   assert.ok(seen.includes("Ship,Quay") && seen.includes("Ship,Quay,Crane"), JSON.stringify(seen));
   await until(on.states, (a) => ended(a, 1));
   const answer = (await on.chat()).at(-1)!;
@@ -378,7 +367,7 @@ test("lines of a drawing are on the board while they are being written, and the 
   assert.deepEqual((await on.chat()).filter((l) => l.includes("Added")), ["Claude: Added 7 items"]);
   assert.ok(await p.evaluate(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.text === "to the left")));
   // Meant for another page: what was drawn here ahead is gone again.
-  assert.deepEqual(await solid(), ["Ship", "Quay", "Crane", "Truck"]);
+  assert.deepEqual(await p.evaluate(() => [...(window as any).whiteboard.items.values()].filter((i: any) => i.kind === "box").map((i: any) => i.text)), ["Ship", "Quay", "Crane", "Truck"]);
 });
 
 const codex = ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"].find(existsSync);

@@ -286,7 +286,8 @@ addEventListener("keydown", (e) => {
     }
     return stop();
   }
-  if (e.key.toLowerCase() !== KEY || e.metaKey || e.ctrlKey || e.altKey || writing()) return;
+  // Over the board lies something else, such as the welcome, where an M is only a letter.
+  if (e.key.toLowerCase() !== KEY || e.metaKey || e.ctrlKey || e.altKey || writing() || document.querySelector("dialog[open]")) return;
   e.preventDefault();
   if (e.repeat) return;
   if (free) stop();

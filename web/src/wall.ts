@@ -147,7 +147,10 @@ export async function openWall(): Promise<void> {
 }
 find.addEventListener("input", () => void draw());
 wall.addEventListener("close", () => $("#board").focus({ preventScroll: true }));
-wall.addEventListener("keydown", (e) => {
+// Also when nothing on it has the keyboard, as after a click on an empty place or on the strip that holds the window.
+addEventListener("keydown", (e) => wall.open && document.activeElement === document.body && keys(e), true);
+wall.addEventListener("keydown", keys);
+function keys(e: KeyboardEvent): void {
   e.stopPropagation();
   if (e.key === "Escape" && !$("#pop").hidden) return;
   if (e.key === "Escape") return wall.close();
@@ -162,7 +165,7 @@ wall.addEventListener("keydown", (e) => {
   const best = all.map((c) => ({ c, d: mid(c) })).filter(({ d }) => (d[0] - x) * by[0] + (d[1] - y) * by[1] > 20)
     .sort((a, b) => { const far = ({ d }: typeof a) => Math.abs(d[0] - x) * (by[0] ? 1 : 3) + Math.abs(d[1] - y) * (by[1] ? 1 : 6); return far(a) - far(b); })[0];
   best ? best.c.focus() : by[1] < 0 && find.focus();
-});
+}
 $("#logo").onclick = () => void openWall();
 
 // A page is carried to another place in its project, into another project, or out of it

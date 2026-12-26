@@ -178,6 +178,8 @@ export const takeView = () => {
   mine = true;
   stopTrip();
 };
+/** Whether the person has chosen where to look. */
+export const isTheirs = () => mine;
 /** Shows everything, and hands the view back: it follows the agent again. */
 export function overview(smooth = true): void {
   mine = false;

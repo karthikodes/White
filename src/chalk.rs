@@ -5,6 +5,7 @@ use crate::change::{distance, short, slug};
 use crate::inside::{Level, Tree, can_hold};
 use crate::look::look;
 use crate::rich::bare;
+use crate::styles::Styles;
 use crate::table;
 use crate::model::{Align, Board, Fields, Font, Heads, Item, Kind, Meaning, Shape, Size, Style, check_id, read_color};
 use serde_json::{Map, Value, json};
@@ -176,6 +177,8 @@ fn detail(word: &str) -> Option<Vec<(&'static str, Value)>> {
         "file" => return Some(vec![]),
         "section" => return Some(vec![("kind", json!("section"))]),
         "table" => return Some(vec![("kind", json!("table"))]),
+        "maybe" => return Some(vec![("maybe", json!(true))]),
+        "keep" | "kept" => return Some(vec![("maybe", Value::Null)]),
         "done" => return Some(vec![("done", json!(true))]),
         "open" => return Some(vec![("done", json!(false))]),
         // What `look` says of a box with something in it. Sent back, it changes nothing.
@@ -235,10 +238,16 @@ pub fn shape_fields(name: &str) -> Fields {
 
 fn known_details() -> Vec<String> {
     let words = [
-        "box", "rectangle", "ellipse", "diamond", "pill", "db", "database", "note", "text", "done", "open", "fill", "outline", "dashed", "small",
+        "box", "rectangle", "ellipse", "diamond", "pill", "db", "database", "note", "text", "maybe", "keep", "done", "open", "fill", "outline", "dashed", "small",
         "heading", "title", "large", "huge", "hand", "code", "left", "centre", "works", "partly", "suggested", "later", "hurts", "bars",
     ];
     words.iter().map(|w| w.to_string()).chain(Meaning::ALL.iter().map(|w| w.to_string())).chain(look().colors.iter().cloned()).collect()
+}
+
+/// Whether a word in brackets means something already, so that nobody can call a style that.
+pub fn is_detail(name: &str) -> bool {
+    let low = name.to_lowercase();
+    detail(name).is_some() || ON_THE_PAGE.contains(&low.as_str()) || PLACES.iter().any(|(w, _)| low.starts_with(w)) || low.starts_with("at ")
 }
 
 /// What is in the brackets. `Err` when it is not a list of details but part of the words.
@@ -254,6 +263,7 @@ fn read_details(inside: &str) -> Result<(Details, Vec<String>), Option<String>> 
         }
     }
     let (mut out, mut unknown, mut close, mut good) = (Details::default(), vec![], None, 0);
+    let mut saved = Fields::new();
     for p in parts.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
         let low = p.to_lowercase();
         if let Some(id) = low.strip_prefix("id=").map(|_| p[3..].trim()) {
@@ -265,8 +275,10 @@ fn read_details(inside: &str) -> Result<(Details, Vec<String>), Option<String>> 
             out.place.push((way.to_string(), p[w.len()..].trim().to_string()));
         } else if let Some(fields) = detail(p) {
             out.fields.extend(fields.into_iter().map(|(k, v)| (k.to_string(), v)));
+        } else if let Some(fields) = crate::styles::named(p) {
+            saved.extend(fields);
         } else {
-            let near = known_details().into_iter().map(|k| (distance(&low, &k), k)).min();
+            let near = known_details().into_iter().chain(crate::styles::all_names()).map(|k| (distance(&low, &k), k)).min();
             if let Some((_, k)) = near.filter(|(d, _)| *d <= 1 + low.len() / 5 && low.chars().count() > 3) {
                 close = Some(format!("I do not know \"{p}\" in brackets. Did you mean \"{k}\"?"));
             }
@@ -274,6 +286,10 @@ fn read_details(inside: &str) -> Result<(Details, Vec<String>), Option<String>> 
             continue;
         }
         good += 1;
+    }
+    // What was written beside the name of a saved style wins over it.
+    for (k, v) in saved {
+        out.fields.entry(k).or_insert(v);
     }
     match (good, close) {
         (_, Some(hint)) => Err(Some(hint)),
@@ -327,7 +343,22 @@ fn read_mention(text: &str, notes: &mut Vec<String>) -> Result<Mention, String> 
             break;
         }
     }
-    let (words, mut details) = take_details(t, notes)?;
+    let (mut words, mut details) = take_details(t, notes)?;
+    // `* Spare oven [maybe]: the old one may fail`. A note is one run of words, but its marks may stand before the colon, as
+    // on a box. Brackets that hold no detail stay words.
+    if sign.is_some() {
+        let ends = |before: &str, rest: &str| (rest.starts_with(": ") && before.ends_with(']')).then_some((2, ()));
+        let mut own_notes = vec![];
+        let own = split_outside(&words, ends).and_then(|(name, (), line)| Some((name, line, take_details(name, &mut own_notes).ok()?)));
+        if let Some((_, line, (bare, own))) = own.filter(|(name, _, (bare, _))| bare.len() < name.len()) {
+            words = format!("{bare}: {line}");
+            let later = std::mem::replace(&mut details, own);
+            details.fields.extend(later.fields);
+            details.place.extend(later.place);
+            details.id = details.id.or(later.id);
+            notes.append(&mut own_notes);
+        }
+    }
     if let Some((meaning, done)) = sign {
         let put = |f: &mut Fields, k: &str, v: Value| {
             f.entry(k.to_string()).or_insert(v);
@@ -391,6 +422,16 @@ fn split_label(text: &str) -> (&str, Option<&str>) {
         Some((name, _, label)) => (name, Some(label)),
         None => (text, None),
     }
+}
+
+/// `inside Orders [db]:` says two things at once: `Orders [db]`, and then `inside Orders:`.
+fn into_with_details(line: &str) -> Option<(String, String)> {
+    let t = line.trim_start();
+    let whole = t.strip_prefix("inside ")?.trim_end().strip_suffix(':')?.trim_end().strip_suffix(']')?;
+    let (name, details) = whole.rsplit_once('[')?;
+    read_details(details).ok()?;
+    let indent = &line[..line.len() - t.len()];
+    Some((format!("{indent}{whole}]"), format!("{indent}inside {}:", name.trim_end())))
 }
 
 /// Reads one line. `Ok(None)` for an empty one.
@@ -605,6 +646,8 @@ pub struct Reader {
     ended: bool,
     /// How often new words looked like a mistake. Said a few times only.
     hints: usize,
+    /// Saved styles that can be named in brackets here.
+    pub styles: Styles,
 }
 
 /// What a piece of Chalk comes down to, for `change`.
@@ -716,6 +759,9 @@ impl Book<'_> {
 
 impl Reader {
     /// For pasting: everything becomes new, whatever is on the board already.
+    pub fn on(hub: &crate::hub::Hub) -> Reader {
+        Reader { styles: Styles::of_page(hub), ..Default::default() }
+    }
     pub fn apart() -> Reader {
         Reader { apart: true, ..Default::default() }
     }
@@ -1007,6 +1053,10 @@ impl Reader {
         if fields.contains_key("done") && fields["done"].is_null() && item.done != Some(true) {
             fields.shift_remove("done");
         }
+        // What is on the board already does not become a suggestion again.
+        if fields.get("maybe") == Some(&json!(true)) && !item.maybe {
+            fields.shift_remove("maybe");
+        }
         fields.retain(|k, v| {
             let mut wish = item.clone();
             wish.set(k, v).is_err() || wish != *item
@@ -1164,8 +1214,8 @@ impl Reader {
             fields.insert("heads".into(), json!(l.heads.word()));
         }
         for (k, v) in &l.details.fields {
-            if !matches!(k.as_str(), "color" | "style" | "size" | "meaning" | "done") {
-                return Err("an arrow can have a colour, dashed, a size, a meaning or done in brackets".into());
+            if !matches!(k.as_str(), "color" | "style" | "size" | "meaning" | "done" | "maybe") {
+                return Err("an arrow can have a colour, dashed, a size, a meaning, maybe or done in brackets".into());
             }
             fields.insert(k.clone(), v.clone());
         }
@@ -1184,6 +1234,9 @@ impl Reader {
             if let Some(n) = self.arrows.iter_mut().find(|n| n.id == id) {
                 n.fields.extend(fields);
             } else if let Some(item) = book.board.and_then(|b| b.get(&id)) {
+                if fields.get("maybe") == Some(&json!(true)) && !item.maybe {
+                    fields.shift_remove("maybe");
+                }
                 fields.retain(|k, v| {
                     let mut wish = item.clone();
                     wish.set(k, v).is_err() || wish != *item
@@ -1218,12 +1271,17 @@ impl Reader {
 
     /// Numbers and reads some text. Numbers go on from the text before.
     pub fn number(&mut self, text: &str) -> Vec<Numbered> {
+        let _at_hand = self.styles.at_hand();
         let mut out = vec![];
         let mut rest = text.lines();
         while let Some(l) = rest.next() {
             self.count += 1;
             // Under this `look` says other things, which are not to be drawn.
             self.ended |= l.starts_with("--- ");
+            if let Some((details, inside)) = into_with_details(l).filter(|_| !self.ended) {
+                out.extend([details, inside].map(|l| (self.count, read_line(&l))));
+                continue;
+            }
             // "Prices: | Fruit | Euro |" is the name of a table and its first row. Without rows after it, it is a row itself.
             match l.split_once(": |").filter(|(name, row)| !self.ended && row.trim_end().ends_with('|') && !name.contains('|') && !name.trim().is_empty()) {
                 Some((name, row)) => {
@@ -1545,7 +1603,10 @@ impl Reader {
                     self.table = Some(ids[0].clone());
                     return Ok(());
                 }
-                if alone && mentions[0].details == Details::default() && self.new.iter().any(|n| n.id == ids[0]) {
+                // What a section can have as well does not speak against it.
+                let d = &mentions[0].details;
+                let plain = d.place.is_empty() && d.id.is_none() && d.fields.keys().all(|k| k == "icon" || k == "color");
+                if alone && plain && self.new.iter().any(|n| n.id == ids[0]) {
                     self.last = Some((read.indent, ids.remove(0)));
                 }
             }
@@ -1846,6 +1907,9 @@ fn details_of(i: &Item, by_sign: bool, twice: bool, places: bool, inside: Option
     }
     if i.kind == Kind::Box && !i.src.is_empty() {
         d.push("file".into());
+    }
+    if i.maybe {
+        d.push("maybe".into());
     }
     if let (Some(m), false) = (i.meaning, by_sign) {
         d.push(m.word().into());

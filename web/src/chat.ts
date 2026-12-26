@@ -11,20 +11,24 @@ import { fit, follow, isDrawing, pointer, takeView } from "./motion.ts";
 import { post } from "./key.ts";
 import { SERVER } from "./name.ts";
 import { goTo } from "./pages.ts";
-import { agentNews, app, around, boundsOf, isEmpty, items, on, selection, send, tell, toScreen, type Line } from "./state.ts";
+import { agentNews, app, around, boundsOf, isEmpty, items, me, on, selection, send, tell, toScreen, type Line } from "./state.ts";
 
 const talk = $("#talk"), form = $<HTMLFormElement>("#talk form"), input = $<HTMLInputElement>("#say"), lines = $("#lines"), ready = $("#ready");
 $("#send").append(icon(LINES.send));
 $("#mic").append(icon(ART.talk!));
 
+/** Whether somebody is about to write, or to talk. */
+export const isWriting = () => !!input.value || !!form.dataset.voice;
 /** The agent that matters: whoever did something last. */
 export const here = () => app.agents.find((a) => a.mood !== "idle" || a.ago < 3 * 3600);
 
+let openedAt = -1e9;
 export const chat = {
   isOpen: false,
   open(to: boolean, write = true): void {
     if (to !== chat.isOpen) {
       chat.isOpen = to;
+      if (to) openedAt = performance.now();
       form.hidden = !to;
       talk.classList.toggle("open", to);
       tell("chat");
@@ -64,7 +68,7 @@ export const connectHelp = () => connectPop($("#ask"));
 
 // What is written
 
-function say(text: string, ids = overlay.pointed): boolean {
+export function say(text: string, ids = overlay.pointed): boolean {
   if (!app.linked) return note("Not connected to the board program. Your words are still here."), false;
   send({ t: "say", text, ids, ...(pointed.at ? { x: pointed.at[0], y: pointed.at[1] } : {}) });
   forget();
@@ -174,8 +178,22 @@ function drawLines(): void {
   lines.scrollTop = lines.scrollHeight;
   agentLine();
 }
+/** The last thing an AI said stays as a bubble for so long, or until somebody presses somewhere. */
+export function linger(ms: number): void {
+  const l = app.lines.findLast((l) => l.agent && !l.step);
+  if (!l) return;
+  const mine = (newest = { line: l, until: performance.now() + ms }), over = () => {
+    removeEventListener("pointerdown", over, true);
+    if (newest === mine) newest.until = 0, drawLines(), agentLine();
+  };
+  addEventListener("pointerdown", over, true);
+  setTimeout(over, ms);
+  drawLines();
+}
+/** On one's own screen one is "You". Agents go on hearing the name. */
+const whose = (l: Line) => (!l.agent && l.who === me.name ? "You" : l.who);
 function sayRow(l: Line, last: boolean): HTMLElement {
-  const p = h("p", {}, h("b", { class: l.agent ? "a" : "" }, l.who), l.text);
+  const p = h("p", {}, h("b", { class: l.agent ? "a" : "" }, whose(l)), l.text);
   if (l.shown) p.append(h("small", {}, `about ${l.shown}`));
   if (!l.agent && !l.heard) p.append(h("small", {}, here() || called.since ? "not read yet" : "waits for an agent"));
   if (last && l.choices.length) {
@@ -186,7 +204,7 @@ function sayRow(l: Line, last: boolean): HTMLElement {
 function stepRow(l: Line): HTMLElement {
   const where = h("button", { type: "button", title: "Show it on the board", on: () => {
     showThem(shownSteps.get(l.step!) ?? [], 1.15);
-  } }, `${l.who}: ${l.text}`);
+  } }, `${whose(l)}: ${l.text}`);
   return h("div", { class: `step${l.undone ? " undone" : ""}` }, where, h("span", { class: "turns" }, beforeButton(l), turnButton(l)));
 }
 /** Held down, it shows the board as it was before this step. Only the newest one can be compared. */
@@ -270,7 +288,8 @@ there.onclick = () => {
 on(["chat", "agents"], drawLines);
 on(["select", "items"], drawReady);
 // The agent's words and answers must not hide what it has drawn. A chat the person opened may.
-new ResizeObserver(() => chat.isOpen || follow()).observe(talk);
+// The chat grew, and what an agent drew stays in sight. Only when somebody opens the chat the board does not jump.
+new ResizeObserver(() => performance.now() - openedAt > 400 && follow()).observe(talk);
 setInterval(agentLine, 15_000);
 lines.addEventListener("mousedown", (e) => (e.target as Element).closest("button") && e.preventDefault());
 ready.addEventListener("mousedown", (e) => e.preventDefault());

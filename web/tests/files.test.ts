@@ -172,6 +172,9 @@ test("any other file is a card that opens it, and what could do harm is only sho
   await p.mouse.click(other.x, other.y);
   await p.locator('#bar [aria-label^="Open the file"]').click();
   await p.locator("#notes p", { hasText: "It is shown in its folder" }).waitFor();
+  const asked = () => readFileSync(opened, "utf8").trim().split("\n");
+  for (let k = 0; k < 60 && asked().length < 2; k++) await pause(50);
+  assert.match(asked()[1]!, /setup-[0-9a-f]{8}\.command$/);
 });
 
 test("only the page itself can open a file or fetch one from another board", async () => {

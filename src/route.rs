@@ -180,8 +180,12 @@ fn best(
     let (from, by) = if bend.at_start { (p1, bend.by.clamp(0.0, room)) } else { (q1, -bend.by.clamp(0.0, room)) };
     let turn = (from.0 + da.0 * by, from.1 + da.1 * by);
     let lane = if da.1 == 0.0 { [(turn.0, p1.1), (turn.0, q1.1)] } else { [(p1.0, turn.1), (q1.0, turn.1)] };
-    let turned = if facing || sa == FREE || sb == FREE { 0.0 } else { TURNED };
     let (ra, rb) = (&a.rect, &b.rect);
+    let mut turned = if facing || sa == FREE || sb == FREE { 0.0 } else { TURNED };
+    // Into the next line of a flow, far back to the left: out at the bottom and in at the top. At the sides others come and go.
+    if ra.x - rb.right() > 240.0 && rb.y - ra.bottom() >= 48.0 {
+        turned += if sa == 2 { ra.w / 2.0 } else { 0.0 } + if sb == 0 { rb.w / 2.0 } else { 0.0 };
+    }
     let (left, right) = (ra.x.min(rb.x) - STUB, ra.right().max(rb.right()) + STUB);
     let (top, bottom) = (ra.y.min(rb.y) - STUB, ra.bottom().max(rb.bottom()) + STUB);
     let mut shapes = vec![

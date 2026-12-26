@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright-core";
-import { type AgentHands, browser, open, overHttp, pause, type Running, spot, start, stopAll } from "./kit.ts";
+import { type AgentHands, browser, open, overHttp, ownFolders, pause, type Running, spot, start, stopAll } from "./kit.ts";
 
 const here = process.platform === "darwin" && ["/opt/homebrew/bin/whisper-server", "/usr/local/bin/whisper-server"].some(existsSync);
 const skip = here ? false : "needs macOS and whisper.cpp";
@@ -74,7 +74,7 @@ let board: Running, agent: AgentHands, b: Browser, p: Page;
 const sentence = here ? spoken("sentence", "Put a queue between the order service and the payment worker, then mark checkout as slow at noon.") : { file: "", ms: 0 };
 before(async () => {
   if (skip) return;
-  [board, b] = await Promise.all([start(undefined, port), talker(sentence.file)]);
+  [board, b] = await Promise.all([start(undefined, port, [], { ...ownFolders(), HOME: process.env.HOME }), talker(sentence.file)]);
   [agent, p] = await Promise.all([overHttp(board.address), open(b, board.address)]);
 });
 after(stopAll);
@@ -177,7 +177,7 @@ test("hands-free sends each sentence by itself, until it is switched off", { ski
 });
 
 test("without a model it says what to type, and what the browser's own way means", { skip }, async () => {
-  const other = await start(undefined, port + 500, ["--voice-model", join(folder, "none.bin")]);
+  const other = await start(undefined, port + 500, ["--voice-model", join(folder, "none.bin")], { ...ownFolders(), HOME: process.env.HOME });
   const q = await open(b, other.address);
   await q.locator("#board").focus();
   await q.keyboard.down("m");

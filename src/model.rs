@@ -39,7 +39,7 @@ pub const WORDS: &[&str] = &["text"];
 
 const FIELDS: &[&str] = &[
     "kind", "shape", "inside", "x", "y", "w", "h", "cols", "from", "to", "from_row", "to_row", "start", "end", "heads", "src", "text", "color", "style", "size", "font", "align", "state", "icon", "meaning",
-    "done", "points", "z", "by", "edited_by",
+    "done", "maybe", "points", "z", "by", "edited_by",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +66,8 @@ pub struct Item {
     /// The name of a small icon at its corner.
     pub icon: String,
     pub done: Option<bool>,
+    /// Only suggested by an agent. It is not part of the board until the person keeps it.
+    pub maybe: bool,
     pub from: Option<String>,
     pub to: Option<String>,
     pub start: Option<[f64; 2]>,
@@ -211,6 +213,7 @@ impl Item {
             state: None,
             icon: String::new(),
             done: None,
+            maybe: false,
             from: None,
             to: None,
             start: None,
@@ -238,6 +241,10 @@ impl Item {
 
     /// Still waiting for somebody: marked `done: false`, or a kind of thing that stays open until done.
     pub fn is_open(&self) -> bool {
+        // What is only suggested waits for a Keep or a Drop, not for its answer.
+        if self.maybe {
+            return false;
+        }
         match self.done {
             Some(done) => !done,
             None => self.meaning.is_some_and(|m| crate::look::look().open.iter().any(|o| o == m.word())),
@@ -282,6 +289,7 @@ impl Item {
             "state" => self.state.map_or(Value::Null, |s| json!(s.word())),
             "icon" => word(&self.icon),
             "done" => self.done.map_or(Value::Null, |d| json!(d)),
+            "maybe" => if self.maybe { json!(true) } else { Value::Null },
             "from" => self.from.as_deref().map_or(Value::Null, |s| json!(s)),
             "to" => self.to.as_deref().map_or(Value::Null, |s| json!(s)),
             "start" => point(&self.start),
@@ -351,6 +359,7 @@ impl Item {
                     _ => return Err("`done` must be true or false".into()),
                 }
             }
+            "maybe" => self.maybe = v == true || v == "true",
             "inside" => self.inside = id(v)?.filter(|_| self.uses("inside")),
             "from" => self.from = id(v)?,
             "to" => self.to = id(v)?,
@@ -467,6 +476,52 @@ impl Board {
     }
     pub fn solids(&self) -> impl Iterator<Item = &Item> {
         self.items.values().filter(|i| i.is_solid())
+    }
+    /// Without what is only suggested, and without what hangs on that or is in it.
+    pub fn kept(&self) -> Board {
+        let mut out = self.clone();
+        out.items.retain(|_, i| !i.maybe);
+        while out.items.len() < self.items.len() {
+            let there: std::collections::HashSet<String> = out.items.keys().cloned().collect();
+            let before = out.items.len();
+            out.items.retain(|_, i| [&i.inside, &i.from, &i.to].into_iter().flatten().all(|e| there.contains(e)));
+            if out.items.len() == before {
+                break;
+            }
+        }
+        out
+    }
+    /// New things in a suggestion, or arrows at one, are part of it. And what is kept is kept with everything in it, and
+    /// with the arrows between things that are there now.
+    pub fn suggest_along(&mut self, before: &Board) {
+        if !self.items.values().chain(before.items.values()).any(|i| i.maybe) {
+            return;
+        }
+        let kept: Vec<String> = self.items.values().filter(|i| !i.maybe && before.get(&i.id).is_some_and(|b| b.maybe)).map(|i| i.id.clone()).collect();
+        let now: std::collections::HashSet<String> = kept.iter().cloned().chain(kept.iter().flat_map(|k| before.contents(k).into_iter().chain(before.deep(k)))).collect();
+        for id in &now {
+            if let Some(i) = self.items.get_mut(id) {
+                i.maybe = false;
+            }
+        }
+        if !kept.is_empty() {
+            let real = |id: &Option<String>| id.as_deref().is_none_or(|e| self.get(e).is_some_and(|i| !i.maybe));
+            let joins: Vec<String> = self.arrows().filter(|a| a.maybe && [&a.from, &a.to].into_iter().flatten().any(|e| now.contains(e)) && real(&a.from) && real(&a.to)).map(|a| a.id.clone()).collect();
+            for id in joins {
+                self.items.get_mut(&id).unwrap().maybe = false;
+            }
+        }
+        let new: Vec<String> = self.items.keys().filter(|id| !before.items.contains_key(*id)).cloned().collect();
+        loop {
+            let is = |id: &Option<String>| id.as_deref().and_then(|e| self.get(e)).is_some_and(|i| i.maybe);
+            let more: Vec<String> = new.iter().filter(|id| self.get(id).is_some_and(|i| !i.maybe && (is(&i.inside) || is(&i.from) || is(&i.to) || self.parent(id).is_some_and(|s| s.maybe)))).cloned().collect();
+            if more.is_empty() {
+                return;
+            }
+            for id in more {
+                self.items.get_mut(&id).unwrap().maybe = true;
+            }
+        }
     }
     pub fn arrows(&self) -> impl Iterator<Item = &Item> {
         self.items.values().filter(|i| i.kind == Kind::Arrow)

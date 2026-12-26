@@ -64,10 +64,14 @@ Still open:
    - kind: `note` `text`
    - meaning: `step` `system` `pain` `question` `decision` `idea` `task`
    - state: `done` `open`
+   - `maybe`: only an idea. It is drawn pale, with a tick and a cross on it, and is no part of the board until the person keeps it. New things in
+     a suggested section or box, and arrows at a suggestion, are part of it. `[keep]` keeps it when the person says so in words. What is
+     there already never becomes a suggestion. The agent hears what was kept and what was dropped.
    - look: a colour name or `#hex`, `fill` `outline` `dashed`, `title` `heading` `small`, `hand` `code` (fonts), `left` `centre`
    - place, only when it matters (the board lays things out itself, sections in rows from top to bottom in the order they are written): `right of X`, `left of X`, `above X`, `below X`, `in X`, `between X and Y`, `on the page`
    - exact place and size, which `look` gives when asked: `at 120,80`, `160x70`
    - `id=o2`, only when two items have the same words. Then `o2` is its name.
+   - the name of a style that somebody saved: `Mill Lane [VIP]`. `look` says which there are. Other words beside it win over it.
 
    Brackets that hold no detail at all belong to the words: `Array [int]`. Forgotten brackets are forgiven where nothing else can be
    meant, and the answer says so: `Worker red`, `Worker done` for a Worker that was there before, and `Cache in Backend`.

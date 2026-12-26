@@ -11,7 +11,8 @@ import { ARRIVE, GLOW, TICK, arrivals, ease, glows, hasArrived, landing, shownRe
 import { isPdf, sharp } from "./sharp.ts";
 import { insideOf, levelItems, roomOf, viewAround, wallOf, way, type Inside } from "./levels.ts";
 import { routes, type Route } from "./route.ts";
-import { allRoutes, app, around, has, here, inner, inOrder, items, opened, ordered, routesWith, selection, tell, touches, view } from "./state.ts";
+import { NO, YES, ideas } from "./maybe.ts";
+import { allRoutes, app, around, has, here, inner, inOrder, items, opened, ordered, right, routesWith, selection, tell, touches, view } from "./state.ts";
 
 export const canvas = document.querySelector<HTMLCanvasElement>("#board")!;
 /** Where everything is drawn: the board, or for a moment a small picture of it. */
@@ -29,6 +30,10 @@ export const overlay = {
   trail: [] as Point[],
   /** What it was found to mean. */
   pointed: [] as string[],
+  /** Walking through the board: what is meant now. */
+  walk: null as ReadonlySet<string> | null,
+  /** The tick or the cross the pointer is on. */
+  offer: "",
   /** Which of the dots next to the chosen item the pointer is on, or -1. */
   dot: -1,
   /** No marks around what is selected, to see the board itself. */
@@ -659,6 +664,53 @@ const covers = (r: Rect) => Math.max((r.w * view.zoom) / innerWidth, (r.h * view
 /** What lies around a box steps back the more of the window that box takes. The same before and after one is in. */
 const back = (share: number) => 1 - 0.6 * between(0.62, 1.1, share);
 
+/** How large a tick or a cross is on the screen, whatever the zoom. */
+const ROUND = 11;
+/** Where the tick and the cross of one stand on the board, or null if they would hide more than they help. */
+export function choices(i: Item): { keep: Point; drop: Point } | null {
+  if (view.zoom < 0.45) return null;
+  const z = view.zoom, way = i.kind === "arrow" ? drawnWays.get(i.id) : null;
+  if (i.kind === "arrow" && !way) return null;
+  const [x, y] = way ? [way.label[0] + (ROUND * 2 + 2) / z, way.label[1] - (i.text ? 24 : 0) / z] : [right(i) - 8 / z, i.y - 5 / z];
+  return { keep: [x - (ROUND * 2 + 4) / z, y], drop: [x, y] };
+}
+/** Which of all the ticks and crosses is here. */
+export function choiceAt(x: number, y: number, more: number): { id: string; keep: boolean } | null {
+  const reach = (ROUND + more) / view.zoom;
+  for (const i of ideas().toReversed()) {
+    const c = choices(i);
+    if (!c) continue;
+    // Between the two the nearer one counts.
+    const [k, d] = [Math.hypot(c.keep[0] - x, c.keep[1] - y), Math.hypot(c.drop[0] - x, c.drop[1] - y)];
+    if (Math.min(k, d) < reach) return { id: i.id, keep: k <= d };
+  }
+  return null;
+}
+/** A tick and a cross on what an agent only suggests. */
+function offer(i: Item): void {
+  const at = choices(i);
+  if (!at) return;
+  const z = view.zoom, r = ROUND / z;
+  for (const [[x, y], d, yes] of [[at.keep, YES, true], [at.drop, NO, false]] as [Point, string, boolean][]) {
+    const on = overlay.offer === `${i.id} ${yes}`;
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+    c.fillStyle = yes ? paint.accent.top.slice(0, 7) : paint.dark ? "#262B3D" : "#FFFFFF";
+    c.fill();
+    c.strokeStyle = yes ? c.fillStyle : on ? paint.text : paint.line;
+    c.lineWidth = (yes && on ? 3 : 1.2) / z;
+    c.stroke();
+    c.save();
+    c.translate(x, y);
+    c.scale(0.8 / z, 0.8 / z);
+    c.translate(-10, -10);
+    c.strokeStyle = yes ? paint.accent.text || "#FFFFFF" : paint.text;
+    c.lineWidth = 2;
+    c.lineCap = c.lineJoin = "round";
+    c.stroke(new Path2D(d));
+    c.restore();
+  }
+}
 /** The small sign on the lower edge of a closed box: how many parts are in it. Pressed, it goes in. */
 export function doorOf(i: Item, r: Rect = i): Rect | null {
   const n = inner.get(i.id);
@@ -1041,7 +1093,8 @@ export function dotsOf(i: Item, r: Rect): number[] {
 export function corners(r: Rect): number[] {
   const small = Math.min(r.w, r.h) * view.zoom, one = selection.size === 1 ? items.get([...selection][0]!) : undefined;
   const badged = one && (one.kind === "box" || one.kind === "note" || one.kind === "image") && signs(one).length > 0;
-  return small > 34 ? (badged ? [1, 2, 3] : [0, 1, 2, 3]) : small > 9 ? [2] : [];
+  // Where the cross of a suggestion is there is no room for a handle.
+  return small > 34 ? [0, 1, 2, 3].filter((k) => !(k === 0 && badged) && !(k === 1 && one?.maybe)) : small > 9 ? [2] : [];
 }
 
 function chosen(now: number, ways: Map<string, Route>): void {
@@ -1166,7 +1219,7 @@ export function render(now: number): void {
     const start = arrivals.get(i.id);
     if (start !== undefined && start > now) return;
     const part = start === undefined ? 1 : ease(Math.min(1, (now - start) / ARRIVE));
-    c.globalAlpha = (app.onlyOpen && !isOpen(i) && !inner.get(i.id)?.open ? 0.16 : 1) * (i === ahead ? 1 : dim) * (overlay.sinks && selection.has(i.id) ? 0.3 : 1);
+    c.globalAlpha = (app.onlyOpen && !isOpen(i) && !inner.get(i.id)?.open ? 0.16 : 1) * (i === ahead ? 1 : dim) * (overlay.sinks && selection.has(i.id) ? 0.3 : 1) * (i.maybe ? 0.62 : 1) * (overlay.walk && !overlay.walk.has(i.id) ? 0.13 : 1);
     if (i.kind === "arrow") {
       const r = ways.get(i.id);
       const box = r && around(r.points.map(([x, y]) => ({ x: x - 100, y: y - 40, w: 200, h: 80 })));
@@ -1206,7 +1259,7 @@ export function render(now: number): void {
   };
   for (const i of inOrder()) draw(i);
   c.globalAlpha = 1;
-  if (!app.onlyOpen) legend();
+  if (!app.onlyOpen && !overlay.walk) legend();
   if (overlay.draft) {
     c.globalAlpha = 1;
     if (overlay.draft.kind === "arrow") {
@@ -1216,6 +1269,8 @@ export function render(now: number): void {
   }
   c.globalAlpha = 1;
   if (!overlay.quiet && !overlay.sinks) chosen(now, ways);
+  // Above everything, at full strength.
+  if (!app.editing) for (const i of ideas()) if (hasArrived(i.id, now)) offer(i);
   const target = overlay.target && items.get(overlay.target);
   if (target) {
     c.strokeStyle = personColor();

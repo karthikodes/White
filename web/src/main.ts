@@ -12,6 +12,10 @@ import { placePointer, rememberStep } from "./chat.ts";
 import { faceOf } from "./paint.ts";
 import { dress } from "./ui.ts";
 import "./shell.ts";
+import { cage } from "./cage.ts";
+import "./walk.ts";
+import { pace } from "./hints.ts";
+import { greet } from "./welcome.ts";
 import { all, app, commit, connect, hooks, items, on, selection, tell, view } from "./state.ts";
 
 let asked = false;
@@ -49,8 +53,11 @@ dress();
 await Promise.all((["name", "under", "heading", "label"] as const).map((r) => document.fonts.load(faceOf("plain", r, false)[0].css(16)))).catch(() => {});
 const may = await enter();
 document.querySelector<HTMLElement>("#locked")!.hidden = may !== "locked";
-if (may === "in") connect();
+if (may === "in") {
+  connect();
+  void greet();
+}
 ask();
 
 // For the browser tests.
-Object.assign(window, { whiteboard: { items, all, selection, view, app, search, render, legends, onScreen, level: toLevel, enter: (id: string) => goInside(all.get(id)!), put: (list: object[]) => commit(list.map((add) => ({ add }))), drop: (id: string) => commit([{ remove: id }]) } });
+Object.assign(window, { whiteboard: { pace, cage, items, all, selection, view, app, search, render, legends, onScreen, level: toLevel, enter: (id: string) => goInside(all.get(id)!), put: (list: object[]) => commit(list.map((add) => ({ add }))), drop: (id: string) => commit([{ remove: id }]) } });

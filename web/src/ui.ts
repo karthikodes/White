@@ -5,6 +5,7 @@ import { LOOKS, full, paint, setPaint } from "./paint.ts";
 import { $, CMD, close, h, icon, keep, kept, mac, narrow, pop, row } from "./dom.ts";
 import { LINES } from "./icons.ts";
 import { LANGUAGE, NAME } from "./name.ts";
+import { NO, YES, decide, ideas } from "./maybe.ts";
 import { drawBar } from "./bar.ts";
 import { chat, connectHelp, letGo } from "./chat.ts";
 import { drawDock, stops, words } from "./dock.ts";
@@ -12,18 +13,19 @@ import { things } from "./insert.ts";
 import { openExport, takeOut } from "./takeout.ts";
 import { copyLines, keepTidy, putBack, tidy, tidying } from "./more.ts";
 import { actions, openPalette } from "./palette.ts";
-import { ALL, back, enter as goInside, hasLevels, setPreview, toLevel } from "./levels.ts";
+import { ALL, back, enter as goInside, hasLevels, setPreview, showThem, toLevel } from "./levels.ts";
 import { boxUp, duplicate, extraKeys, onPress, pick, redo, removeChosen, takeOutOf, toggleDone, undo, type Tool } from "./input.ts";
 import { overview, takeView, zoomAt } from "./motion.ts";
 import { app, here, hooks, inner, items, me, on, opened, selection, send, tell, view } from "./state.ts";
 import { note } from "./dom.ts";
+import { post } from "./key.ts";
 import "./start.ts";
 
 onPress(() => {
   close();
   letGo();
 });
-hooks.note = (t) => note(t, 9000);
+hooks.note = (t, ms = 9000, act) => note(t, ms, act);
 
 // Top right
 
@@ -66,8 +68,12 @@ const wish = {
   light: ({ light: "day", day: "day", dark: "night", night: "night" }[kept("theme") ?? ""] ?? "auto") as "auto" | "day" | "night",
 };
 const isNight = () => (wish.light === "auto" ? night.matches : wish.light === "night");
-export function dress(to: Partial<typeof wish> = {}): void {
+export type Wish = "auto" | "day" | "night" | "notebook";
+export const worn = (): Wish => (wish.look === "notebook" ? "notebook" : wish.light);
+/** What the person chose is kept by the program too, so that the window on a Mac and every browser agree. `told`: it said so. */
+export function dress(to: Partial<typeof wish> = {}, told = false): void {
   Object.assign(wish, to);
+  if ((to.look || to.light) && !told) void post("/setup", { look: worn() }).catch(() => {});
   if (to.look) keep("look", to.look);
   if (to.light) keep("theme", to.light);
   setPaint(LOOKS[wish.look === "notebook" ? "notebook" : isNight() ? "night" : "day"]);
@@ -76,13 +82,13 @@ export function dress(to: Partial<typeof wish> = {}): void {
   root.classList.toggle("drawn", p.drawn);
   // The buttons are made of the same glass or paper as the board.
   const all: Record<string, string> = {
-    board: p.board, text: p.text, soft: p.second, coral: p.coral, hurts: p.hurts.edge, me: p.me, line: p.line, patch: p.patch, mark: full("yellow"), badge: p.badge.back, "accent-flat": p.accent.top.slice(0, 7),
+    board: p.board, text: p.text, soft: p.second, coral: p.coral, hurts: p.hurts.edge, me: p.me, line: p.line, patch: p.patch, mark: full("yellow"), badge: p.badge.back, dots: p.dots, "accent-flat": p.accent.top.slice(0, 7),
     ...Object.fromEntries(Object.entries(u).map(([k, v]) => [k.replace("_", "-"), v])), font: `"${u.font}", sans-serif`, title: `"${u.title}", sans-serif`,
   };
   for (const [name, value] of Object.entries(all)) root.style.setProperty(`--${name}`, value);
   // The ground lies behind the canvas, so it costs nothing while things move.
   const clouds = p.clouds.map(([x, y, w, h, end, c]) => `radial-gradient(${+w! * 100}% ${+h! * 100}% at ${+x! * 100}% ${+y! * 100}%, ${c} 0, ${c}00 ${+end! * 100}%)`);
-  $("#board").style.background = $("#wall").style.background = [...(p.grain ? [`url(${grain()})`] : []), ...clouds, p.fade.length ? `linear-gradient(${p.fade[0]}, ${p.fade[1]} 80%, ${p.fade[2]})` : `linear-gradient(${p.board}, ${p.board})`].join();
+  root.style.setProperty("--ground", [...(p.grain ? [`url(${grain()})`] : []), ...clouds, p.fade.length ? `linear-gradient(${p.fade[0]}, ${p.fade[1]} 80%, ${p.fade[2]})` : `linear-gradient(${p.board}, ${p.board})`].join());
   document.querySelectorAll("meta[name=theme-color]").forEach((m) => m.setAttribute("content", p.board));
   send({ t: "look", look: p.key });
   drawBar(true);
@@ -102,6 +108,11 @@ function grain(): string {
   return (paper = c.toDataURL());
 }
 night.addEventListener("change", () => dress());
+/** What the program keeps. As long as it knows nothing, what this browser kept so far counts. */
+hooks.look = (look) => {
+  if (!look) return void ((kept("look") || kept("theme")) && dress({ look: wish.look, light: wish.light }));
+  if (look !== worn()) dress(look === "notebook" ? { look } : { look: "glass", light: look as "auto" }, true);
+};
 on("link", () => app.linked && send({ t: "look", look: paint.key }));
 
 function looks(): void {
@@ -124,13 +135,13 @@ $("#menu").onclick = () => {
   });
   name.addEventListener("keydown", (e) => e.key === "Enter" && (name.blur(), close()));
   pop($("#menu"), [
-    row("Find or do something", openPalette, `${CMD}K`), row("Show everything", () => overview(), "1"),
+    row("Find or do something", openPalette, `${CMD}K`), row("Show everything", () => overview(), "1"), row("Walk through it", () => extraKeys.w!(), "W"),
     ...(narrow() && app.redo ? [row("Redo", redo)] : []),
     h("hr"),
     row("Look: glass or notebook, day or night", looks),
     h("button", { class: "row", "aria-pressed": words.on, on: () => { close(); words.on = !words.on; } }, "Words under the buttons"),
     h("label", { class: "row" }, "Your name", name),
-    row("Connect an agent", connectHelp), h("button", { class: "row keys", on: () => { close(); shortcuts(); } }, "Shortcuts", h("kbd", {}, "?")),
+    row(`Set up ${NAME}`, () => hooks.setUp()), row("Connect an agent", connectHelp), h("button", { class: "row keys", on: () => { close(); shortcuts(); } }, "Shortcuts", h("kbd", {}, "?")),
     h("p", { class: "small" }, `Saved in ${app.file}`),
   ]);
 };
@@ -144,7 +155,7 @@ function shortcuts(): void {
     ["Select more", "Shift and click"], ["Copy while dragging", "Alt and drag"], ["No snapping", `${mac ? "⌘" : "Ctrl"} and drag`],
     ["Join two items", "drag a dot next to an item"], ["Done, not done", "X"], ["Front, back", "]  ["],
     ["Duplicate", `${CMD}D`], ["Undo, redo", mac ? "⌘Z  ⇧⌘Z" : "Ctrl Z  Ctrl Y"], ["Write to the agent", "/"], ["Talk to the agent", "hold M"],
-    ["Paste", "pictures, lists, Mermaid"],
+    ["Walk through it, part by part", "W"], ["Paste", "pictures, lists, Mermaid"],
   ];
   const keys = $<HTMLDialogElement>("#keys");
   if (keys.open) return keys.close();
@@ -177,13 +188,21 @@ tidying.changed = () => {
 
 function drawState(): void {
   const s = $("#state");
+  const t = app.linked ? app.trouble : null, bar = $("#unsaved");
   s.className = app.trouble || !app.linked ? "bad" : "";
   const lost = {
     away: `${NAME} is not running. Start it again, your changes wait here.`,
     locked: `${NAME} was started again. Open ${NAME} once, and this page goes on by itself. Nothing is lost.`,
     gone: "This board is not there any more. It may be in the trash.",
   }[app.why];
-  s.textContent = app.trouble ?? (app.linked || !app.ready ? "" : lost);
+  s.textContent = t ? (t.unsaved ? "" : t.text) : app.linked || !app.ready ? "" : lost;
+  bar.hidden = !t?.unsaved;
+  if (t?.unsaved && bar.dataset.says !== t.text) {
+    bar.dataset.says = t.text;
+    // The page itself goes along when the program says "moved".
+    const go = h("button", { type: "button", class: "yes", on: () => void post("/unsaved/new").catch((e) => note((e as Error).message, 9000)) }, "Save as a new board");
+    bar.replaceChildren(h("p", {}, h("b", {}, "This board is not being saved. "), t.text), go);
+  }
 }
 
 let lost = 0;
@@ -234,6 +253,26 @@ actions.push(
   { name: "Night", also: "theme dark colours", when: () => paint.key !== "night", run: () => dress({ look: "glass", light: "night" }) },
   { name: "Day", also: "theme light colours", when: () => paint.key !== "day", run: () => dress({ look: "glass", light: "day" }) },
   { name: "Notebook", also: "theme paper ink sketch", when: () => paint.key !== "notebook", run: () => dress({ look: "notebook" }) },
+  { name: `Set up ${NAME}`, also: "welcome questions settings look agent start", run: () => hooks.setUp() },
   { name: "Connect an agent", also: "mcp claude codex", run: connectHelp },
   { name: "Shortcuts", key: "?", also: "help keys", run: shortcuts },
 );
+
+// What agents suggest, all at once
+
+const maybes = $("#maybes");
+let suggested = "";
+function drawIdeas(): void {
+  const some = ideas(), by = [...new Set(some.map((i) => i.by).filter(Boolean))], who = by.length === 1 ? by[0]! : "Your AI";
+  const now = !some.length ? "" : narrow() ? `${some.length} ${some.length === 1 ? "idea" : "ideas"}` : `${who} suggests ${some.length === 1 ? "one thing" : `${some.length} things`}`;
+  if (now === suggested) return;
+  suggested = now;
+  maybes.hidden = !now;
+  maybes.replaceChildren(
+    h("button", { title: "Show them", on: () => showThem(ideas().map((i) => i.id), 1, true) }, now),
+    h("button", { class: "yes", on: () => decide(ideas(), true) }, icon(YES), some.length > 1 ? "Keep all" : "Keep"),
+    h("button", { on: () => decide(ideas(), false) }, icon(NO), some.length > 1 ? "Drop all" : "Drop"),
+  );
+}
+on(["items", "level"], drawIdeas);
+addEventListener("resize", drawIdeas);

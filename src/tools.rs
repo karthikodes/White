@@ -29,16 +29,17 @@ Keep what they arranged. After drawing, say one line and wait, until they are fi
 const RULES: &str = "one thing per line. Words are names: new ones make an item, known ones refer to it.
 API -> Orders: label   also A -> B -> C, <-> both ways, -- plain, ..> dashed
 Backend:   a section, indent what is in it
-Prices:   a table, if what is indented are rows: | Apples | 3 |. First the head, later only rows that change. Prices [bars]: numbers as bars
-inside Orders:   the inside of a box, indented, for detail: about nine boxes on a level. From elsewhere: Orders / Cache
+Prices:   a table, if rows are indented: | Apples | 3 |. First the head, later only changed rows. Prices [bars]: numbers as bars
+inside Orders:   the inside of a box, indented, for detail, about nine on a level. From elsewhere: Orders / Cache
 ! pain  ? question  = decision  * idea  [ ] task  [x] done task  - note
 API: one short line under its name
-Orders [db, icon cart]   details of a new or known item, always in square brackets: rectangle ellipse diamond pill db text, a colour, fill, \
-dashed, small, works partly later suggested hurts done, in Backend, on the page, right of X
-Costs [heading]   begins a part of the board   --- a line above what comes next   [green] means paid
+Orders [db, icon cart]   details of a new or known item, in brackets: rectangle ellipse diamond pill db text, a colour, fill, \
+dashed, small, works partly later pick hurts done, in Backend, on the page, right of X
+* Gift card [maybe]   your own ideas, also when asked: pale until kept
+Costs [heading]   begins a part   --- a line between   [green] means paid
 Old words => New words   remove X   remove A -> B
-# board title   // what you are drawing, for the person
-Words may hold **bold**, `code`, [link](https://...). Quote words with an arrow, colon or bracket in them. Skip places and colours unless they matter: the board lays things out.";
+# board title   // what you draw, for the person
+Words may hold **bold**, `code`, [link](https://...). Quote words that hold an arrow, colon or bracket. Skip places and colours unless they matter: the board lays things out.";
 
 /// MCP over HTTP, for agents that are given an address and a key instead of a program to start.
 #[derive(Clone)]
@@ -249,9 +250,13 @@ impl Hands {
             return Ok(crate::order::order(&crate::unfold::unfold(&board, &board.tree(), inside.as_deref(), level_in(args), &Default::default()).board).words());
         }
         let (lines, changes) = self.hub.news(&who.key);
+        let styles = crate::styles::Styles::of_page(&self.hub).names();
         let s = self.hub.state();
         let what = Look { only_open: yes(["open", "only_open"]), inside: inside.as_deref(), level: level_in(args), places: yes(["places", "place"]) };
         let mut out = vec![words::board(&s, &what, &who.key, &self.hub)];
+        if let Some(names) = styles {
+            out.push(format!("--- saved styles, by name in brackets: {names}"));
+        }
         if !lines.is_empty() || !changes.is_empty() {
             out.push("--- new".into());
             out.extend(lines);
@@ -300,7 +305,7 @@ impl Hands {
                 a.all
             }
             None => {
-                let mut reader = Reader::default();
+                let mut reader = Reader::on(&self.hub);
                 let numbered = reader.number(&lines);
                 self.hub.draw(who, &mut reader, numbered, Draw::default())
             }
@@ -515,6 +520,10 @@ pub async fn call(
         other => wrong(format!("There is no tool \"{other}\".")),
     };
     hub.agent(who, Mood::Working, "Thinking");
+    // "Done" means that it is in the file.
+    if !matches!(name, "look" | "picture") {
+        tokio::task::block_in_place(|| hub.save());
+    }
     (on_page(house, &hub, answer), Some(hub.id.clone()))
 }
 
@@ -533,6 +542,12 @@ fn on_page(house: &House, hub: &Hub, mut answer: CallToolResult) -> CallToolResu
     match answer.content.last_mut().and_then(|c| c.as_text().map(|t| t.text.clone())) {
         Some(t) => *answer.content.last_mut().unwrap() = ContentBlock::text(format!("{t}\n--- {place}")),
         None => answer.content.push(ContentBlock::text(format!("--- {place}"))),
+    }
+    if let Some(line) = hub.not_saved() {
+        match answer.content.first().and_then(|c| c.as_text().map(|t| t.text.clone())) {
+            Some(t) => answer.content[0] = ContentBlock::text(format!("{line}\n{t}")),
+            None => answer.content.insert(0, ContentBlock::text(line)),
+        }
     }
     answer
 }

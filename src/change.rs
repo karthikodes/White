@@ -84,12 +84,12 @@ fn tidy_names(raw: &Fields, notes: &mut Vec<String>, who: &str) -> Fields {
             "meanings" | "role" => "meaning",
             other => other,
         };
-        if v.is_null() && !matches!(field, "meaning" | "done" | "text" | "level") {
+        if v.is_null() && !matches!(field, "meaning" | "done" | "maybe" | "text" | "level") {
             continue;
         }
         const KNOWN: &[&str] = &[
             "id", "kind", "shape", "x", "y", "w", "h", "from", "to", "start", "end", "text", "color", "style", "size",
-            "font", "align", "cols", "from_row", "to_row", "state", "icon", "meaning", "done", "points", "heads", "place", "inside", "level", "rule",
+            "font", "align", "cols", "from_row", "to_row", "state", "icon", "meaning", "done", "maybe", "points", "heads", "place", "inside", "level", "rule",
         ];
         if !KNOWN.contains(&field) {
             notes.push(format!("{who}: ignored `{key}`, there is no such field."));
@@ -273,6 +273,8 @@ pub struct Context<'a> {
     pub at: Option<(f64, f64)>,
     /// The box the person is in: `view` and `at` are places in it, and new things go there if nobody says otherwise.
     pub level: Level,
+    /// The person wants an AI to draw its ideas right away, so its word that something is only one does not count.
+    pub firm: bool,
     /// Rows of forms this board may follow.
     pub forms: &'a [crate::page::Rows],
 }
@@ -283,7 +285,7 @@ pub static NOTHING_HELD: std::sync::LazyLock<HashSet<String>> = std::sync::LazyL
 
 impl Default for Context<'_> {
     fn default() -> Self {
-        Context { agent: "", person: "the person", held: &NOTHING_HELD, untold: &NOTHING_UNTOLD, view: None, again: HashSet::new(), down: false, at: None, level: None, forms: &[] }
+        Context { firm: false, agent: "", person: "the person", held: &NOTHING_HELD, untold: &NOTHING_UNTOLD, view: None, again: HashSet::new(), down: false, at: None, level: None, forms: &[] }
     }
 }
 
@@ -315,8 +317,28 @@ impl Context<'_> {
     }
 }
 
+/// The same without any `maybe: true`. Saying that something is no suggestion still counts.
+fn without_maybe(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => Value::Object(m.iter().filter(|(k, v)| *k != "maybe" || !(**v == true || **v == "true")).map(|(k, v)| (k.clone(), without_maybe(v))).collect()),
+        Value::Array(a) => Value::Array(a.iter().map(without_maybe).collect()),
+        v => v.clone(),
+    }
+}
+
 pub fn change(board: &Board, input: &Fields, ctx: &Context) -> Result<(Board, Report), Vec<String>> {
-    work_out(board, input, ctx).map_err(|mut errors| {
+    let firm: Fields;
+    let input = if ctx.firm {
+        firm = input.iter().map(|(k, v)| (k.clone(), without_maybe(v))).collect();
+        &firm
+    } else {
+        input
+    };
+    let done = work_out(board, input, ctx).map(|(mut after, report)| {
+        after.suggest_along(board);
+        (after, report)
+    });
+    done.map_err(|mut errors| {
         for e in &mut errors {
             let gone = ctx.untold.iter().find(|(id, u)| u.gone && e.contains(&format!("there is no item \"{id}\"")));
             if let Some((_, u)) = gone {
@@ -1472,6 +1494,7 @@ fn follow_arrows(desk: &mut Desk, section: &str, plain: &HashSet<String>, wrap: 
     } else if let Some(first) = desk.board.get(&inside[0]).map(|i| (i.kind, i.w)).filter(|f| matches!(f.0, Kind::Box | Kind::Note)) {
         if inside.iter().all(|i| desk.board.get(i).is_some_and(|i| (i.kind, i.w) == first)) {
             let columns = match inside.len() {
+                _ if crate::page::steps(desk, section).is_some() => 1,
                 n @ 1..=3 => n,
                 4 => 2,
                 5 | 6 | 9 => 3,

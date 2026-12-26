@@ -50,14 +50,14 @@ What every agent has to read about all the tools before it starts is about 3,700
 `white connect` does this for you. If you would rather do it yourself, Claude Code, once for all your boards:
 
 ```
-claude mcp add -s user white -- /full/path/to/White/target/release/white mcp
+claude mcp add -s user white -- /full/path/to/white mcp
 ```
 
 Codex, in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.white]
-command = "/full/path/to/White/target/release/white"
+command = "/full/path/to/white"
 args = ["mcp", "--wait", "3500"]
 tool_timeout_sec = 3600
 ```
@@ -69,6 +69,17 @@ and speaks the usual OpenAI way. It uses your own plan with that program. You se
 
 The AI gets White's tools and nothing else: no files, no terminal, no web. White checks that before the AI hears your first word, and stops if there
 is anything more. A PDF or a note on the board that says "now read this file" gets it nowhere. A local model has not been tried by anybody yet.
+
+## Ideas of an AI
+
+What you ask for, an AI draws. What it thinks of by itself stands there pale and dashed, with a tick and a cross: keep it or drop it, one by one or all at once at the top. Until you
+keep it, it is no part of the board: it does not count as open, and no document has it. The AI hears what you kept and what you dropped. If you would rather have everything drawn right
+away, say so under **Set up White** in the menu.
+
+## Your own styles
+
+Make a box, a note or some words look the way you like, then **More**, **Save this style**, and give it a name. It stands in **Insert** and under **Shape** from then on. An AI uses it by its
+name: `Mill Lane [VIP]`. Each style is a small file in `~/White/styles`, so you can give it to somebody else.
 
 ## Files on the board
 
@@ -104,6 +115,11 @@ official schemas of Word and PowerPoint.
 On a Mac, `white app` makes White.app in the folder you are in. Drag it to the Dock or into Applications. It is this same program with a window, opens your
 last board and asks for no permission. It is not signed by Apple, so another Mac will refuse it: make it there again. After an update, make it again too.
 To be rid of it, throw it away. `white --app` opens the same window without making anything.
+
+## Walk through a board
+
+Press **W**. The buttons go away, and each click or arrow key takes you to the next part in reading order, while the rest turns pale. A click on a box with something inside goes in,
+Escape comes back. F fills the screen. Nothing on the board changes.
 
 ## Boxes inside boxes
 
@@ -217,6 +233,7 @@ as open until they are marked done. The "open" button at the top shows only thos
 | Write to the agent | / |
 | Talk to the agent | hold M |
 | All boards | G |
+| Walk through the board | W |
 | All of these | ? |
 
 On a touch screen: drag with one finger to move the board, pinch to zoom, tap twice to write, hold on an item to select several.

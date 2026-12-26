@@ -128,7 +128,9 @@ function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend
   const most = Math.max(0, Math.min(bend.by, room));
   const from = bend.atStart ? p1 : q1, by = bend.atStart ? most : -most;
   const turn: Point = [from[0] + da[0] * by, from[1] + da[1] * by];
-  const turned = facing || sa === FREE || sb === FREE ? 0 : TURNED;
+  let turned = facing || sa === FREE || sb === FREE ? 0 : TURNED;
+  // Into the next line of a flow, far back to the left: out at the bottom and in at the top. At the sides others come and go.
+  if (a.r.x - b.r.x - b.r.w > 240 && b.r.y - a.r.y - a.r.h >= 48) turned += (sa === 2 ? a.r.w / 2 : 0) + (sb === 0 ? b.r.w / 2 : 0);
   const left = Math.min(a.r.x, b.r.x) - STUB, right = Math.max(a.r.x + a.r.w, b.r.x + b.r.w) + STUB;
   const top = Math.min(a.r.y, b.r.y) - STUB, bottom = Math.max(a.r.y + a.r.h, b.r.y + b.r.h) + STUB;
   const shapes: [Point, Point][] = [

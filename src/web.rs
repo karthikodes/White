@@ -67,6 +67,7 @@ fn plain() -> Router<Arc<House>> {
     Router::new()
         .route("/", html())
         .route("/p/{id}", html())
+        .route("/part.html", get(|| async { crate::cage::page(page_file!("part.js")).await }))
         .route("/app.js", get(|| async { file("text/javascript; charset=utf-8", page_file!("app.js")) }))
         .route("/app.css", get(|| async { file("text/css; charset=utf-8", page_file!("app.css")) }))
         .route("/icon.svg", get(|| async { file("image/svg+xml", page_file!("icon.svg")) }))
@@ -103,6 +104,7 @@ pub fn router(house: Arc<House>) -> Router {
         .route("/bring", post(bring))
         .route("/ticket", post(|State(h): State<Arc<House>>| async move { h.ticket() }))
         .route("/stop", post(stop))
+        .route("/unsaved/new", post(save_as_new))
         .route("/agent", post(agent).layer(DefaultBodyLimit::max(LARGEST)))
         .route("/agent/here", get(agent_here))
         .route("/agent/left", post(|State(h): State<Arc<House>>, Query(q): Query<HashMap<String, String>>| async move { h.agent_gone(q.get("key").map_or("", String::as_str)) }))
@@ -122,6 +124,8 @@ pub fn router(house: Arc<House>) -> Router {
         .route("/export.png", get(export_png))
         .merge(crate::voice::routes())
         .merge(crate::frame::routes())
+        .merge(crate::styles::routes())
+        .merge(crate::setup::routes())
         .with_state(house.clone())
         .nest_service("/mcp", mcp)
         .layer(middleware::from_fn_with_state(house.clone(), with_key));
@@ -152,12 +156,11 @@ async fn from_here(request: Request, next: Next) -> Response {
     let h = response.headers_mut();
     h.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        header::HeaderValue::from_static(
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws:; frame-ancestors 'none'",
-        ),
-    );
+    // The frame of a part may show its one page and nothing else, wherever it would like to go.
+    let policy = format!("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws:; frame-src http://{host}/part.html; frame-ancestors 'none'");
+    if let Ok(v) = header::HeaderValue::from_str(&policy) {
+        h.entry(header::CONTENT_SECURITY_POLICY).or_insert(v);
+    }
     response
 }
 
@@ -302,10 +305,22 @@ async fn bring(State(house): State<Arc<House>>, Page(hub): Page, axum::Json(ask)
     house.bring(ask["agent"].as_str().unwrap_or(""), &hub.id).map_or_else(refused, |()| StatusCode::OK.into_response())
 }
 
-async fn stop(State(house): State<Arc<House>>, Query(q): Asked) -> StatusCode {
+async fn stop(State(house): State<Arc<House>>, Query(q): Asked) -> Response {
+    let lost = house.only_in_memory();
+    if !lost.is_empty() && !q.contains_key("anyway") {
+        return (StatusCode::CONFLICT, format!("{NAME} goes on, because this would be lost:\n{}", lost.join("\n"))).into_response();
+    }
     house.for_newer.store(q.get("for").is_some_and(|f| f == "newer"), Ordering::Relaxed);
     house.stop.notify_one();
-    StatusCode::OK
+    StatusCode::OK.into_response()
+}
+
+/// Goes on in a new file with a board that cannot be saved.
+async fn save_as_new(State(house): State<Arc<House>>, Page(hub): Page) -> Response {
+    match tokio::task::block_in_place(|| house.save_as_new(&hub.id)) {
+        Ok(new) => axum::Json(json!({ "page": new.id })).into_response(),
+        Err(e) => (StatusCode::CONFLICT, e).into_response(),
+    }
 }
 
 // Agents that come in through `white mcp`
@@ -615,7 +630,7 @@ async fn export_png(Page(hub): Page, Query(q): Query<HashMap<String, String>>) -
 fn whole(hub: &Hub, ask: &Value) -> crate::office::Page {
     let (title, board) = {
         let s = hub.state();
-        (s.title.clone(), s.board.clone())
+        (s.title.clone(), s.board.kept())
     };
     let mut p = crate::office::Page { from: ask["inside"].as_str().filter(|b| board.get(b).is_some()).map(str::to_string), title, board, files: hub.files() };
     if let Some(from) = p.from.as_deref().and_then(|f| p.board.get(f)) {
@@ -749,7 +764,7 @@ where
 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     hub.agent(&who, Mood::Working, "Drawing");
-    let mut reader = Reader::default();
+    let mut reader = Reader::on(&hub);
     let (mut rest, mut chunk) = (vec![], vec![0u8; 64 * 1024]);
     let mut all = Drawn::default();
     loop {
@@ -781,6 +796,7 @@ where
         hub.save();
         form
     });
-    let _ = write.write_all(format!("{}{place}\n{form}", tools::summary(&all)).as_bytes()).await;
+    let trouble = hub.not_saved().map(|l| format!("{l}\n")).unwrap_or_default();
+    let _ = write.write_all(format!("{trouble}{}{place}\n{form}", tools::summary(&all)).as_bytes()).await;
     let _ = write.shutdown().await;
 }

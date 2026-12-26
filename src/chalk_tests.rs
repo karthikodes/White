@@ -1128,3 +1128,154 @@ fn an_agent_reads_what_a_file_says_and_an_export_shows_its_pages() {
     let svg = crate::draw::svg(&s.board, None, crate::paint::paint(""), false, &files).svg;
     assert!(svg.contains("href=\"data:image/png;base64,"));
 }
+
+#[test]
+fn a_suggestion_waits_until_it_is_kept_and_takes_along_what_belongs_to_it() {
+    let h = hub("maybe");
+    draw(&h, "Shop -> Orders");
+    let d = draw(&h, "Loyalty card [maybe] -> Shop: brings people back\nIdeas [maybe]:\n  Gift boxes\n  ? Who packs them?\nIdeas for later [maybe]\ninside Ideas for later:\n  One -> Two\nShop [maybe]");
+    let maybe = || {
+        let s = h.state();
+        let mut all: Vec<String> = s.board.items.values().filter(|i| i.maybe && i.is_solid()).map(|i| i.text.clone()).collect();
+        all.sort();
+        (all, s.board.arrows().filter(|a| a.maybe).count())
+    };
+    // The shop was there before, so it stays. Everything else is only suggested, with the arrow and what is inside.
+    assert_eq!(maybe(), (["Gift boxes", "Ideas", "Ideas for later", "Loyalty card", "One", "Two", "Who packs them?"].map(String::from).to_vec(), 2), "{:?}", d.problems);
+    let said = text(&h.state().board);
+    assert!(said.contains("Loyalty card [maybe] -> Shop: brings people back [maybe]") && said.contains("Ideas [maybe]:") && said.contains("  ? Who packs them? [maybe]"), "{said}");
+    // It does not count as open, and no document has it.
+    let kept = h.state().board.kept();
+    assert_eq!((kept.solids().count(), kept.arrows().count()), (2, 1));
+    assert_eq!(h.state().board.items.values().filter(|i| i.is_open()).count(), 0);
+    // Said again it changes nothing, and what is written can be read.
+    let again = draw(&h, &said);
+    assert_eq!((maybe().0.len(), again.problems), (7, vec![]), "{said}");
+    // An arrow can be suggested alone. One that is there already does not become a suggestion.
+    let d = draw(&h, "Orders -> Shop: thanks [maybe]\nShop -> Orders: [maybe]");
+    assert_eq!((maybe().1, d.problems), (3, vec![]));
+    // It has nothing to do with something else that is kept.
+    draw(&h, "Biscuits [maybe]\nBiscuits [keep]");
+    draw(&h, "Biscuits 2 [maybe]");
+    draw(&h, "Biscuits 2 [keep]");
+    assert_eq!(maybe().1, 3);
+    draw(&h, "Orders -> Shop: [keep]");
+    assert_eq!(maybe().1, 2);
+    draw(&h, "Ideas [keep]\nLoyalty card [keep]");
+    assert_eq!(maybe(), (["Ideas for later", "One", "Two"].map(String::from).to_vec(), 1));
+    draw(&h, "Ideas for later [keep]");
+    assert_eq!(maybe(), (vec![], 0));
+    assert!(h.state().board.items.values().any(|i| i.is_open()));
+    // An agent hears what became of its ideas.
+    draw(&h, "Free cup [maybe]\nTea [maybe]");
+    told(&h);
+    let id = |w: &str| item(&h.state().board, w).id.clone();
+    let (cup, tea) = (id("Free cup"), id("Tea"));
+    h.person_change(1, 1, &[json!({ "set": cup, "to": { "maybe": null } }), json!({ "remove": tea })], None);
+    let news = told(&h);
+    assert!(news.contains("changed \"Free cup\": kept it") && news.contains("dropped the suggestion Tea"), "{news}");
+}
+
+#[test]
+fn the_way_into_a_box_can_have_details_of_the_box() {
+    let b = board("inside-details", "Shop -> Orders\ninside Orders [db, teal]:\n  Table [note]\n  Index -> Table\ninside Backups [dashed]:\n  Nightly\n");
+    let orders = item(&b, "Orders");
+    assert_eq!((orders.kind, orders.shape, orders.color.as_str()), (Kind::Box, Shape::Cylinder, "teal"));
+    for words in ["Table", "Index"] {
+        assert_eq!(item(&b, words).inside.as_deref(), Some(orders.id.as_str()), "{words}");
+    }
+    let backups = item(&b, "Backups");
+    assert_eq!((backups.kind, backups.style.word(), item(&b, "Nightly").inside.as_deref()), (Kind::Box, "dashed", Some(backups.id.as_str())));
+    // As `look` says it, and one step deeper.
+    let b = board("inside-look", "inside Orders [2 inside]:\n  Table\n  inside Table [red]:\n    Row\n");
+    assert_eq!((item(&b, "Row").inside.as_deref(), item(&b, "Table").color.as_str()), (Some("table"), "red"));
+    assert!(!b.items.values().any(|i| i.text.contains("inside")), "{:?}", b.items.keys());
+}
+
+#[test]
+fn marks_before_the_colon_count_for_every_kind_of_item() {
+    let b = board("colon-marks", "\
+Oven [green]: bakes
+* Spare oven [maybe]: the old one may fail
+! Rent [red]: goes up in May
+? Who [done]: opens
+[ ] Sign [blue]: before Friday [maybe]
+[x] Paint [maybe, red]: two coats
+- Note [yellow]: words
+- Array [int]: a list
+! It is late [again]: every time
+* \"Quoted [maybe]: words\"
+Team [heading]: who does what");
+    let say = |w: &str| { let i = item(&b, w); (i.color.clone(), i.maybe, i.done) };
+    assert_eq!(say("Oven\nbakes"), ("green".into(), false, None));
+    assert_eq!(say("Spare oven: the old one may fail"), ("ink".into(), true, None));
+    assert_eq!(say("Rent: goes up in May"), ("red".into(), false, None));
+    assert_eq!(say("Who: opens"), ("ink".into(), false, Some(true)));
+    assert_eq!(say("Sign: before Friday"), ("blue".into(), true, None));
+    assert_eq!(say("Paint: two coats"), ("red".into(), true, Some(true)));
+    assert_eq!(say("Note: words"), ("yellow".into(), false, None));
+    // What is no detail belongs to the words, and quotes keep everything.
+    assert_eq!(say("Array [int]: a list"), ("ink".into(), false, None));
+    assert_eq!(say("It is late [again]: every time"), ("ink".into(), false, None));
+    assert_eq!(say("Quoted [maybe]: words"), ("ink".into(), false, None));
+    assert_eq!(item(&b, "Team: who does what").kind, Kind::Text);
+}
+
+#[test]
+fn a_forgotten_colon_is_forgiven_also_after_an_icon_or_a_colour() {
+    let b = board("no-colon", "\
+Place [icon pin]
+  [ ] Shortlist sites
+  [ ] Check foot traffic
+Money [green]
+  Funding
+Orders [db]
+Budget:
+  [ ] Costs
+Place -> Budget");
+    let kind = |w: &str| item(&b, w).kind;
+    assert_eq!([kind("Place"), kind("Money"), kind("Orders"), kind("Budget")], [Kind::Section, Kind::Section, Kind::Box, Kind::Section]);
+    assert_eq!((item(&b, "Place").icon.is_empty(), item(&b, "Money").color.as_str()), (false, "green"));
+    let (p, s) = (item(&b, "Place"), item(&b, "Shortlist sites"));
+    assert!(s.x > p.x && s.y > p.y && s.x + s.w < p.x + p.w && s.y + s.h < p.y + p.h, "it lies in there");
+}
+
+#[test]
+fn the_steps_of_a_plan_stand_side_by_side_and_what_was_written_between_them_comes_after() {
+    let step = |n: &str| format!("{n}:\n  [ ] {n} one\n  [ ] {n} two\n  [ ] {n} three\n");
+    let names = ["Place", "Money", "Works", "Team", "Launch"];
+    let lines = format!("{}Menu:\n  Food\n  Drinks\n{}Place -> Money -> Works -> Team -> Launch", names[..4].iter().map(|n| step(n)).collect::<String>(), step("Launch"));
+    let b = board("steps", &lines);
+    let at: Vec<&Item> = names.iter().map(|n| item(&b, n)).collect();
+    assert!(at.windows(2).all(|w| w[1].x > w[0].x + w[0].w && w[1].y == w[0].y && w[1].h == w[0].h), "{:?}", at.iter().map(|i| i.rect()).collect::<Vec<_>>());
+    let (one, two) = (item(&b, "Team one"), item(&b, "Team two"));
+    assert!(one.x == two.x && two.y > one.y + one.h);
+    assert!(item(&b, "Menu").y > at[0].y + at[0].h);
+    // Where the way divides, or something else is in them, they are parts like any other.
+    let b = board("no-steps", &format!("{}{}{}Place -> Money\nPlace -> Works", step("Place"), step("Money"), step("Works")));
+    assert_eq!(item(&b, "Place one").y, item(&b, "Place two").y);
+}
+
+#[test]
+fn a_long_flow_of_loose_boxes_goes_on_in_a_second_line_and_what_divides_stays_together() {
+    let names: Vec<String> = (1..=13).map(|n| format!("Step number {n}")).collect();
+    let b = board("long", &names.join(" -> "));
+    let at: Vec<&Item> = names.iter().map(|n| item(&b, n)).collect();
+    let lines: Vec<f64> = at.iter().map(|i| i.y).fold(vec![], |mut l, y| { if l.last() != Some(&y) { l.push(y) }; l });
+    assert!((2..=4).contains(&lines.len()) && lines.is_sorted(), "{lines:?}");
+    let firsts: Vec<f64> = at.windows(2).filter(|w| w[1].y > w[0].y).map(|w| w[1].x).collect();
+    assert!(firsts.iter().all(|x| *x == at[0].x), "each line begins at the left: {firsts:?}");
+    // The arrow into the next line leaves at the bottom and arrives at the top, where no other arrow is.
+    let ways = crate::route::routes(&b);
+    for w in at.windows(2).filter(|w| w[1].y > w[0].y) {
+        let a = b.arrows().find(|a| a.from.as_ref() == Some(&w[0].id)).unwrap();
+        let way = &ways[&a.id].points;
+        assert!((way[0].1 - w[0].rect().bottom()).abs() < 2.0 && (way.last().unwrap().1 - w[1].y).abs() < 4.0, "{way:?}");
+    }
+    // Six stay in one line, and two ways from one box are never torn apart.
+    let b = board("short", "A one -> B two -> C three -> D four -> E five -> F six");
+    assert_eq!(item(&b, "A one").y, item(&b, "F six").y);
+    let b = board("divided", &format!("{}\nStep number 6 -> Aside -> Step number 8", names.join(" -> ")));
+    let (six, eight, aside) = (item(&b, "Step number 6"), item(&b, "Step number 8"), item(&b, "Aside"));
+    assert!(six.x < aside.x && aside.x < eight.x);
+}

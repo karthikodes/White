@@ -4,10 +4,10 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type Browser, type Page, chromium } from "playwright-core";
 import { fileURLToPath } from "node:url";
 
@@ -58,9 +58,17 @@ export interface Running {
 const all: Running[] = [];
 
 /** Folders of their own for a White, so that no test ever touches the boards of whoever runs it, or calls an AI they have. */
-export function ownFolders(): NodeJS.ProcessEnv {
+export function ownFolders(seen = true): NodeJS.ProcessEnv {
   const place = mkdtempSync(join(tmpdir(), "white-test-"));
-  const env = { ...process.env, WHITE_DATA: join(place, "data"), WHITE_HOME: join(place, "boards"), BROWSER: "/usr/bin/true", WHITE_ONLY_PATH: "" };
+  const env = { ...process.env, WHITE_DATA: join(place, "data"), WHITE_HOME: join(place, "boards"), BROWSER: "/usr/bin/true", WHITE_ONLY_PATH: "",
+    // Nobody's real settings or Applications, whatever a test does.
+    HOME: join(place, "home"), CLAUDE_CONFIG_DIR: join(place, "claude"), CODEX_HOME: join(place, "codex") };
+  mkdirSync(env.HOME);
+  // The welcome opens once on every computer. Here it has been `seen`, except in the tests about it.
+  if (seen) {
+    mkdirSync(env.WHITE_DATA, { recursive: true });
+    writeFileSync(join(env.WHITE_DATA, "setup.json"), JSON.stringify({ done: true }));
+  }
   // Whatever a test started there, also when it failed half way.
   started.push(() => {
     // One that an agent or the command line started is known by its note only.
@@ -69,6 +77,20 @@ export function ownFolders(): NodeJS.ProcessEnv {
     spawnSync(program, ["stop"], { env, timeout: 10_000 });
   });
   return env;
+}
+/** Folders of their own, with only these programs to be found. */
+export function surroundings(programs: Record<string, string>, real: string[] = []): { env: NodeJS.ProcessEnv; log: () => any[] } {
+  const bin = join(realpathSync(mkdtempSync(join(tmpdir(), "white-bin-"))), "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "package.json"), '{"type":"module"}');
+  for (const [name, text] of Object.entries(programs)) {
+    writeFileSync(join(bin, name), text.replaceAll("LOG", join(bin, `${name}.log`)));
+    chmodSync(join(bin, name), 0o755);
+  }
+  for (const r of real) symlinkSync(r, join(bin, r.split("/").at(-1)!));
+  const env: NodeJS.ProcessEnv = { ...ownFolders(), WHITE_ONLY_PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, ANTHROPIC_API_KEY: "sk-not-to-be-passed-on", CODEX_HOME: join(bin, "codex-home") };
+  mkdirSync(env.CODEX_HOME!);
+  return { env, log: () => existsSync(join(bin, "claude.log")) ? readFileSync(join(bin, "claude.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [] };
 }
 export const newFile = (name = "web-shop.json") => join(realpathSync(mkdtempSync(join(tmpdir(), "whiteboard-"))), name);
 export const note = (env: NodeJS.ProcessEnv) => JSON.parse(readFileSync(join(env.WHITE_DATA!, "running.json"), "utf8")) as { port: number; key: string; pid: number };
@@ -197,7 +219,7 @@ export async function browser(args: string[] = []): Promise<Browser> {
   started.push(() => b.close());
   return b;
 }
-export async function open(b: Browser, address: string, how: { w?: number; h?: number; dark?: boolean; touch?: boolean; scale?: number; calm?: boolean } = {}): Promise<Page> {
+export async function open(b: Browser, address: string, how: { w?: number; h?: number; dark?: boolean; touch?: boolean; scale?: number; calm?: boolean; before?: (p: Page) => Promise<unknown>; hints?: boolean } = {}): Promise<Page> {
   const c = await b.newContext({
     viewport: { width: how.w ?? 1440, height: how.h ?? 900 },
     deviceScaleFactor: how.scale ?? 1,
@@ -210,6 +232,12 @@ export async function open(b: Browser, address: string, how: { w?: number; h?: n
   p.setDefaultTimeout(5000);
   p.on("pageerror", (e) => (wrong.push(e.stack ?? e.message), console.error("PAGE ERROR", e.stack ?? e.message)));
   p.on("console", (m) => m.type() === "error" && console.error("PAGE SAYS", m.text()));
+  // The hints for the first minutes would come in between. Only the tests about them want them.
+  if (!how.hints) await p.addInitScript(() => {
+    // Not in the closed frame of a part, which has nothing to keep it in.
+    if (window === window.top) localStorage.setItem("whiteboard-hints", '{"join":3,"inside":3,"ask":3}');
+  });
+  await how.before?.(p);
   await enter(p, address);
   await p.waitForFunction(() => (window as any).whiteboard?.app.ready);
   return p;
@@ -257,3 +285,28 @@ export function pdf(pages: string[], [w, h] = [600, 800]): string {
   const xref = out.length;
   return `${out}xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer<</Size ${at.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
 }
+
+/** Whether the window of White on a Mac can be tried here, or why not. For `skip`. */
+export const noWindow = !(process.platform === "darwin" && /debug/.test(program)) && "only with a debug build on a Mac";
+/** Opens a window behind all others, does these things in it one after the other, and gives back what came of them. */
+export async function inWindow(env: NodeJS.ProcessEnv, lines: string[], file: string[] = []): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), "white-window-"));
+  writeFileSync(join(dir, "do.txt"), [...lines, "close"].join("\n"));
+  const child = spawn(program, ["window", ...file], { env: { ...env, WHITE_WINDOW_TRY: dir }, stdio: "ignore" }), ended = new Promise((done) => child.on("exit", done));
+  const late = setTimeout(() => child.kill(), 40_000);
+  await ended;
+  clearTimeout(late);
+  return existsSync(join(dir, "said.txt")) ? readFileSync(join(dir, "said.txt"), "utf8") : "nothing";
+}
+
+/** Until the board stands still. Counted in pictures and not in time: without a graphics card the next one can take longer than one thinks. */
+export const rest = (p: Page) => p.evaluate(() => new Promise<void>((done) => {
+  let last = "", same = 0, left = 400;
+  const look = () => {
+    const now = JSON.stringify((window as any).whiteboard.view);
+    same = now === last ? same + 1 : 0;
+    last = now;
+    same >= 4 || !left-- ? done() : requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+}));

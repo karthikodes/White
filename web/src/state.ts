@@ -74,7 +74,8 @@ export const app = {
   agents: [] as Agent[],
   undo: false,
   redo: false,
-  trouble: null as string | null,
+  /** What is wrong with the file. `unsaved` if something on the board is not in it. */
+  trouble: null as { text: string; unsaved: boolean } | null,
   linked: false,
   /** Why it is not linked: the program is not there, has a new key, or this page is gone. */
   why: "away" as "away" | "locked" | "gone",
@@ -101,6 +102,12 @@ export const hooks = {
   note: (_text: string, _ms?: number, _act?: [string, () => unknown]) => {},
   /** News about an AI that is called from the board. */
   ask: (_m: any): void => {},
+  /** How it should look, as the program keeps it. Nothing as long as nobody chose. */
+  look: (_look: string | null | undefined) => {},
+  /** The three questions, asked for from the menu. */
+  setUp: () => {},
+  /** This person changed something. */
+  mine: (_ops: Op[]): unknown => 0,
   /** Something was just marked as done. */
   done: (_id: string): unknown => 0,
   opened: () => {},
@@ -116,6 +123,8 @@ export const hooks = {
   settle: () => {},
   /** This page was moved to the trash. */
   gone: () => {},
+  /** This board goes on under another address. */
+  moved: (_page: string) => {},
   /** The box one was in is gone. */
   lost: () => {},
   /** Somebody else decides now where the view goes. */
@@ -371,6 +380,7 @@ export const ask = (message: object) =>
 export function commit(ops: Op[], gesture?: string): void {
   if (!ops.length) return;
   hooks.settle();
+  hooks.mine(ops);
   keep(real(ops, gesture), gesture);
 }
 /** Shows a change here without telling anybody, for the moments between two messages while something is in hand. */
@@ -424,6 +434,7 @@ function hear(m: Record<string, any>): void {
       app.undo = m.undo;
       app.redo = m.redo;
       app.trouble = m.trouble;
+      if ("look" in m) hooks.look(m.look);
       app.linked = true;
       items.clear();
       all.clear();
@@ -506,6 +517,9 @@ function hear(m: Record<string, any>): void {
     case "ask":
       hooks.ask(m);
       break;
+    case "setup":
+      if (m.look) hooks.look(m.look);
+      break;
     case "elsewhere":
       app.elsewhere = m.agents;
       tell("agents");
@@ -515,6 +529,9 @@ function hear(m: Record<string, any>): void {
       break;
     case "gone":
       hooks.gone();
+      break;
+    case "moved":
+      hooks.moved(m.page);
       break;
     case "undo":
       app.undo = m.undo;
@@ -533,7 +550,7 @@ function hear(m: Record<string, any>): void {
       hooks.note(m.text);
       break;
     case "trouble":
-      app.trouble = m.text;
+      app.trouble = m.trouble;
       tell("link");
       break;
   }

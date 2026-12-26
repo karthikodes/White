@@ -5,7 +5,10 @@ name: check
 on:
   push:
     branches: [main]
+    # Not for texts that only people read. The forms, the page for agents and the plugin are part of what is tested.
+    paths: ["**", "!**.md", "!docs/**", "frameworks/**", "skill/**", "plugin/**"]
   pull_request:
+    paths: ["**", "!**.md", "!docs/**", "frameworks/**", "skill/**", "plugin/**"]
   workflow_dispatch:
 
 permissions:

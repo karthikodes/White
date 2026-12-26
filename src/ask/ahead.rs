@@ -59,7 +59,7 @@ impl Aheads {
                 let id = event["content_block"]["id"].as_str().unwrap_or("").to_string();
                 let hub = house.page_for(who, &Start::default(), &Fields::new(), None).ok();
                 let before = hub.as_ref().map(|h| h.state().board.clone()).unwrap_or_default();
-                all.push(Ahead { part, id, json: String::new(), text: String::new(), hub, reader: Reader::default(), all: Drawn::default(), before });
+                all.push(Ahead { part, id, json: String::new(), text: String::new(), reader: hub.as_ref().map(|h| Reader::on(h)).unwrap_or_default(), hub, all: Drawn::default(), before });
             }
             Some("content_block_delta") => {
                 let Some(a) = all.iter_mut().find(|a| a.part == part) else { return };

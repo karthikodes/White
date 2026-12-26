@@ -500,7 +500,7 @@ fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Pa
     if inner.is_some() && item.style != Style::Bare && item.kind != Kind::Text {
         more_behind(out, item, &r, paint);
     }
-    let _ = write!(out, "<g{}>", if item.done == Some(true) { " opacity=\"0.6\"" } else { "" });
+    let _ = write!(out, "<g{}>", if item.maybe { " opacity=\"0.62\"" } else if item.done == Some(true) { " opacity=\"0.6\"" } else { "" });
     let words_in = if item.color == "ink" { paint.text.clone() } else { paint.words(&item.color) };
     match item.kind {
         Kind::Section => {
@@ -741,7 +741,7 @@ fn arrow(out: &mut String, item: &Item, route: &Route, paint: &Paint) {
     if item.heads == Heads::Both {
         line[0] = short_of(pts[1], pts[0], inside);
     }
-    let faded = if item.done == Some(true) { " opacity=\"0.6\"" } else { "" };
+    let faded = if item.maybe { " opacity=\"0.62\"" } else if item.done == Some(true) { " opacity=\"0.6\"" } else { "" };
     let dash = if item.style == Style::Fill { "" } else { " stroke-dasharray=\"7 6\"" };
     let (stroke, width) = if rule { (&paint.rule, if paint.drawn { 2.0 } else { 1.0 }) } else { (&color, paint.arrow) };
     let d = if paint.drawn { through(&by_hand(&eased(&line), false, seed(&item.id), 1.1), false) } else { track(&line) };

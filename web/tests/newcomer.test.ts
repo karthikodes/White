@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright-core";
-import { type AgentHands, type Running, browser, open, overHttp, pause, spot, start, stopAll } from "./kit.ts";
+import { type AgentHands, type Running, browser, open, newFile, overHttp, pause, rest, run, spot, start, stopAll } from "./kit.ts";
 
 let s: Running, b: Browser, claude: AgentHands;
 before(async () => {
@@ -404,4 +404,110 @@ test("whatever slides in stands at its place from the first frame, so a quick cl
   await p.keyboard.press("PageDown");
   await p.locator("#notes p").waitFor();
   assert.deepEqual(await off("#notes p"), [0, 6, 0]);
+});
+
+test("an idea of an AI is pale until one click keeps it or drops it", async () => {
+  const other = await start(), a = await overHttp(other.address);
+  await a.call("draw", { lines: "Shop -> Orders" });
+  await a.call("draw", { lines: "Loyalty card [maybe] -> Shop: brings people back\nIdeas [maybe]:\n  Gift boxes\n  ? Who packs them?\nOrders -> Shop: thanks [maybe]" });
+  const p = await open(b, other.address, { w: 1280, h: 760 }), bar = p.locator("#maybes");
+  await bar.getByText("Claude suggests 3 things").waitFor();
+  assert.ok(await p.locator("#open").isHidden(), "an idea is no open question yet");
+  const maybe = () => p.evaluate(() => [...(window as any).whiteboard.items.values()].filter((i: any) => i.maybe).map((i: any) => i.text).sort());
+  assert.equal((await maybe()).length, 6);
+  const click = async (words: string, keep: boolean) => {
+    const i = (await all(p)).find((i) => i.text === words), at = await spot(p, i.id);
+    // At the upper right corner, the tick left of the cross.
+    await p.mouse.click(at.x + at.w / 2 - 8 - (keep ? 26 : 0), at.y - at.h / 2);
+  };
+  await click("Loyalty card", true);
+  await p.waitForFunction(() => ![...(window as any).whiteboard.items.values()].some((i: any) => i.maybe && /Loyalty|brings/.test(i.text)));
+  await click("Ideas", false);
+  await until(p, 6);
+  assert.deepEqual(await maybe(), ["thanks"]);
+  await bar.getByText("Claude suggests one thing").waitFor();
+  // Dropped by mistake: one click brings all of it back.
+  await p.locator("#notes").getByRole("button", { name: "Undo" }).click();
+  await until(p, 9);
+  assert.equal((await maybe()).length, 4);
+  // What they became is told to whoever had the idea.
+  const heard = await a.call("look", {});
+  assert.match(heard.text, /Loyalty card -> Shop: brings people back\n/);
+  await bar.getByRole("button", { name: "Keep all" }).click();
+  await bar.waitFor({ state: "hidden" });
+  assert.deepEqual(await maybe(), []);
+  await p.locator("#open").waitFor();
+  // It is in the file as one word, and gone from there again.
+  await a.call("draw", { lines: "Free cup [maybe]" });
+  await bar.waitFor();
+  await pause(500);
+  assert.match(readFileSync(other.file, "utf8"), /"Free cup".*"maybe":\s*true/);
+  await p.evaluate(() => (window as any).whiteboard.selection.clear());
+  await click("Free cup", true);
+  await pause(600);
+  assert.ok(!readFileSync(other.file, "utf8").includes("maybe"));
+});
+
+test("three hints, each where it fits, gone with the next click, and never again once it was done", async () => {
+  const s = await start(), p = await open(b, s.address, { hints: true, calm: true }), hint = p.locator("#hint");
+  /** The pace of a test. */
+  const quick = (q = p) => q.evaluate(() => void Object.assign((window as any).whiteboard.pace, { rest: 120, pause: 0 }));
+  const says = (words: string) => p.waitForFunction((w) => { const h = document.querySelector<HTMLElement>("#hint")!; return !h.hidden && h.textContent === w; }, words);
+  const kept = () => p.evaluate(() => JSON.parse(localStorage.getItem("whiteboard-hints") ?? "{}"));
+  await quick();
+  await pause(400);
+  assert.equal(await hint.isVisible(), false, "an empty board says by itself what to do");
+  await p.evaluate(() => (window as any).whiteboard.put([{ id: "a", kind: "box", text: "Oven", x: 300, y: 260, w: 144, h: 72 }, { id: "b", kind: "box", text: "Bread", x: 700, y: 260, w: 144, h: 72 }]));
+  const a = (await spot(p, "a"))!, c = (await spot(p, "b"))!;
+  await p.mouse.click(a.x, a.y);
+  await says("Drag this to connect two boxes");
+  // It points at the plus on the right, lies on nothing that can be pressed, and takes no click.
+  const at = (await hint.boundingBox())!, plus = { x: a.x + a.w / 2 + 24, y: a.y };
+  assert.ok(at.x < plus.x && at.x + at.width > plus.x && at.x > a.x + a.w / 2 && at.y > plus.y && at.y - plus.y < 40, JSON.stringify({ at, plus }));
+  await p.mouse.move(plus.x, plus.y);
+  await p.mouse.down();
+  assert.equal(await hint.isVisible(), false);
+  await p.mouse.move(c.x, c.y, { steps: 6 });
+  await p.mouse.up();
+  await p.waitForFunction(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.kind === "arrow"));
+  assert.equal((await kept()).join, 3, "who has done it needs no hint");
+
+  // A box with something in it, drawn by somebody else.
+  await run(["draw", s.file], ["inside Oven:", "  Door -> Heat"], 0, s.env);
+  await p.waitForFunction(() => (window as any).whiteboard.all.size > 5);
+  await rest(p);
+  await p.mouse.click(500, 640);
+  await says("Double click to go inside");
+  const now = (await spot(p, "a"))!;
+  await p.mouse.dblclick(now.x, now.y);
+  await p.waitForFunction(() => (window as any).whiteboard.items.size && !document.querySelector<HTMLElement>("#path")!.hidden);
+  assert.equal((await kept()).inside, 3);
+  await p.keyboard.press("Escape");
+  await p.waitForFunction(() => document.querySelector<HTMLElement>("#path")!.hidden);
+  await rest(p);
+
+  await p.evaluate(() => (window as any).whiteboard.put([{ id: "d", kind: "box", text: "Shop", x: 300, y: 460, w: 144, h: 72 }, { id: "e", kind: "box", text: "Till", x: 700, y: 460, w: 144, h: 72 }]));
+  await says("Ask an AI about this board");
+  const ask = (await p.locator("#ask").boundingBox())!, over = (await hint.boundingBox())!;
+  assert.ok(over.y + over.height <= ask.y && over.x < ask.x + ask.width / 2 && over.x + over.width > ask.x + ask.width / 2, JSON.stringify({ ask, over }));
+  // One that is never followed comes three times.
+  for (let k = 0; k < 2; k++) {
+    await p.mouse.click(200 + 90 * k, 700);
+    assert.equal(await hint.isVisible(), false);
+    await says("Ask an AI about this board");
+  }
+  await p.mouse.click(500, 700);
+  await pause(500);
+  assert.equal(await hint.isVisible(), false);
+  assert.deepEqual(await kept(), { join: 3, inside: 3, ask: 3 });
+
+  // Somebody with other boards knows their way, also in a browser that has never seen a hint.
+  const other = newFile("other.board.json");
+  await run(["draw", other], ["One", "Two", "Three", "Four", "Five"], 0, s.env);
+  const q = await open(b, s.address, { hints: true, calm: true });
+  await quick(q);
+  await q.mouse.click(500, 700);
+  await pause(700);
+  assert.equal(await q.locator("#hint").isVisible(), false);
+  assert.deepEqual(await q.evaluate(() => JSON.parse(localStorage.getItem("whiteboard-hints")!)), { join: 3, inside: 3, ask: 3 });
 });

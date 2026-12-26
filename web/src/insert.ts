@@ -8,6 +8,8 @@ import { adding, pick, tool } from "./input.ts";
 import { chooseFiles } from "./files.ts";
 import { freeRoom } from "./more.ts";
 import { arrive } from "./motion.ts";
+import { more } from "./palette.ts";
+import { load, saved, tiles, type Saved } from "./styles.ts";
 import { commit, newId, select, toWorld } from "./state.ts";
 
 interface Thing {
@@ -20,9 +22,9 @@ interface Thing {
 }
 const middle = () => toWorld(innerWidth / 2, innerHeight * 0.42);
 /** Puts something new into free room near the middle of the screen, ready to be written over. */
-function put(i: Item): void {
+function put(i: Item, least = 0): void {
   const [x, y] = middle();
-  i.h = heightFor(i);
+  i.h = Math.max(heightFor(i), least);
   [i.x, i.y] = freeRoom(i.w, i.h, x, y);
   const gesture = newId("n");
   commit(adding([i]), gesture);
@@ -49,26 +51,35 @@ function line(): void {
   select([i.id]);
 }
 
+/** A new one in a saved style, as large as the one it was saved from. */
+const styled = (s: Saved) => put({ ...blank(newId("n"), s.fields.kind ?? "box"), ...s.fields, w: s.w } as Item, s.h);
+more.push(() => saved.map((s) => ({ name: `Insert: ${s.name}`, also: "new add style saved yours", run: () => styled(s) })));
+
 let by: HTMLElement;
 /** The drawer. Writing looks for a name, Enter takes the first. */
 export function openInsert(button: HTMLElement): void {
   by = button;
-  const find = h("input", { type: "search", placeholder: "What do you need?", "aria-label": "Find something to insert", spellcheck: false }) as HTMLInputElement, list = h("div", { class: "things" });
+  const find = h("input", { type: "search", placeholder: "What do you need?", "aria-label": "Find something to insert", spellcheck: false }) as HTMLInputElement, list = h("div", { class: "things" }), own = h("div", {});
   const show = () => {
     const q = find.value.trim().toLowerCase();
+    const mine = tiles(saved.filter((s) => !q || `${s.name} style saved yours`.toLowerCase().includes(q)), (s) => { close(); styled(s); }, show);
     const fits = THINGS.filter((t) => !q || `${t.name} ${t.also} ${t.about}`.toLowerCase().includes(q));
     list.replaceChildren(...fits.map((t) => h("button", { class: "thing", on: () => { close(); t.act(); } }, h("span", { class: "tile" }, icon(t.art)), h("span", {}, h("b", {}, t.name), h("small", {}, t.about)))),
-      ...(fits.length ? [] : [h("p", {}, "Nothing by that name yet.")]));
+      ...(fits.length || mine ? [] : [h("p", {}, "Nothing by that name yet.")]));
+    own.replaceChildren(...(mine ? [mine] : []));
   };
   find.addEventListener("input", show);
   find.addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;
     // Or the key would write a new line into what it has just made.
     e.preventDefault();
-    list.querySelector("button")?.click();
+    (own.querySelector("button") ?? list.querySelector("button"))?.click();
   });
   show();
-  pop(button, [find, list], "above");
+  pop(button, [find, own, list], "above");
+  // Another tab, or a file that somebody put there, may have made one since.
+  const shown = saved;
+  void load().then(() => saved !== shown && own.isConnected && show());
   if (matchMedia("(pointer: fine)").matches) find.focus({ preventScroll: true });
 }
 /** A small table to point at: this many columns and rows. */

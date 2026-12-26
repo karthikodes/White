@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "white",
+  "description": "White, a whiteboard that you and your AI use at the same time",
+  "owner": { "name": "White", "url": "https://github.com/karthikodes/White" },
+  "plugins": [
+    {
+      "name": "white",
+      "source": "./plugin",
+      "description": "A whiteboard that you and Claude use at the same time. It runs on your computer."
+    }
+  ]
+}

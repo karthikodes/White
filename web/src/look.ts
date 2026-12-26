@@ -41,6 +41,8 @@ export interface Item extends Rect {
   /** The name of a small icon at its corner. */
   icon: string;
   done: boolean | null;
+  /** Only suggested by an agent, and no part of the board until somebody keeps it. */
+  maybe: boolean;
   from: string | null;
   to: string | null;
   start: Point | null;
@@ -82,7 +84,7 @@ export function blank(id: string, kind: Kind): Item {
   return {
     id, kind, inside: null, shape: "rounded", x: 0, y: 0, w: 144, h: 72, text: "",
     color: "ink", style: kind === "box" || kind === "note" ? "outline" : "fill", size: "m", font: "plain", align: null,
-    meaning: null, state: null, icon: "", done: null, from: null, to: null, start: null, end: null, points: [], cols: [], from_row: "", to_row: "", heads: "end", src: "", z: 0, by: "", edited_by: "",
+    meaning: null, state: null, icon: "", done: null, maybe: false, from: null, to: null, start: null, end: null, points: [], cols: [], from_row: "", to_row: "", heads: "end", src: "", z: 0, by: "", edited_by: "",
   };
 }
 
@@ -90,7 +92,7 @@ export function blank(id: string, kind: Kind): Item {
 export const between = (from: number, to: number, v: number) => { const t = Math.max(0, Math.min(1, (v - from) / (to - from))); return t * t * (3 - 2 * t); };
 /** What an item is called: the first line in a box and a table, all words elsewhere. */
 export const nameOf = (i: Item) => (i.kind === "box" || i.kind === "table" ? i.text.split("\n", 1)[0]! : i.text);
-export const isOpen = (i: Item) => (i.done === null ? i.meaning !== null && data.open.includes(i.meaning) : !i.done);
+export const isOpen = (i: Item) => !i.maybe && (i.done === null ? i.meaning !== null && data.open.includes(i.meaning) : !i.done);
 
 export const fontSize = (kind: Kind, size: Size): number => data.sizes[kind === "box" ? "box" : kind === "section" ? "title" : kind === "arrow" ? "label" : "text"][size];
 /** The names of sections, of tables and of boxes that stand open have one size, so that they are on one line beside each other. */

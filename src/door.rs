@@ -154,7 +154,10 @@ pub async fn reach(home: &Home, port: Option<u16>, more: &[String]) -> Result<Ru
             }
             Some(r) if !asked => {
                 asked = true;
-                let _ = ask(&r, "POST", "/stop?for=newer", None).await;
+                // It goes on if something would be lost.
+                if let Err(Lost::No(why)) = ask(&r, "POST", "/stop?for=newer", None).await {
+                    return Err(why);
+                }
             }
             Some(_) => {}
             // The first start after an update can take seconds, because the system looks at the program. Only one that
@@ -261,12 +264,14 @@ pub async fn pour(r: &Running, path: &str) -> Result<(), String> {
         let _ = tokio::io::copy(&mut tokio::io::stdin(), &mut write).await;
         let _ = write.shutdown().await;
     });
-    let (mut out, mut buffer) = (tokio::io::stdout(), vec![0u8; 64 * 1024]);
+    let (mut out, mut buffer, mut unsaved) = (tokio::io::stdout(), vec![0u8; 64 * 1024], false);
     loop {
         let n = read.read(&mut buffer).await.map_err(fail)?;
         if n == 0 {
-            return Ok(());
+            return if unsaved { Err("What you drew is on the board, but the board is not saved.".into()) } else { Ok(()) };
         }
+        // It is the first line of the last answer, which comes in one piece.
+        unsaved |= String::from_utf8_lossy(&buffer[..n]).lines().any(|l| l.starts_with(crate::rescue::FIRST));
         out.write_all(&buffer[..n]).await.map_err(fail)?;
         out.flush().await.map_err(fail)?;
     }

@@ -170,6 +170,8 @@ pub fn flow(sizes: &[(f64, f64)], edges: &[Edge], down: bool) -> Vec<(f64, f64)>
         let starts: HashSet<u64> = places.values().map(|p| p.0.to_bits()).collect();
         if !down && starts.len() == members.len() && members.iter().all(|m| across(*m) > 150.0) {
             places.values_mut().for_each(|p| p.1 = 0.0);
+        } else if !down {
+            fold(&mut places, sizes, edges);
         }
         let height = members.iter().map(|m| places[m].1 + across(*m)).fold(0.0, f64::max);
         for m in &members {
@@ -367,6 +369,70 @@ fn spread(wish: &[f64], sizes: &[f64], gap: f64) -> Vec<f64> {
         }
     }
     blocks.iter().flat_map(|b| std::iter::repeat_n(b.0, b.1)).zip(&offset).map(|(v, o)| v + o).collect()
+}
+
+/// A flow that is too long to be read at once goes on in a second line, and in a third. It breaks only where one single arrow
+/// goes on, so what divides and comes together again stays in one piece.
+fn fold(places: &mut HashMap<usize, (f64, f64)>, sizes: &[(f64, f64)], edges: &[Edge]) {
+    let mut order: Vec<usize> = places.keys().copied().collect();
+    order.sort_by(|a, b| places[a].0.total_cmp(&places[b].0).then(a.cmp(b)));
+    let right = |i: usize| places[&i].0 + sizes[i].0;
+    // Pieces that cannot be broken, from left to right.
+    let mut pieces: Vec<Vec<usize>> = vec![vec![]];
+    for (k, i) in order.iter().enumerate() {
+        let before: HashSet<usize> = order[..k].iter().copied().collect();
+        let across: Vec<&Edge> = edges.iter().filter(|e| places.contains_key(&e.from) && places.contains_key(&e.to) && before.contains(&e.from) != before.contains(&e.to)).collect();
+        let clear = order[..k].iter().map(|j| right(*j)).fold(f64::NEG_INFINITY, f64::max) < places[i].0;
+        if k > 0 && clear && matches!(across[..], [one] if before.contains(&one.from)) {
+            pieces.push(vec![]);
+        }
+        pieces.last_mut().unwrap().push(*i);
+    }
+    let left = |p: &[usize]| p.iter().map(|i| places[i].0).fold(f64::INFINITY, f64::min);
+    let wide = |p: &[Vec<usize>]| p.last().unwrap().iter().map(|i| right(*i)).fold(0.0, f64::max) - left(&p[0]);
+    let lines_of = |most: f64| {
+        let mut out = vec![];
+        let mut from = 0;
+        for k in 1..=pieces.len() {
+            if k == pieces.len() || wide(&pieces[from..=k]) > most {
+                out.push(from..k);
+                from = k;
+            }
+        }
+        out
+    };
+    let tall = |p: &[Vec<usize>]| {
+        let y = p.iter().flatten().map(|i| (places[i].1, places[i].1 + sizes[*i].1)).fold((f64::INFINITY, 0.0f64), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        (y.0, y.1 - y.0)
+    };
+    // As inside a section: another line has to make it clearly larger.
+    let mut best: Option<(f64, Vec<std::ops::Range<usize>>)> = None;
+    let mut widths: Vec<f64> = (0..pieces.len()).flat_map(|a| (a..pieces.len()).map(move |b| (a, b))).map(|(a, b)| wide(&pieces[a..=b])).collect();
+    widths.sort_by(|a, b| b.total_cmp(a));
+    widths.dedup();
+    for most in widths {
+        let lines = lines_of(most);
+        let w = lines.iter().map(|l| wide(&pieces[l.clone()])).fold(0.0, f64::max);
+        let h = lines.iter().map(|l| tall(&pieces[l.clone()]).1 + crate::page::LINES).sum::<f64>() - crate::page::LINES;
+        let worth = crate::page::fits(w, h).min(crate::page::CLEAR) * 0.9f64.powi(lines.len() as i32 - 1);
+        // Of two that are equally good the one with the more even lines, which comes later.
+        if best.as_ref().is_none_or(|b| worth > b.0 * 1.02 || worth > b.0 * 0.999 && lines.len() == b.1.len() && lines.len() > 1) {
+            best = Some((worth, lines));
+        }
+    }
+    let Some((_, lines)) = best.filter(|b| b.1.len() > 1) else { return };
+    let mut top = 0.0;
+    let mut moves = vec![];
+    for l in lines {
+        let p = &pieces[l];
+        let (y, h) = tall(p);
+        moves.extend(p.iter().flatten().map(|i| (*i, (-left(&p[0]), top - y))));
+        top += h + crate::page::LINES;
+    }
+    for (i, d) in moves {
+        let p = places.get_mut(&i).unwrap();
+        *p = (p.0 + d.0, p.1 + d.1);
+    }
 }
 
 fn tree(sizes: &[(f64, f64)], edges: &[Edge], down: bool) -> Vec<(f64, f64)> {

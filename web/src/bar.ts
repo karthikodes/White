@@ -2,6 +2,7 @@
 import { COLORS, ICONS, ICON_WORDS, LOOK, MEANINGS, SHAPES, STATES, nameOf, type Font, type Item, type Kind, type Meaning, type Shape, type Size, type State, type Style } from "./look.ts";
 import { $, CMD, close, h, html, icon, narrow, pop, row, type Child, type Side } from "./dom.ts";
 import { LINES, SHAPE_ICONS } from "./icons.ts";
+import { NO, YES, decide } from "./maybe.ts";
 import { chat } from "./chat.ts";
 import { addColumn, addRow, colorOf, paintLine, removeColumn, removeRow } from "./cells.ts";
 import { at as cell } from "./table.ts";
@@ -12,6 +13,7 @@ import { enter, toggle } from "./levels.ts";
 import { openFile, pagesOf, showAll } from "./files.ts";
 import { copyLines, tidying } from "./more.ts";
 import { isPdf } from "./sharp.ts";
+import { saved, saveStyle, tiles } from "./styles.ts";
 import { openExport } from "./takeout.ts";
 import { shownRect } from "./motion.ts";
 import { meansNow, sayMeans } from "./legend.ts";
@@ -70,7 +72,7 @@ export function drawBar(anew = false): void {
   const kinds = new Set(list.map((i) => i.kind));
   const shape = common(list, "shape"), color = common(list, "color"), style = common(list, "style"), meaning = common(list, "meaning");
   const heads = common(list, "heads"), done = list.every((i) => i.done);
-  const key = JSON.stringify([[...kinds].sort(), heads, shape, color, style, meaning, common(list, "state"), done, paint.key, list.length === 1 ? list[0]!.id : list.length, pagesOf(list)?.missing, [...opened].join(), list.length === 1 && inner.has(list[0]!.id)]);
+  const key = JSON.stringify([[...kinds].sort(), heads, shape, color, style, meaning, common(list, "state"), done, common(list, "maybe"), paint.key, list.length === 1 ? list[0]!.id : list.length, pagesOf(list)?.missing, [...opened].join(), list.length === 1 && inner.has(list[0]!.id)]);
   if (key === barKey) return placeBar();
   barKey = key;
   const ids = () => [...selection];
@@ -78,7 +80,10 @@ export function drawBar(anew = false): void {
   const dot = h("span", { class: `dot ${style ?? ""}`, style: `--c:${color ? (color === "ink" && only("box") && style === "fill" ? "var(--accent)" : only("arrow", "pen") ? inLine(color) : tone(color)) : `conic-gradient(${["red", "yellow", "green", "blue", "red"].map(tone).join()})`}` });
   const table = list.length === 1 && list[0]!.kind === "table" ? list[0]! : null;
   const file = list.length === 1 && list[0]!.kind !== "section" ? list[0]!.src && list[0]! : "", pdf = pagesOf(list);
+  const idea = list.every((i) => i.maybe);
   const parts = [
+    idea && b("Keep", "Keep it", icon(YES), () => decide(chosen(), true), { class: "hi" }),
+    idea && b("Drop", "Drop it", icon(NO), () => decide(chosen(), false)),
     list.length === 1 && inner.has(list[0]!.id) && (opened.has(list[0]!.id) ? b("Close", "Close this box", icon(LINES.inside), () => toggle(list[0]!.id)) : b("Inside", "Go inside (Enter)", icon(LINES.inside), () => enter(list[0]!))),
     file && (list[0]!.kind === "box" || isPdf(list[0]!.src)) && b("Open", "Open the file (double click)", icon(LINES.open), () => void openFile(file)),
     pdf && pdf.missing > 0 && b(`All ${pdf.all}`, `Show all ${pdf.all} pages`, icon(LINES.pages), () => void showAll(pdf.section, pdf.file)),
@@ -154,9 +159,11 @@ function shapePop(by: HTMLElement, side: Side): void {
     close();
   };
   const cell = (name: string, d: string, pressed: boolean, act: () => void) => h("button", { class: "cell", "aria-label": name, title: name, "aria-pressed": pressed, on: act }, icon(d));
-  pop(by, h("div", { class: "cells", style: "--n:8" },
+  const mine = tiles(saved, (s) => { restyle(selection, s.fields); close(); });
+  pop(by, [h("div", { class: "cells", style: "--n:8" },
     ...SHAPES.map((s) => cell(s, SHAPE_ICONS[s], boxes && shape === s, to("box", s))),
-    cell("note", LINES.note, kinds.has("note"), to("note")), cell("text", LINES.text, kinds.has("text"), to("text"))), side);
+    cell("note", LINES.note, kinds.has("note"), to("note")), cell("text", LINES.text, kinds.has("text"), to("text"))),
+  ...(mine ? [h("hr"), mine] : [])], side);
 }
 const SIZES: [Size, string, string][] = [["xl", "Title", "Very thick"], ["l", "Heading", "Thick"], ["m", "Text", "Medium"], ["s", "Small", "Thin"]];
 const FONTS: [Font, string][] = [["plain", "Plain"], ["hand", "Hand"], ["code", "Code"]];
@@ -239,6 +246,7 @@ function morePop(by: HTMLElement, side: Side): void {
     ...(one && !inner.has(one.id) && ["box", "note", "text", "image"].includes(one.kind) ? [row("Go inside", () => enter(one))] : []),
     row("Export this", () => void openExport("chosen")), ...(chosen().some((i) => i.kind !== "arrow") ? [row("Put in a box", boxUp)] : []), ...(chosen()[0]?.inside ? [row(`Take out of ${nameOf(all.get(chosen()[0]!.inside!)!).slice(0, 24) || "the box"}`, takeOutOf)] : []),
     row("Copy as text", () => void copyLines([...selection]), `${CMD}C`), row("To the front", () => restack(true), "]"), row("To the back", () => restack(false), "["),
+    ...(one && ["box", "note", "text"].includes(one.kind) ? [row("Save this style", () => saveStyle(by, one, side))] : []),
     ...(one?.by ? [h("p", { class: "small" }, one.edited_by && one.edited_by !== one.by ? `By ${one.by}, changed by ${one.edited_by}` : `By ${one.by}`)] : []),
   ], side);
 }

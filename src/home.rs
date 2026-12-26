@@ -93,6 +93,27 @@ fn as_people_write_it(full: &str) -> Option<&str> {
     (on_a_disk && !name.split('\\').any(|n| n.ends_with(['.', ' ']))).then_some(name)
 }
 
+/// What a project shares with everybody who has it: the nearest `.white/<what>` above a folder.
+pub fn shared_folder(near: &Path, what: &str) -> Option<PathBuf> {
+    near.ancestors().map(|a| a.join(crate::house::INSIDE).join(what)).find(|p| p.is_dir())
+}
+/// The files with this ending in such a folder, in order. In a project, links that lead out of it are left alone: a
+/// repository from somebody else could have them point at anything on this computer.
+pub fn files_in(folder: &Path, ending: &str, project: bool) -> Vec<PathBuf> {
+    let real = folder.parent().and_then(|p| true_name(p).ok()).zip(folder.file_name()).map(|(p, n)| p.join(n));
+    let ours = |f: &PathBuf| !project || true_name(f).is_ok_and(|c| c.parent() == real.as_deref());
+    let mut all: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    all.retain(|f| f.extension().is_some_and(|e| e == ending) && f.file_stem().is_some_and(|s| !s.to_string_lossy().starts_with('.')) && ours(f));
+    all.sort();
+    all
+}
+
+/// Says something in the terminal or in the log. `eprintln` would end the program if that cannot be written, and then a full disk would
+/// take everything with it that is only in memory.
+pub fn log(words: impl std::fmt::Display) {
+    let _ = io::Write::write_all(&mut io::stderr(), format!("{words}\n").as_bytes());
+}
+
 /// Puts a finished file in the place of another, all at once. On Windows a virus scanner or the search may look into one of
 /// the two just then, and for that moment it cannot be done.
 pub fn swap(from: &Path, to: &Path) -> io::Result<()> {

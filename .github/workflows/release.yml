@@ -1,0 +1,137 @@
+# Makes the ready programs of a version for a tag such as v0.3.0. Started by hand, it builds and tests all of them and stops
+# before publishing, to see whether a tag would work. Building reads this repository and nothing else. Only the
+# last job may write, and it runs no code of White. There are no secrets. Actions are named by commit.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 60
+    strategy:
+      # What fails on one says nothing about the others. Publishing needs all of them anyway.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac-arm64, system: macos-15, target: aarch64-apple-darwin }
+          # Built on the same kind of machine. Its tests run in Rosetta, if the machine has it.
+          - { name: mac-x64, system: macos-15, target: x86_64-apple-darwin }
+          # With everything in one file, so that it needs nothing of the system it runs on, however old that is.
+          - { name: linux-x64, system: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, system: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: windows-x64, system: windows-2025, target: x86_64-pc-windows-msvc }
+    env:
+      CARGO_TERM_COLOR: always
+      TARGET: ${{ matrix.target }}
+      NAME: ${{ matrix.name }}
+      # The oldest macOS it starts on.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # No other file of Microsoft's has to be there.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The tag is the version of the program, and NEWS.md knows it
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag is $GITHUB_REF_NAME, but Cargo.toml says $version."
+            exit 1
+          fi
+          grep -qx "## $version" NEWS.md || { echo "NEWS.md says nothing about $version."; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Rust
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          rustup default "$version"
+          rustup target add "$TARGET"
+
+      # Compiles the few parts in C for a program that holds everything itself.
+      - name: C for musl
+        if: startsWith(matrix.name, 'linux')
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends musl-tools
+
+      # Nothing is taken from a cache here: what people download is built from the sources alone.
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET"
+
+      - name: Rust tests
+        run: |
+          if [ "$NAME" = mac-x64 ] && ! arch -x86_64 /usr/bin/true; then
+            echo "::warning::This machine cannot run programs for Intel, so the tests of this one did not run."
+          else
+            cargo test --release --locked --target "$TARGET"
+          fi
+
+      - name: One file
+        run: |
+          mkdir ready
+          if [ "$NAME" = windows-x64 ]; then
+            cp "target/$TARGET/release/white.exe" "ready/white-$VERSION-$NAME.exe"
+          else
+            gzip -9 -n -c "target/$TARGET/release/white" > "ready/white-$VERSION-$NAME.gz"
+          fi
+
+      - name: It needs nothing else on Linux
+        if: startsWith(matrix.name, 'linux')
+        run: |
+          file "target/$TARGET/release/white" | tee what.txt
+          grep -Eq 'static(ally|-pie) linked' what.txt
+          "target/$TARGET/release/white" --version
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: ready/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  publish:
+    needs: build
+    # Never by hand, also not when somebody picks a tag there.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ready
+          merge-multiple: true
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd ready
+          test "$(ls | wc -l)" -eq 5
+          sha256sum white-* | tee SHA256SUMS
+          # What NEWS.md says about this version.
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## / { on = ($2 == v); next } on' ../NEWS.md > ../news.txt
+          grep -q . ../news.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "White ${GITHUB_REF_NAME#v}" \
+            --notes-file ../news.txt white-* SHA256SUMS

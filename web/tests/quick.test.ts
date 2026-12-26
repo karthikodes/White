@@ -77,7 +77,7 @@ test("a Mermaid chart, our own lines and a list become items where the pointer i
   await p.mouse.move(700, 450);
   await clip("flowchart LR\n  A[Shop] -->|pays| B{Paid?}\n  B -- yes --> C[(Orders)]");
   await until(5);
-  assert.equal((await selected()).length, 5);
+  await p.waitForFunction(() => (window as any).whiteboard.selection.size === 5);
   assert.equal((await byText("Paid?")).shape, "diamond");
   await p.keyboard.press("ControlOrMeta+z");
   await until(0);
@@ -242,10 +242,8 @@ test("held down, a button shows the board as it was before the agent's last step
   await claude.call("draw", { lines: "API -> Orders" });
   await claude.call("draw", { lines: "Orders => Order book\nAPI -> Cache\nremove API -> Order book" });
   await until(4);
-  await p.getByRole("button", { name: "Before" }).first().waitFor();
-  await pause(800);
-  const at = (await p.getByRole("button", { name: "Before" }).first().boundingBox())!;
-  await p.mouse.move(at.x + 10, at.y + 8);
+  // Waits until it stands still, too.
+  await p.getByRole("button", { name: "Before" }).first().hover();
   await p.mouse.down();
   assert.deepEqual((await all()).map((i) => i.text).sort(), ["", "API", "Orders"]);
   // Something new comes in while it is held: the present is back at once.

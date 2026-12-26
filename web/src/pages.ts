@@ -187,7 +187,7 @@ async function turn(by: number): Promise<void> {
 addEventListener("keydown", (e) => {
   // A browser keeps Ctrl Tab for its own tabs. In a window of its own White gets it.
   const tab = e.key === "Tab" && e.ctrlKey, page = (e.key === "PageDown" || e.key === "PageUp") && !(document.activeElement instanceof HTMLTextAreaElement) && !document.querySelector("dialog[open]");
-  if (!tab && !page) return;
+  if (!tab && !page || document.documentElement.classList.contains("walking")) return;
   e.preventDefault();
   void turn(tab ? (e.shiftKey ? -1 : 1) : e.key === "PageDown" ? 1 : -1);
 }, true);
@@ -197,7 +197,7 @@ on("agents", () => {
   const now = JSON.stringify(app.elsewhere);
   if (now !== others) others = now, void drawTabs();
 });
-document.addEventListener("visibilitychange", () => !document.hidden && void drawTabs());
+document.addEventListener("visibilitychange", () => !document.hidden && app.ready && void drawTabs());
 
 export async function add(to?: Project): Promise<void> {
   const { page } = await post("/new", to ? { project: to.id } : {});
@@ -225,6 +225,8 @@ export async function drop(p: Listed, then: () => unknown = open): Promise<void>
   note(`"${p.title}" is in the trash.`, 9000, name ? ["Put it back", undo] : undefined);
 }
 /** The page this tab showed was moved to the trash, here or in another tab. */
+/** A board that could not be saved goes on in a new file. */
+hooks.moved = (page: string) => location.replace(`/p/${page}`);
 hooks.gone = () => {
   sessionStorage.setItem("white-dropped", JSON.stringify({ title: app.title, name: "" }));
   location.replace("/");

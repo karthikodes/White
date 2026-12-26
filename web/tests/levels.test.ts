@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright-core";
-import { browser, open, overHttp, pause, run, start, stopAll } from "./kit.ts";
+import { browser, open, overHttp, pause, rest, run, start, stopAll } from "./kit.ts";
 
 let b: Browser;
 before(async () => {
@@ -25,17 +25,6 @@ const at = (p: Page, name: string, dx = 0.5, dy = 0.5) => p.evaluate(([n, dx, dy
   const w = (window as any).whiteboard, i: any = [...w.items.values()].find((i: any) => i.kind !== "arrow" && i.text.split("\n")[0] === n);
   return [(i.x + i.w * (dx as number) - w.view.x) * w.view.zoom, (i.y + i.h * (dy as number) - w.view.y) * w.view.zoom] as [number, number];
 }, [name, dx, dy] as const);
-/** Until the board stands still. Counted in pictures and not in time: without a graphics card the next one can take longer than one thinks. */
-const rest = (p: Page) => p.evaluate(() => new Promise<void>((done) => {
-  let last = "", same = 0, left = 400;
-  const look = () => {
-    const now = JSON.stringify((window as any).whiteboard.view);
-    same = now === last ? same + 1 : 0;
-    last = now;
-    same >= 4 || !left-- ? done() : requestAnimationFrame(look);
-  };
-  requestAnimationFrame(look);
-}));
 const where = (p: Page) => p.locator("#path").isHidden().then((h) => (h ? [] : p.locator("#path button:not(.up)").allInnerTexts()));
 const twice = async (p: Page, name: string) => (await p.mouse.dblclick(...await at(p, name)), await rest(p));
 const tapTwice = async (p: Page, name: string) => {
@@ -170,7 +159,7 @@ test("what is written, dropped and drawn in a box stays in it, for everybody", a
   await p.waitForFunction(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.text === "Customer"));
   assert.deepEqual(await where(p), []);
   assert.match((await q.locator("#notes p").allInnerTexts()).join(), /Deleted, with the 5 things inside/);
-  await q.keyboard.press("ControlOrMeta+z");
+  await q.locator("#notes").getByRole("button", { name: "Undo" }).last().click();
   await q.waitForFunction(() => [...(window as any).whiteboard.all.values()].some((i: any) => i.text === "Van"));
   // One comes back to where one was.
   await twice(p, "Shop");

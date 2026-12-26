@@ -296,7 +296,7 @@ test("a real git merge conflict: nothing is written over it, work goes on, and s
   assert.match(git("merge", "other").stdout, /CONFLICT/);
   const marks = readFileSync(file, "utf8");
   assert.match(marks, /<<<<<<< /);
-  await p.waitForFunction(() => /two versions meet/.test((window as any).whiteboard.app.trouble ?? ""));
+  await p.waitForFunction(() => /two versions meet/.test((window as any).whiteboard.app.trouble?.text ?? ""));
   await write(p, 300, 700, "Written meanwhile");
   await pause(700);
   assert.equal(readFileSync(file, "utf8"), marks, "the file with the marks is left alone");
@@ -327,7 +327,7 @@ test("a file that is moved is followed, and one that is removed comes back only 
   await pause(400);
   assert.deepEqual(readdirSync(join(repo, ".white")), ["renamed.board.json"]);
   execFileSync("rm", [join(repo, ".white/renamed.board.json")]);
-  await p.waitForFunction(() => /moved or removed/.test((window as any).whiteboard.app.trouble ?? ""));
+  await p.waitForFunction(() => /moved or removed/.test((window as any).whiteboard.app.trouble?.text ?? ""));
   await pause(1200);
   assert.deepEqual(readdirSync(join(repo, ".white")), []);
   await write(p, 300, 500, "Back again");
@@ -578,7 +578,7 @@ test("boards about a folder are found again from inside it, and can be kept in i
 });
 
 test("looking at a file, or asking for the forms, leaves nothing behind on the computer", async () => {
-  const env = ownFolders(), file = newFile("plan.board.json");
+  const env = ownFolders(false), file = newFile("plan.board.json");
   writeFileSync(file, JSON.stringify({ format: "board 1", title: "Plan", items: [{ id: "a", kind: "box", text: "Start" }], chat: [] }));
   assert.equal((await run(["look", file], [], 0, env)).out, "# Plan\nStart\n");
   assert.equal((await run(["frameworks", "swot"], [], 0, env)).code, 0);

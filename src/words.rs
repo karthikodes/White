@@ -207,6 +207,9 @@ impl Net {
                 did.push(format!("changed the words from \"{}\" to \"{}\"", short(old, 200), i.text));
             }
         }
+        if has("maybe") {
+            did.push(if i.maybe { "made it a suggestion".into() } else { "kept it, so it is no suggestion any more".into() });
+        }
         if has("done") {
             did.push(match i.done {
                 Some(true) => "marked it done".into(),
@@ -272,7 +275,8 @@ pub fn changes(s: &State, since: u64, not: Option<&str>) -> Vec<String> {
                 let get = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                 let words = get("text");
                 let what = if get("kind") == "arrow" { format!("the arrow {} -> {}", get("from"), get("to")) } else { words };
-                out.push(format!("{who} removed {}", if what.is_empty() { id.clone() } else { short(&what, 120) }));
+                let how = if b.get("maybe").is_some() { "dropped the suggestion" } else { "removed" };
+                out.push(format!("{who} {how} {}", if what.is_empty() { id.clone() } else { short(&what, 120) }));
             }
             (None, Some(_)) => {
                 let Some(i) = s.board.get(&id) else { continue };

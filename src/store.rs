@@ -116,6 +116,11 @@ pub fn read(text: &str) -> Result<Saved, String> {
     Ok(saved)
 }
 
+/// Whether this program is probably too old for it: it is a board, only not one that it understands.
+pub fn is_newer(text: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|v| v["format"].as_str().is_some_and(|f| f.starts_with("board ") || f.starts_with("ai-whiteboard ")))
+}
+
 /// "shop" for shop.board.json, shop.json and shop.
 pub fn stem(path: &Path) -> String {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("board");
@@ -175,6 +180,10 @@ pub struct Keeper {
     pub same: String,
     /// The folder outside the project for earlier versions and for work that cannot be saved.
     pub aside: Option<PathBuf>,
+    /// Where the person's own boards are, for a copy that cannot lie beside the file.
+    pub boards: Option<PathBuf>,
+    /// The copy while the file cannot be written.
+    pub rescue: crate::rescue::Rescue,
 }
 
 pub enum Saving {
@@ -188,7 +197,7 @@ pub enum Saving {
 impl Keeper {
     pub fn open(path: &Path) -> Result<(Keeper, Saved), String> {
         let before = stamp(path);
-        let new = |known: Option<String>| Keeper { path: path.into(), known, stamp: before, seen: before, same: String::new(), aside: None };
+        let new = |known: Option<String>| Keeper { path: path.into(), known, stamp: before, seen: before, same: String::new(), aside: None, boards: None, rescue: Default::default() };
         match std::fs::read_to_string(path) {
             Ok(text) if text.trim().is_empty() => Ok((new(Some(text)), Saved::default())),
             Ok(text) => {

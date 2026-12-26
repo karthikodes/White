@@ -15,7 +15,7 @@ if (shell) {
   const strip = h("div", { id: "strip", "aria-hidden": "true" });
   document.body.append(strip);
   document.addEventListener("mousedown", (e) => {
-    const on = e.target as Element, bar = on === strip || (on.closest("#wall header") && !on.closest("button, input, a"));
+    const on = e.target as Element, bar = on === strip || (on.closest("#wall header, #welcome .top") && !on.closest("button, input, a"));
     // Once it is held, macOS keeps the mouse to itself, so the second click has to be known by its press.
     if (bar && e.button === 0) tell(e.detail > 1 ? "twice" : "hold");
   });

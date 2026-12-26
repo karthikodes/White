@@ -231,7 +231,7 @@ impl Paint {
             (b.text, b.second) = (self.text.clone(), self.second.clone());
         }
         let plain = !matches!(i.state, Some(Status::Later | Status::Suggested));
-        b.dash = i.style == Style::Dashed || matches!(i.state, Some(Status::Later | Status::Partly));
+        b.dash = i.maybe || i.style == Style::Dashed || matches!(i.state, Some(Status::Later | Status::Partly));
         if b.dash && plain {
             (b.edge, b.width) = (self.later.edge.clone(), self.later.width);
         }

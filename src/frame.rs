@@ -11,8 +11,6 @@ pub use serve::{command, left, look, offer, routes, rows, words};
 
 use crate::chalk::{Line, norm, read_line};
 use crate::change::{distance, short, slug};
-use crate::home::true_name;
-use crate::house::INSIDE;
 use crate::hub::Hub;
 use crate::model::{Board, Item, Kind, Meaning};
 use std::collections::{HashMap, HashSet};
@@ -344,17 +342,13 @@ pub fn own_folder() -> Option<PathBuf> {
 
 /// The nearest `.white/frameworks` above a folder.
 pub fn project_folder(near: &Path) -> Option<PathBuf> {
-    near.ancestors().map(|a| a.join(INSIDE).join(FORMS)).find(|p| p.is_dir())
+    crate::home::shared_folder(near, FORMS)
 }
 
-/// The frameworks in a folder, in order. In a project, links that lead out of it are left alone: a repository from
-/// somebody else could have them point at anything on this computer.
+/// The frameworks in a folder, in order.
 fn files(folder: &Path, project: bool) -> Vec<PathBuf> {
-    let real = folder.parent().and_then(|p| true_name(p).ok()).map(|p| p.join(FORMS));
-    let ours = |f: &PathBuf| !project || true_name(f).is_ok_and(|c| c.parent() == real.as_deref());
-    let mut all: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).collect();
-    all.retain(|f| f.extension().is_some_and(|e| e == "md") && f.file_stem().is_none_or(|s| !s.eq_ignore_ascii_case("readme")) && ours(f));
-    all.sort();
+    let mut all = crate::home::files_in(folder, "md", project);
+    all.retain(|f| f.file_stem().is_none_or(|s| !s.eq_ignore_ascii_case("readme")));
     all
 }
 

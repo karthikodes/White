@@ -130,6 +130,39 @@ impl Chain {
     }
 }
 
+/// The sections that follow each other like the steps of a plan, in that order, if this is one of them: at least three in one
+/// line of arrows, all with nothing but a few notes. They stand side by side as columns, so that the way runs in one line.
+pub fn steps(desk: &Desk, section: &str) -> Option<Vec<String>> {
+    let is = |i: &str| desk.board.get(i).is_some_and(|i| i.kind == Kind::Section);
+    let links: Vec<(&str, &str)> = desk.board.arrows().filter_map(|a| Some((a.from.as_deref()?, a.to.as_deref()?))).filter(|(f, t)| f != t && is(f) && is(t)).collect();
+    // More than one way on, or back, and it is no longer a line.
+    let next = |at: &str, back: bool| -> Result<Option<&str>, ()> {
+        let mut all = links.iter().filter(|(f, t)| if back { *t == at } else { *f == at }).map(|(f, t)| if back { *f } else { *t });
+        let one = all.next();
+        if all.next().is_some() { Err(()) } else { Ok(one) }
+    };
+    let mut chain = vec![section];
+    while let Some(before) = next(chain[0], true).ok()? {
+        if chain.contains(&before) {
+            return None;
+        }
+        chain.insert(0, before);
+    }
+    while let Some(after) = next(chain[chain.len() - 1], false).ok()? {
+        if chain.contains(&after) || next(after, true).is_err() {
+            return None;
+        }
+        chain.push(after);
+    }
+    let level = desk.parent.get(section);
+    let notes = |s: &&str| {
+        let inside: Vec<&Item> = desk.board.solids().filter(|i| desk.parent.get(&i.id).is_some_and(|p| p == *s)).collect();
+        let joined = |i: &&Item| desk.board.arrows().any(|a| a.from.as_ref() == Some(&i.id) || a.to.as_ref() == Some(&i.id));
+        desk.parent.get(*s) == level && (1..=7).contains(&inside.len()) && inside.iter().all(|i| i.kind == Kind::Note && !joined(i))
+    };
+    (chain.len() >= 3 && chain.iter().all(notes) && chain.iter().all(|s| next(s, false).is_ok())).then(|| chain.into_iter().map(str::to_string).collect())
+}
+
 /// Things in a section without arrows, in even rows. In a narrow place it has fewer columns.
 struct Grid {
     ids: Vec<String>,
@@ -179,6 +212,8 @@ struct Plan<'a> {
     /// Blocks that arrows join, with the room the words on them need.
     joined: HashMap<(usize, usize), f64>,
     grids: HashMap<usize, (Grid, (f64, f64))>,
+    /// Steps of a plan, each with the next one.
+    steps: Vec<(usize, usize)>,
 }
 
 impl Plan<'_> {
@@ -361,8 +396,11 @@ impl Plan<'_> {
         for wide in [widest, 900.0, 1100.0, 1300.0, 1500.0, 1750.0, 2000.0, 2300.0].into_iter().filter(|w| *w >= widest) {
             let r = self.rows(wide);
             let (_, w, h) = self.set(&r);
-            if found.as_ref().is_none_or(|f| fits(w, h) > f.1 * 1.02) {
-                found = Some((r, fits(w, h)));
+            // The way through a plan is read in one line, unless that makes it much smaller.
+            let torn = self.steps.iter().filter(|(a, b)| !r.iter().any(|r| r.blocks.contains(a) && r.blocks.contains(b))).count();
+            let worth = fits(w, h) * 0.75f64.powi(torn as i32);
+            if found.as_ref().is_none_or(|f| worth > f.1 * 1.02) {
+                found = Some((r, worth));
             }
         }
         found.unwrap()
@@ -461,7 +499,9 @@ fn as_page(desk: &mut Desk, units: &mut [(Vec<String>, Rect)], edges: &[Edge], o
             *label = label.max(e.label);
         }
     }
-    let mut plan = Plan { dense, blocks, form, hints, joined, grids: HashMap::new() };
+    let first = |b: &Block| units[b.units[0].0].0[0].clone();
+    let steps = blocks.windows(2).enumerate().filter(|(_, w)| steps(desk, &first(&w[0])).is_some_and(|c| c.contains(&first(&w[1])))).map(|(k, _)| (k, k + 1)).collect();
+    let mut plan = Plan { dense, blocks, form, hints, joined, grids: HashMap::new(), steps };
     // Sections whose inside may be changed, with their block.
     let mut chains: Vec<(usize, String, Chain)> = vec![];
     let mut frames: HashMap<usize, String> = HashMap::new();
@@ -608,6 +648,14 @@ fn blocks(desk: &Desk, units: &[(Vec<String>, Rect)], edges: &[Edge]) -> Vec<Blo
             units: members.iter().zip(at).map(|(u, p)| (*u, (p.0 - all.x, p.1 - all.y))).collect(),
             w: all.w, h: all.h, alone: flows || !inner.is_empty(), name,
         });
+    }
+    // What was written between two steps comes after the last one.
+    let id = |b: &Block| units[b.units[0].0].0[0].clone();
+    for k in 0..out.len() {
+        let Some(chain) = steps(desk, &id(&out[k])).filter(|c| !out[..k].iter().any(|b| c.contains(&id(b)))) else { continue };
+        let (mut own, others): (Vec<Block>, Vec<Block>) = out.drain(k..).partition(|b| chain.contains(&id(b)));
+        own.sort_by_key(|b| chain.iter().position(|c| *c == id(b)));
+        out.extend(own.into_iter().chain(others));
     }
     out
 }

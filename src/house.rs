@@ -7,6 +7,7 @@ use crate::home::{self, Home, free_name, is_same, safe_name};
 use crate::hub::{Hub, Who};
 use crate::model::{Board, Fields, Kind, Rect, Style};
 use crate::store::{self, Keeper, Saved, now, short_hash};
+use crate::styles::STYLES;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
@@ -35,6 +36,11 @@ fn rest() -> Duration {
 fn seconds(what: &str, usual: u64) -> Duration {
     let short = std::env::var(format!("{}_{what}", crate::name::NAME.to_uppercase())).ok().and_then(|s| s.parse().ok());
     Duration::from_secs(short.unwrap_or(usual))
+}
+
+/// The person's own frameworks and styles have folders among the boards, and no project takes their names.
+fn is_no_project(folder: &Path) -> bool {
+    folder.file_name().is_some_and(|n| [FORMS, STYLES].iter().any(|f| n.eq_ignore_ascii_case(f)))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,6 +139,8 @@ struct Inner {
 
 pub struct House {
     pub home: Home,
+    /// What the welcome has asked.
+    pub setup: crate::setup::Setup,
     pub key: String,
     inner: Mutex<Inner>,
     pub stop: Notify,
@@ -186,6 +194,7 @@ impl House {
             ..Default::default()
         };
         Arc::new(House {
+            setup: crate::setup::Setup::begin(&home),
             home,
             key,
             inner: Mutex::new(inner),
@@ -225,7 +234,7 @@ impl House {
             .collect();
         let pages: serde_json::Map<String, Value> = inner.files.iter().map(|(id, p)| (id.clone(), json!(p.display().to_string()))).collect();
         if let Err(e) = self.home.write(KNOWN, &json!({ "last": inner.last, "projects": projects, "pages": pages })) {
-            eprintln!("Could not remember which boards there are: {e}");
+            home::log(format_args!("Could not remember which boards there are: {e}"));
         }
     }
 
@@ -267,7 +276,9 @@ impl House {
             saved.title = t.into();
         }
         keeper.aside = Some(self.home.page(&id));
+        keeper.boards = Some(self.home.boards.clone());
         let hub = Hub::new(keeper, saved, &id);
+        let _ = hub.shared.set(self.setup.shared.clone());
         hub.read_history();
         hub.recover();
         let title = hub.state().title.clone();
@@ -418,20 +429,18 @@ impl House {
             let inner = self.inner();
             inner.projects.iter().find(|p| p.of.as_deref() == Some(path)).cloned().unwrap_or_else(|| {
                 let name = safe_name(&own.name());
-                // The person's own frameworks have a folder there too.
-                let forms = |f: &PathBuf| f.file_name().is_some_and(|n| n.eq_ignore_ascii_case(FORMS));
-                let taken = |f: &PathBuf| f.exists() || forms(f) || inner.projects.iter().any(|p| p.path == *f);
+                let taken = |f: &PathBuf| f.exists() || is_no_project(f) || inner.projects.iter().any(|p| p.path == *f);
                 let folder = (1..).map(|k| self.home.boards.join(if k == 1 { name.clone() } else { format!("{name} {k}") })).find(|f| !taken(f)).unwrap();
                 Project { of: Some(path.into()), ..Project::new(folder) }
             })
         };
         self.first_page(project)
     }
-    /// Whether the boards about a folder are kept in its `.white`. If there is nothing in it but shared frameworks,
+    /// Whether the boards about a folder are kept in its `.white`. If there is nothing in it but shared frameworks and styles,
     /// nobody has decided that yet, and a private board would end up in everybody's repository.
     fn keeps_boards(&self, inside: &Path) -> bool {
         let p = Project::new(inside.into());
-        inside.is_dir() && (!inside.join(FORMS).is_dir() || !p.files().is_empty() || self.inner().projects.iter().any(|o| o.path == p.path))
+        inside.is_dir() && (![FORMS, STYLES].iter().any(|f| inside.join(f).is_dir()) || !p.files().is_empty() || self.inner().projects.iter().any(|o| o.path == p.path))
     }
     fn first_page(self: &Arc<Self>, project: Project) -> Result<Arc<Hub>, String> {
         let project = {
@@ -835,6 +844,23 @@ impl House {
         Ok((gone, freed))
     }
 
+    /// A board that cannot be saved goes on in a new file. Everybody who is on it goes along.
+    pub fn save_as_new(self: &Arc<Self>, id: &str) -> Result<Arc<Hub>, String> {
+        let hub = self.page(id)?;
+        let new = self.open_file(&hub.save_as_new()?)?;
+        {
+            let mut inner = self.inner();
+            inner.hubs.remove(id);
+            inner.cards.remove(&hub.file());
+            inner.bound.values_mut().filter(|p| *p == id).for_each(|p| *p = new.id.clone());
+            if inner.last.as_deref() == Some(id) {
+                inner.last = Some(new.id.clone());
+            }
+        }
+        hub.moved_to(&new.id);
+        Ok(new)
+    }
+
     // Trash
 
     /// Returns the name in the trash, and the page to show instead.
@@ -961,7 +987,7 @@ impl House {
             if !alone {
                 return Ok(new);
             }
-            let to = (1..).map(|k| self.home.boards.join(if k == 1 { safe_name(&title) } else { format!("{} {k}", safe_name(&title)) })).find(|f| !f.exists() || is_same(&folder, f)).unwrap();
+            let to = (1..).map(|k| self.home.boards.join(if k == 1 { safe_name(&title) } else { format!("{} {k}", safe_name(&title)) })).find(|f| (!f.exists() || is_same(&folder, f)) && !is_no_project(f)).unwrap();
             match home::swap(&folder, &to) {
                 Ok(()) => Ok(to.join(new.file_name().unwrap_or_default())),
                 Err(_) => Ok(new),
@@ -983,7 +1009,7 @@ impl House {
         if tabs > 0 {
             self.touch();
         }
-        self.busy.load(Ordering::Relaxed) == 0 && self.used.lock().unwrap_or_else(|e| e.into_inner()).elapsed() > idle()
+        self.busy.load(Ordering::Relaxed) == 0 && self.only_in_memory().is_empty() && self.used.lock().unwrap_or_else(|e| e.into_inner()).elapsed() > idle()
     }
 
     /// Saves everything for the end of the program. Returns what could not be saved.
@@ -995,7 +1021,15 @@ impl House {
             h.keep_history();
         }
         self.remember(&mut self.inner());
-        hubs.iter().filter_map(|h| h.state().trouble.clone()).collect()
+        hubs.iter().filter_map(|h| h.not_saved()).collect()
+    }
+    /// What would be lost if this program ended now: work that could be written nowhere.
+    pub fn only_in_memory(&self) -> Vec<String> {
+        let say = |h: &Arc<Hub>| {
+            let words = h.only_in_memory()?;
+            Some(format!("\"{}\": {words}", h.state().title))
+        };
+        self.open_hubs().iter().filter_map(say).collect()
     }
 }
 

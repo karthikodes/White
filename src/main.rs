@@ -1,11 +1,16 @@
 //! `white` opens the board. `white mcp` lets an agent in. Both talk to the one White that runs for this person,
 //! and start it if it does not.
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod agent;
 mod arrange;
 mod ask;
 #[cfg(target_os = "macos")]
 mod bundle;
+mod cage;
 mod chalk;
 mod check;
 mod connect;
@@ -35,11 +40,14 @@ mod paint;
 mod paste;
 mod pdf;
 mod rich;
+mod rescue;
 mod route;
+mod setup;
 #[cfg(target_os = "macos")]
 mod shell;
 mod start;
 mod store;
+mod styles;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -78,6 +86,8 @@ fn help() -> String {
   {PROGRAM} stop            save and stop. It also stops by itself half an hour after the last tab is closed
 
 For agents and scripts:
+  {PROGRAM} setup           the welcome again. Or its answers without the page: --look auto, day, night or notebook, --ideas suggest or draw,
+                        --with claude, codex or nobody, --connect claude or codex, --first 'what you are working on'
   {PROGRAM} connect         make {NAME} a tool of Claude Code and Codex. It asks before it changes anything
   {PROGRAM} mcp             what an agent program starts, once for all boards (MCP over stdin and stdout)
   {PROGRAM} draw [file]     draw the lines of {LANGUAGE} that come in, as they come in
@@ -116,6 +126,8 @@ enum Do {
     Export,
     Stop,
     Connect,
+    /// The welcome again, or its answers without the page.
+    Setup,
     /// The running White itself. Started by the others.
     Serve,
     /// On a Mac: a window of its own, and the app that opens it.
@@ -139,12 +151,18 @@ struct Asked {
     /// For `export`: as what, and into which file.
     to: Option<String>,
     out: Option<PathBuf>,
+    /// For `setup`: the answers.
+    setup: Vec<(&'static str, String)>,
+    /// For `stop`: also if something would be lost.
+    anyway: bool,
+    /// For `mcp`: Claude Code started it for the plugin.
+    plugin: bool,
     /// Passed on to the running White when it is started.
     more: Vec<String>,
 }
 
 fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, String> {
-    let mut asked = Asked { what: Do::Open, file: None, port: None, app: false, show: true, here: false, wait: None, project: None, called: None, look: vec![], to: None, out: None, more: vec![] };
+    let mut asked = Asked { what: Do::Open, file: None, port: None, app: false, show: true, here: false, wait: None, project: None, called: None, look: vec![], setup: vec![], plugin: false, anyway: false, to: None, out: None, more: vec![] };
     let mut words = vec![];
     while let Some(a) = args.next() {
         let mut next = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
@@ -158,12 +176,19 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
             "--app" => asked.app = true,
             "--no-open" => asked.show = false,
             "--here" => asked.here = true,
+            "--anyway" => asked.anyway = true,
             "--voice-model" => {
                 let file = next("a file")?;
                 voice::use_model(file.clone().into());
                 asked.more = vec![a, std::path::absolute(&file).map_or(file, |f| f.display().to_string())];
             }
+            "--plugin" => asked.plugin = true,
             "--wait" => asked.wait = Some(next("seconds")?.parse().map_err(|_| "--wait needs a number of seconds")?),
+            "--look" => asked.setup.push(("look", next("auto, day, night or notebook")?)),
+            "--ideas" => asked.setup.push(("ideas", next("suggest or draw")?)),
+            "--with" => asked.setup.push(("with", next("claude, codex or nobody")?)),
+            "--connect" => asked.setup.push(("connect", next("claude or codex")?)),
+            "--first" => asked.setup.push(("first", next("a few words")?)),
             "--project" => asked.project = Some(next("a name or a folder")?),
             "--ask" => asked.called = Some(next("a page")?),
             "--to" => asked.to = Some(next("docx, xlsx, pptx, md, mmd, pdf, png or svg")?),
@@ -184,6 +209,7 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
     let what = match words.first().map(String::as_str) {
         Some("mcp") => Do::Mcp,
         Some("connect") => Do::Connect,
+        Some("setup") => Do::Setup,
         Some("draw") => Do::Draw,
         Some("look") => Do::Look,
         Some("export") => Do::Export,
@@ -232,23 +258,42 @@ fn full_path(file: &Path) -> Result<PathBuf, String> {
     Ok(folder.join(name))
 }
 
-async fn stop_asked() {
+/// Somebody at the keyboard, or the system, which waits only a few seconds.
+#[derive(PartialEq)]
+enum End {
+    Key,
+    System,
+}
+
+/// Hears what asks this program to end from outside.
+struct Ends {
     #[cfg(unix)]
-    {
+    signals: [tokio::signal::unix::Signal; 3],
+}
+impl Ends {
+    #[cfg(unix)]
+    fn new() -> Ends {
         use tokio::signal::unix::{SignalKind, signal};
-        let [mut int, mut term, mut hang] = [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()].map(|k| signal(k).expect("signals work"));
+        Ends { signals: [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()].map(|k| signal(k).expect("signals work")) }
+    }
+    #[cfg(unix)]
+    async fn next(&mut self) -> End {
+        let [int, term, hang] = &mut self.signals;
         loop {
             // The terminal it was started from may close. That is no reason to stop.
-            tokio::select! { _ = int.recv() => return, _ = term.recv() => return, _ = hang.recv() => {} }
+            tokio::select! { _ = int.recv() => return End::Key, _ = term.recv() => return End::System, _ = hang.recv() => {} }
         }
     }
-    // The window it runs in is closed, or the computer goes off.
     #[cfg(windows)]
-    {
+    fn new() -> Ends {
+        Ends {}
+    }
+    /// The window it runs in is closed, or the computer goes off.
+    #[cfg(windows)]
+    async fn next(&mut self) -> End {
         use tokio::signal::windows::{ctrl_c, ctrl_close, ctrl_shutdown};
-        if let (Ok(mut c), Ok(mut close), Ok(mut off)) = (ctrl_c(), ctrl_close(), ctrl_shutdown()) {
-            tokio::select! { _ = c.recv() => {}, _ = close.recv() => {}, _ = off.recv() => {} }
-        }
+        let (Ok(mut c), Ok(mut close), Ok(mut off)) = (ctrl_c(), ctrl_close(), ctrl_shutdown()) else { return std::future::pending().await };
+        tokio::select! { _ = c.recv() => End::Key, _ = close.recv() => End::System, _ = off.recv() => End::System }
     }
 }
 
@@ -283,7 +328,7 @@ async fn serve(home: home::Home, port: Option<u16>) -> Result<(), String> {
     let house = house::House::new(home.clone(), key);
     house.listens_on(port);
     door::write_note(&home, &me).map_err(|e| format!("Cannot write into {}: {e}", home.data.display()))?;
-    println!("{NAME} is at http://127.0.0.1:{port}");
+    let _ = std::io::Write::write_all(&mut std::io::stdout(), format!("{NAME} is at http://127.0.0.1:{port}\n").as_bytes());
     let app = web::router(house.clone());
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let tending = {
@@ -299,7 +344,29 @@ async fn serve(home: home::Home, port: Option<u16>) -> Result<(), String> {
             }
         }
     };
-    tokio::select! { () = stop_asked() => {}, () = house.stop.notified() => {}, () = tending => {} }
+    let (mut ends, mut warned) = (Ends::new(), false);
+    tokio::pin!(tending);
+    loop {
+        tokio::select! {
+            end = ends.next() => {
+                let lost = house.only_in_memory();
+                if end == End::Key && !warned && !lost.is_empty() {
+                    home::log(format_args!("This would be lost:\n{}\nPress Ctrl+C again to end {NAME} anyway.", lost.join("\n")));
+                    warned = true;
+                    continue;
+                }
+                // A disk that hangs, or a second Ctrl+C, does not hold up anybody.
+                tokio::spawn(async move {
+                    tokio::select! { () = tokio::time::sleep(Duration::from_secs(5)) => {}, _ = ends.next() => {} }
+                    home::log(format_args!("{NAME} ends before everything is saved."));
+                    std::process::exit(1);
+                });
+            }
+            () = house.stop.notified() => {}
+            () = &mut tending => {}
+        }
+        break;
+    }
     // First nobody can change anything any more, then everything is saved, and only then somebody else may start.
     server.abort();
     let _ = server.await;
@@ -386,20 +453,46 @@ async fn run(asked: Asked) -> Result<(), String> {
         // It has taken another way, in `main`.
         Do::Window => Ok(()),
         Do::Connect => connect::connect().await,
+        Do::Setup => {
+            let r = door::reach(&home, asked.port, &asked.more).await?;
+            let page = if asked.setup.is_empty() {
+                None
+            } else {
+                let ask = |path: &'static str, body: Value| {
+                    let r = &r;
+                    async move { serde_json::from_str(&answer(door::ask(r, "POST", path, Some(&body)).await)?).map_err(|e| e.to_string()) }
+                };
+                let Some(page) = setup::from_terminal(&asked.setup, ask).await? else { return Ok(()) };
+                Some(page)
+            };
+            if !asked.show {
+                return Ok(());
+            }
+            let ticket = answer(door::ask(&r, "POST", "/ticket", None).await)?;
+            let address = match page {
+                Some(p) => format!("http://127.0.0.1:{}/p/{p}", r.port),
+                None => format!("{}?setup", opened(&home, &asked, None).await?.0),
+            };
+            let there = window::open(&format!("{address}#t={ticket}"), asked.app);
+            println!("{address}");
+            there
+        }
         Do::Mcp => {
             let start = house::Start { folder, project: asked.project, file };
-            agent::serve(home, start, asked.wait, asked.more, asked.called).await
+            agent::serve(home, start, asked.wait, asked.more, asked.called, asked.plugin && connect::is_tool_of_claude()).await
         }
         Do::Stop => match door::running(&home) {
             Some(r) => {
-                let asked = tokio::time::timeout(Duration::from_secs(6), door::ask(&r, "POST", "/stop", None)).await;
+                let asked = tokio::time::timeout(Duration::from_secs(6), door::ask(&r, "POST", if asked.anyway { "/stop?anyway" } else { "/stop" }, None)).await;
                 if asked.is_err() {
                     // It holds the lock, so it is there, but it does not answer. Asking again would not help either.
                     door::end(&r)?;
                     println!("{NAME} did not answer any more, so it was ended. Everything is there up to its last save.");
                     return Ok(());
                 }
-                let _ = answer(asked.unwrap_or(Ok(vec![])));
+                if let Ok(Err(door::Lost::No(why))) = asked {
+                    return Err(format!("{why}\nTo end it all the same, and lose that: {PROGRAM} stop --anyway"));
+                }
                 for _ in 0..200 {
                     if door::running(&home).is_none() {
                         return Ok(());
@@ -501,14 +594,14 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("{e}");
+            home::log(e);
             return ExitCode::FAILURE;
         }
     };
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     if asked.what == Do::Window {
         if let Err(e) = in_window(asked, runtime) {
-            eprintln!("{e}");
+            home::log(e);
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;
@@ -519,7 +612,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            home::log(e);
             ExitCode::FAILURE
         }
     }

@@ -79,12 +79,12 @@ export const tickInks = (): [string, string] => [paint.accent.low.slice(0, 7), p
 export const chipInks = (what: string): string[] => (paint.chips as Record<string, string[]>)[what] ?? [tone(what).slice(0, 7), "", ""];
 
 export const hurting = (i: Item) => i.meaning === "pain" && !i.done;
-type Worn = Pick<Item, "kind" | "style" | "color" | "state" | "meaning" | "done">;
+type Worn = Pick<Item, "kind" | "style" | "color" | "state" | "meaning" | "done"> & { maybe?: boolean };
 /** What a box or a note wears. How far a thing is shows in its body, a colour is only a tint, and coral is for what hurts. */
-export const bodyOf = (i: Worn): Body => once(`b${i.kind}|${i.style}|${i.color}|${i.state}|${i.meaning === "pain" && !i.done}`, () => {
+export const bodyOf = (i: Worn): Body => once(`b${i.kind}|${i.style}|${i.color}|${i.state}|${i.maybe ? "?" : ""}|${i.meaning === "pain" && !i.done}`, () => {
   const p = paint, filled = i.style === "fill" && i.color !== "ink", plain = i.state !== "later" && i.state !== "suggested";
   const from: Partial<Body> = i.state === "later" ? p.later as unknown as Body : i.state === "suggested" || (i.kind === "box" && i.style === "fill" && !filled) ? p.accent as unknown as Body : p.box as unknown as Body;
-  const b: Body = { top: "", low: "", edge: "", width: 1, light: "", shadow: [], text: p.text, second: p.second, ...from, dash: i.style === "dashed" || i.state === "later" || i.state === "partly" };
+  const b: Body = { top: "", low: "", edge: "", width: 1, light: "", shadow: [], text: p.text, second: p.second, ...from, dash: !!i.maybe || i.style === "dashed" || i.state === "later" || i.state === "partly" };
   if (b.dash && plain) [b.edge, b.width] = [p.later.edge, p.later.width];
   if (plain && filled) {
     const c = full(i.color);

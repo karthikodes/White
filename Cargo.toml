@@ -1,6 +1,6 @@
 [package]
 name = "white"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.92"
 description = "A whiteboard a person and an AI agent use at the same time"
@@ -24,6 +24,10 @@ rmcp = { version = "3.17", default-features = false, features = ["server", "tran
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time", "signal"] }
+
+# The static Linux programs only. The way musl hands out memory made some steps thirty times slower.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
 
 [profile.release]
 strip = true

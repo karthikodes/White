@@ -1,6 +1,7 @@
 // Mouse, touch, pen and keyboard on the board.
 import { blank, nameOf, onGrid, heightFor, type Item, type Font, type Kind, type Point, type Rect, type Shape, type Size } from "./look.ts";
-import { DOTS, HANDLES, canvas, corners, dotsOf, dotted, doorOf, drawnWays, labelBox, nameBox, overlay, plusAt, wordsUnder } from "./draw.ts";
+import { decide } from "./maybe.ts";
+import { DOTS, HANDLES, canvas, choiceAt, corners, dotsOf, dotted, doorOf, drawnWays, labelBox, nameBox, overlay, plusAt, wordsUnder } from "./draw.ts";
 import { fitted, follow, startEditing, stopEditing, tick } from "./edit.ts";
 import { pageId } from "./key.ts";
 import { safe } from "./rich.ts";
@@ -61,6 +62,7 @@ type Hit =
   | { at: "inside"; id: string }
   /** The sign on a closed box that goes in. */
   | { at: "door"; id: string }
+  | { at: "offer"; id: string; keep: boolean }
   | null;
 
 function near(p: Point, x: number, y: number, far: number): boolean {
@@ -81,6 +83,8 @@ function frame(): { r: Rect; off: number } | null {
 export function hit(x: number, y: number, touch: boolean): Hit {
   const reach = touch ? 20 : 9;
   if (!app.editing && tool.now === "select") {
+    const offer = choiceAt(x, y, touch ? 9 : 2);
+    if (offer) return { at: "offer", ...offer };
     if (selection.size === 1) {
       const id = [...selection][0]!, r = drawnWays.get(id);
       if (r && items.get(id)?.kind === "arrow") {
@@ -813,6 +817,7 @@ canvas.addEventListener("pointerdown", (e) => {
     else if (h?.at === "corner") doing = resizeThem(h.which, x, y);
     else if (h?.at === "dot" && one) doing = connect(x, y, one, null, DOTS[h.which]!.dir);
     else if (h?.at === "end") doing = connect(x, y, null, { arrow: items.get(h.id)!, which: h.which }, null);
+    else if (h?.at === "offer") doing = { move: () => {}, end: () => (last.t = 0, decide([items.get(h.id)!], h.keep)) };
     else if (h?.at === "door") doing = { move: () => {}, end: () => (last.t = 0, opened.size ? toggle(h.id) : goInside(items.get(h.id)!)) };
     else if (h?.at === "item") doing = press1(h.id, x, y, e, twice);
     else {
@@ -902,7 +907,7 @@ hooks.rebased = (by) => {
 };
 
 function cursor(x?: number, y?: number): void {
-  let c = "default", dot = -1;
+  let c = "default", dot = -1, offer = "";
   if (space || tool.now === "hand") c = "grab";
   else if (tool.now === "text") c = "text";
   else if (tool.now !== "select") c = "crosshair";
@@ -911,6 +916,7 @@ function cursor(x?: number, y?: number): void {
     if (h?.at === "border") c = "col-resize";
     else if (h?.at === "corner") c = h.which % 2 ? "nesw-resize" : "nwse-resize";
     else if (h?.at === "dot") [c, dot] = ["pointer", h.which];
+    else if (h?.at === "offer") [c, offer] = ["pointer", `${h.id} ${h.keep}`];
     else if (h?.at === "door") c = "pointer";
     else if (h?.at === "end") c = "crosshair";
     else if (h?.at === "item") {
@@ -919,6 +925,7 @@ function cursor(x?: number, y?: number): void {
     }
   }
   canvas.style.cursor = c;
+  if (offer !== overlay.offer) overlay.offer = offer, tell("paint");
   if (dot !== overlay.dot) {
     overlay.dot = dot;
     tell("paint");

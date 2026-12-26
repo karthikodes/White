@@ -4,6 +4,7 @@ use crate::change::{self, Context, Report};
 use crate::inside::{Level, can_hold};
 use crate::model::{Board, Fields, Item, Kind, PLACE, Rect, WORDS, check_id};
 use crate::chalk::{Numbered, Reader};
+use crate::rescue::{Cause, Trouble, Work};
 use crate::store::{self, Keeper, Said, Saved, Saving};
 use crate::words::Untold;
 use serde_json::{Map, Value, json};
@@ -104,11 +105,11 @@ fn in_order(edits: &mut [Edit], after: &Board) {
 /// In the page's folder outside the project: work that could not be written into its file, and the undo history.
 pub const UNSAVED: &str = "unsaved.json";
 const HISTORY: &str = "history.json";
-fn keep_unsaved(aside: &Path, base: &str, ours: &str) {
-    let v = json!({ "base": base, "ours": ours });
-    if let Err(e) = std::fs::create_dir_all(aside).and_then(|()| crate::home::write_private(&aside.join(UNSAVED), &v.to_string())) {
-        eprintln!("Unsaved changes could not be kept: {e}");
-    }
+/// Also in our own folder, together with what the file held before, so that both can come together later. True if that worked.
+fn keep_unsaved(aside: &Path, base: &str, ours: &str, copy: Option<(&PathBuf, String)>) -> bool {
+    let v = json!({ "base": base, "ours": ours, "copy": copy.as_ref().map(|c| c.0), "copy_is": copy.as_ref().map(|c| &c.1) }).to_string();
+    let path = aside.join(UNSAVED);
+    std::fs::read_to_string(&path).is_ok_and(|t| t == v) || std::fs::create_dir_all(aside).and_then(|()| crate::home::write_private(&path, &v)).is_ok()
 }
 
 /// "web-shop.board.json" is called "Web shop" until somebody gives it a title.
@@ -220,7 +221,7 @@ pub struct State {
     seq: u64,
     next: u64,
     last_person_change: Option<Instant>,
-    pub trouble: Option<String>,
+    pub trouble: Option<Trouble>,
     /// Something to tell the first person who opens the page.
     notice: Option<String>,
 }
@@ -244,6 +245,8 @@ pub struct Hub {
     place: RwLock<PathBuf>,
     /// The folder with the work this page is about, if the page is not kept in it.
     pub about: std::sync::OnceLock<PathBuf>,
+    /// What the welcome has asked, the same for all boards.
+    pub shared: std::sync::OnceLock<Arc<crate::setup::Shared>>,
     /// It is in the trash. Nothing is saved any more.
     trashed: AtomicBool,
     /// Nobody has it open. It was saved and let go of, and is read from its file when somebody comes.
@@ -446,6 +449,7 @@ impl Hub {
             dirty: Notify::new(),
             place: RwLock::new(keeper.path.clone()),
             about: Default::default(),
+            shared: Default::default(),
             keeper: Mutex::new(keeper),
             id: id.into(),
             trashed: AtomicBool::new(false),
@@ -508,24 +512,84 @@ impl Hub {
         if self.trashed.load(Ordering::Relaxed) {
             return;
         }
-        let mut trouble = None;
+        let mut cause = None;
         for _ in 0..5 {
             let text = self.state().saved(&self.id).text();
             match keeper.save(&text) {
                 Ok(Saving::Same | Saving::Done) => break,
                 Ok(Saving::Outside(there)) => {
-                    trouble = self.take_in(&mut keeper, there);
-                    if trouble.is_some() {
+                    cause = self.take_in(&mut keeper, there);
+                    if cause.is_some() {
                         break;
                     }
                 }
                 Err(e) => {
-                    trouble = Some(format!("Could not save the file: {e}"));
+                    cause = Some(Cause::of(&e, &keeper.path));
                     break;
                 }
             }
         }
-        self.set_trouble(trouble);
+        self.came_of(&mut keeper, cause);
+    }
+
+    /// What came of trying to save. If it did not work, everything is kept somewhere else, and everybody hears it.
+    fn came_of(&self, keeper: &mut Keeper, cause: Option<Cause>) {
+        let Some(cause) = cause else {
+            if self.is_unsaved() {
+                keeper.rescue.done();
+                self.forget_unsaved(keeper);
+            }
+            return self.set_trouble(None);
+        };
+        let ours = self.state().saved(&self.id);
+        let text = ours.text();
+        let work = if text == keeper.same {
+            Work::Safe
+        } else {
+            let copy = keeper.rescue.keep(&keeper.path, keeper.boards.as_deref(), &ours);
+            let known = copy.as_ref().zip(keeper.rescue.hash());
+            let aside = keeper.aside.as_ref().filter(|a| keep_unsaved(a, keeper.known.as_deref().unwrap_or(""), &text, known));
+            copy.clone().or(aside.map(|a| a.join(UNSAVED))).map_or(Work::Memory, Work::Kept)
+        };
+        self.set_trouble(Some(Trouble { cause, work }));
+    }
+    fn forget_unsaved(&self, keeper: &Keeper) {
+        if let Some(aside) = &keeper.aside {
+            let _ = std::fs::remove_file(aside.join(UNSAVED));
+        }
+    }
+    /// Whether something on this board is not in its file, because that does not work.
+    pub fn is_unsaved(&self) -> bool {
+        self.state().trouble.as_ref().is_some_and(Trouble::is_unsaved)
+    }
+    /// What an agent has to hear before anything else.
+    pub fn not_saved(&self) -> Option<String> {
+        let t = self.state().trouble.clone().filter(Trouble::is_unsaved)?;
+        Some(t.first_line(&self.file()))
+    }
+    /// Whether something would be lost if the program ended now. Says it in words.
+    pub fn only_in_memory(&self) -> Option<String> {
+        let t = self.state().trouble.clone().filter(|t| t.work == Work::Memory)?;
+        Some(t.words(&self.file()))
+    }
+
+    /// Goes on in a new file, because this one cannot be written. This page is over then, and its file stays as it is.
+    pub fn save_as_new(&self) -> Result<PathBuf, String> {
+        let mut keeper = self.keeper.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.is_unsaved() {
+            return Err("This board is saved.".into());
+        }
+        let ours = self.state().saved(&self.id);
+        let new = crate::rescue::anew(&keeper.path, keeper.boards.as_deref(), &ours)?;
+        self.trashed.store(true, Ordering::Relaxed);
+        keeper.rescue.done();
+        self.forget_unsaved(&keeper);
+        Ok(new)
+    }
+    /// Everybody goes on with another page.
+    pub fn moved_to(&self, page: &str) {
+        self.tell(None, json!({ "t": "moved", "page": page }));
+        self.wake();
     }
 
     /// Looks whether git, a sync program or an editor changed the file, and takes that in.
@@ -536,37 +600,38 @@ impl Hub {
         }
         match keeper.outside() {
             Ok(Some(there)) => {
-                let trouble = self.take_in(&mut keeper, there);
-                let settled = trouble.is_none();
-                self.set_trouble(trouble);
-                if settled {
+                match self.take_in(&mut keeper, there) {
                     // What only this side had is written into it.
-                    self.dirty.notify_one();
+                    None => self.dirty.notify_one(),
+                    cause => self.came_of(&mut keeper, cause),
                 }
             }
+            // It did not work before, so it is tried again.
+            _ if self.is_unsaved() => self.dirty.notify_one(),
             Ok(None) if keeper.is_gone() => {
-                self.set_trouble(Some("The file was moved or removed outside White. Your next change writes it again.".replace("White", crate::name::NAME)));
+                let cause = Cause { why: format!("the file was moved or removed outside {}", crate::name::NAME), help: "Your next change writes it again.".into() };
+                self.set_trouble(Some(Trouble { cause, work: Work::Safe }));
             }
-            _ => {}
+            Ok(None) => self.set_trouble(None),
+            Err(_) => {}
         }
+    }
+    /// Whether the ideas of this one are drawn right away.
+    fn is_firm(&self, who: &Who) -> bool {
+        who.agent && self.shared.get().is_some_and(|s| s.firm.load(std::sync::atomic::Ordering::Relaxed))
     }
     pub fn is_gone(&self) -> bool {
         self.keeper.try_lock().is_ok_and(|k| k.is_gone())
     }
 
     /// Somebody else wrote the file. What does not clash comes together, otherwise ours stays and theirs is kept aside.
-    /// Returns what is wrong if the file cannot be read. Then it is left alone, and our work is kept aside.
-    fn take_in(&self, keeper: &mut Keeper, there: String) -> Option<String> {
+    /// Returns what is wrong if the file cannot be read. Then it is left alone.
+    fn take_in(&self, keeper: &mut Keeper, there: String) -> Option<Cause> {
         let mut s = self.state();
         let ours = s.saved(&self.id);
         let theirs = match store::read(&there) {
             Ok(t) => t,
-            Err(e) => {
-                if let Some(aside) = keeper.aside.as_ref().filter(|_| ours.text() != keeper.same) {
-                    keep_unsaved(aside, keeper.known.as_deref().unwrap_or(""), &ours.text());
-                }
-                return Some(format!("The file cannot be read: {}. Nothing is written to it, and your changes are kept safe here.", store::why(&there, &e)));
-            }
+            Err(e) => return Some(Cause::unreadable(&there, &e)),
         };
         let base = keeper.known.as_deref().and_then(|k| store::read(k).ok()).unwrap_or_default();
         let untouched = ours.text() == keeper.same;
@@ -590,9 +655,6 @@ impl Hub {
             self.say_note("The file was changed outside while you changed the same things here. Yours stayed. The other one is under Earlier versions.");
         } else if changed {
             self.say_note("The file was changed outside. That is on the board now.");
-        }
-        if let Some(aside) = &keeper.aside {
-            let _ = std::fs::remove_file(aside.join(UNSAVED));
         }
         None
     }
@@ -657,6 +719,9 @@ impl Hub {
         let Some(v) = std::fs::read_to_string(aside.join(UNSAVED)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
         let page = |k: &str| v[k].as_str().and_then(|t| store::read(t).ok());
         let Some(ours) = page("ours") else { return };
+        if let (Some(copy), Some(hash)) = (v["copy"].as_str(), v["copy_is"].as_str()) {
+            keeper.rescue.adopt(Path::new(copy), hash);
+        }
         let mut s = self.state();
         let theirs = s.saved(&self.id);
         let merged = crate::merge::merge(&page("base").unwrap_or_default(), &ours, &theirs);
@@ -667,8 +732,16 @@ impl Hub {
         drop(s);
         // Gone only when it is in the file.
         let text = self.state().saved(&self.id).text();
-        if keeper.save(&text).is_ok_and(|r| !matches!(r, Saving::Outside(_))) {
-            let _ = std::fs::remove_file(aside.join(UNSAVED));
+        match keeper.save(&text) {
+            Ok(Saving::Same | Saving::Done) => {
+                keeper.rescue.done();
+                self.forget_unsaved(&keeper);
+            }
+            Ok(Saving::Outside(_)) => {}
+            Err(e) => {
+                let cause = Cause::of(&e, &keeper.path);
+                self.came_of(&mut keeper, Some(cause));
+            }
         }
     }
 
@@ -754,16 +827,20 @@ impl Hub {
         s.redo.values_mut().for_each(|l| l.retain(|i| there.contains(i)));
     }
 
-    fn set_trouble(&self, trouble: Option<String>) {
+    /// As the page gets it.
+    fn trouble_wire(&self, trouble: &Option<Trouble>) -> Value {
+        trouble.as_ref().map_or(Value::Null, |t| json!({ "text": t.words(&self.file()), "unsaved": t.is_unsaved() }))
+    }
+    fn set_trouble(&self, trouble: Option<Trouble>) {
         let changed = {
             let mut s = self.state();
             std::mem::replace(&mut s.trouble, trouble.clone()) != trouble
         };
         if changed {
             if let Some(t) = &trouble {
-                eprintln!("{}: {t}", self.file().display());
+                crate::home::log(format_args!("{}: {}", self.file().display(), t.words(&self.file())));
             }
-            self.tell(None, json!({ "t": "trouble", "text": trouble }));
+            self.tell(None, json!({ "t": "trouble", "trouble": self.trouble_wire(&trouble) }));
         }
     }
     fn say_note(&self, text: &str) {
@@ -882,7 +959,7 @@ impl Hub {
         let (held, untold) = self.others(&s, who);
         let person = s.person();
         let view = s.view().filter(|_| s.level().is_none());
-        let ctx = Context { agent: &who.name, person: &person, held: &held, untold: &untold, view, forms: &forms, ..Default::default() };
+        let ctx = Context { agent: &who.name, person: &person, held: &held, untold: &untold, view, forms: &forms, firm: self.is_firm(who), ..Default::default() };
         let (after, report) = work(&s.board, &ctx)?;
         Ok(self.put_in_place(&mut s, who, doing, None, None, after, report, &held, &untold))
     }
@@ -924,6 +1001,7 @@ impl Hub {
             down: how.down,
             at: how.at,
             forms: &forms,
+            firm: self.is_firm(who),
         };
         let (after, mut report) = if work.input.is_empty() {
             (s.board.clone(), Report::default())
@@ -1132,6 +1210,7 @@ impl Hub {
             "board": self.id,
             "run": *RUN,
             "title": s.title,
+            "look": self.shared.get().and_then(|s| s.look()),
             "file": self.file().display().to_string(),
             "items": s.board.in_order().iter().map(|i| i.fields()).collect::<Vec<_>>(),
             "lines": s.lines[from..].iter().map(line_wire).collect::<Vec<_>>(),
@@ -1140,7 +1219,7 @@ impl Hub {
             "program": std::env::current_exe().map_or(crate::name::PROGRAM.into(), |p| p.display().to_string()),
             "undo": has(&s.undo),
             "redo": has(&s.redo),
-            "trouble": s.trouble,
+            "trouble": self.trouble_wire(&s.trouble),
         }));
         if let Some(n) = s.notice.take() {
             self.tell(Some(conn), json!({ "t": "note", "text": n }));
@@ -1203,6 +1282,8 @@ impl Hub {
             (s.pages.get(&conn).and_then(|p| p.who.clone()), s.level_of(conn))
         };
         let Some(who) = who else { return };
+        let styles = crate::styles::Styles::of_page(self);
+        let _at_hand = styles.at_hand();
         let Some(pasted) = crate::paste::read(text) else {
             return self.tell(Some(conn), json!({ "t": "answer", "n": n, "words": true }));
         };

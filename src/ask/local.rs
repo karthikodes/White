@@ -143,7 +143,7 @@ pub async fn answer(hub: &Arc<Hub>, who: &Who, url: &str, model: Option<&str>, m
         }
     };
     let mut talk = vec![json!({ "role": "system", "content": LEARN }), json!({ "role": "user", "content": message })];
-    let mut reader = Reader::default();
+    let mut reader = Reader::on(hub);
     let mut answered = false;
     for round in 0..TRIES {
         hub.agent(who, Mood::Working, if round == 0 { "Thinking" } else { "Correcting" });

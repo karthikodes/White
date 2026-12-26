@@ -19,6 +19,8 @@ const PATIENT: f64 = 3540.0;
 
 #[derive(Clone)]
 struct Agent {
+    /// It is the second White of this Claude Code, so it has no tools.
+    quiet: bool,
     home: Home,
     /// One agent for as long as this program runs, also for a White that was started again.
     key: String,
@@ -37,13 +39,13 @@ struct Called {
     map: bool,
 }
 
-pub async fn serve(home: Home, start: Start, wait: Option<f64>, more: Vec<String>, called: Option<String>) -> Result<(), String> {
+pub async fn serve(home: Home, start: Start, wait: Option<f64>, more: Vec<String>, called: Option<String>, quiet: bool) -> Result<(), String> {
     // "ask-3f2a/page", and "/map" behind it if the board is about a folder.
     let words: Vec<&str> = called.iter().flat_map(|c| c.split('/')).collect();
     let key = words.first().map_or_else(|| format!("mcp:{}", &door::secret()[..16]), |k| format!("mcp:{k}"));
     let page = Arc::new(Mutex::new(words.get(1).map(|p| p.to_string())));
     let called = called.as_ref().map(|_| Called { map: words.get(2) == Some(&"map") });
-    let agent = Agent { home, key, start, wait, more, called, page, here: Arc::default() };
+    let agent = Agent { home, key, start, wait, more, called, page, quiet, here: Arc::default() };
     let running = agent.clone().serve((tokio::io::stdin(), tokio::io::stdout())).await.map_err(|e| e.to_string())?;
     let _ = running.waiting().await;
     if let Some(r) = door::running(&agent.home) {
@@ -99,11 +101,16 @@ impl Agent {
 
 impl ServerHandler for Agent {
     fn get_info(&self) -> ServerConfig {
-        tools::info()
+        let info = tools::info();
+        if !self.quiet {
+            return info;
+        }
+        info.with_instructions("White is connected to Claude Code already, as the server `white`: use the tools there. The plugin's own copy has none, so that no tool is there twice. \
+            To keep only the plugin, the user can run: claude mcp remove --scope user white")
     }
 
     async fn list_tools(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
-        let mut all = tools::list();
+        let mut all = if self.quiet { vec![] } else { tools::list() };
         if let Some(c) = self.called {
             all.retain(|t| t.name != "wait" && (c.map || t.name != "map"));
         }

@@ -15,6 +15,8 @@ export interface Action {
   run: () => void;
 }
 export const actions: Action[] = [];
+/** What there is to do that changes while the page is open. */
+export const more: (() => Action[])[] = [];
 
 const dialog = document.querySelector<HTMLDialogElement>("#find")!;
 const field = dialog.querySelector("input")!, list = dialog.querySelector("ul")!;
@@ -34,7 +36,7 @@ export function rank(words: string, q: string): number {
 export function search(q: string, most = 9): typeof found {
   q = q.trim().toLowerCase();
   const out: { r: number; long: number; name: string; hint: string; run: () => void }[] = [];
-  for (const a of actions) {
+  for (const a of [...actions, ...more.flatMap((m) => m())]) {
     if (a.when && !a.when()) continue;
     const r = q ? Math.max(rank(a.name.toLowerCase(), q), a.also && rank(a.also, q) >= 0 ? 3 : -1) : 0;
     if (r >= 0) out.push({ r: r + (q ? 0.5 : 0), long: 0, name: a.name, hint: a.key ?? "", run: a.run });
