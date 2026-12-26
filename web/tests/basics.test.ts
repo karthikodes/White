@@ -114,25 +114,24 @@ for (const [look, w, h] of [["day", 1280, 800], ["night", 1280, 800], ["notebook
       await p.keyboard.press("Delete");
       assert.equal(await size(), n);
       await p.keyboard.press("ControlOrMeta+z");
-      await pause(80);
-      assert.equal(await size(), n + 1);
+      await p.waitForFunction((n) => (window as any).whiteboard.items.size === n + 1, n);
       await p.keyboard.press("ControlOrMeta+Shift+z");
-      await pause(80);
-      assert.equal(await size(), n);
+      await p.waitForFunction((n) => (window as any).whiteboard.items.size === n, n);
     });
     await does("pasted copies lie to the side, each a step further", async () => {
       const m = await at("First");
       await p.mouse.click(m.x, m.y);
       await p.keyboard.press("ControlOrMeta+c");
+      const first = (n: number) => p.waitForFunction((n) => [...(window as any).whiteboard.items.values()].filter((i: any) => i.text === "First").length === n, n);
       await p.keyboard.press("ControlOrMeta+v");
+      await first(2);
       await p.keyboard.press("ControlOrMeta+v");
-      await pause(150);
+      await first(3);
       const places = (await all(p)).filter((i) => i.text === "First").map((i) => [i.x, i.y].join());
-      assert.equal(places.length, 3);
       assert.equal(new Set(places).size, 3, places.join(" "));
       await p.keyboard.press("ControlOrMeta+z");
       await p.keyboard.press("ControlOrMeta+z");
-      await pause(80);
+      await first(1);
     });
     await does("words from elsewhere come into free room", async () => {
       await p.keyboard.press("Escape");

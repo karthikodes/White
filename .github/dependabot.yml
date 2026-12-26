@@ -13,6 +13,8 @@ updates:
     cooldown: { default-days: 10 }
     open-pull-requests-limit: 3
     groups: { small-steps: { update-types: [minor, patch] } }
+    # The types follow the Node that CONTRIBUTING.md asks for. They go up when that does.
+    ignore: [{ dependency-name: "@types/node", update-types: ["version-update:semver-major"] }]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }

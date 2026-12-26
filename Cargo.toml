@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json", "query"] }
-base64 = "0.22"
+base64 = "0.23.1"
 getrandom = "0.4"
 hayro = "0.10"
 hyper = { version = "1", features = ["server", "http1"] }

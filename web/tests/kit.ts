@@ -41,7 +41,9 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const called = readFileSync(`${root}Cargo.toml`, "utf8").match(/^name = "(.+)"/m)![1];
 /** WHITE_PROGRAM (or PROGRAM) names another build, such as the debug one, which reads the page from disk. */
 export const program = process.env.WHITE_PROGRAM ?? process.env.PROGRAM ?? [`${root}target/release/${called}`, `${root}target/debug/${called}`].find(existsSync)!;
-export const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The machines of GitHub are shared and slow at times, so a short wait for something to happen is three times as long there. A long
+ *  one waits for a time that White or a test has set, and stays. */
+export const pause = (ms: number) => new Promise((r) => setTimeout(r, process.env.CI && ms < 500 ? 3 * ms : ms));
 
 export interface Running {
   file: string;
@@ -191,6 +193,8 @@ export async function run(words: string[], lines: string[] = [], wait = 0, env =
   child.stdout.on("data", (d) => (out += d));
   child.stderr.on("data", (d) => (out += d));
   const end = once(child, "close");
+  // Some commands end without reading what comes in.
+  child.stdin.on("error", () => {});
   for (const l of lines) {
     child.stdin.write(`${l}\n`);
     if (wait) await pause(wait);

@@ -11,8 +11,14 @@
 # The same lines stand in plugin/start.sh. `node tools/ready.mjs` writes them after a release, and a test compares them.
 # >>> ready programs
 ready() {
-  VERSION=""
-  PROGRAMS=""
+  VERSION="0.3.0"
+  PROGRAMS="
+    6da7cbf13cbdef2979c59b31329b9a267ad61082aee0e9d27bf385675cf6c47b  white-0.3.0-linux-arm64.gz
+    9e6597714269ebef63cb813055484f61ac70e9c25a989dfec94cb5554cb2d9c4  white-0.3.0-linux-x64.gz
+    614922e4da5de7bdf5ea500482bef550009791f9034c26cb78965a0abe1127e2  white-0.3.0-mac-arm64.gz
+    ba46b1ea0d71dea482c0d89cec576c761b20da9cf5fcfc0cdc69320c2823fb2f  white-0.3.0-mac-x64.gz
+    b5c42a0518abc9ba1d9cf711b45189a34f4731f119061a2689d55b9d7238ebe4  white-0.3.0-windows-x64.exe
+  "
 }
 
 say() { echo "$*" >&2; }
