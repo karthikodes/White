@@ -79,6 +79,15 @@ Keep the first picture simple and put the detail inside. Double click a box to g
 
 ![The same board with its boxes open](docs/open.png)
 
+## Numbers become charts
+
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/charts-night.png">
+<img src="docs/charts-day.png" width="100%" alt="Four charts on a board: sales with their goal, from sales to profit, who becomes a regular, and the busy hours.">
+</picture>
+
+Ask your AI, or take one from **Insert** and type your numbers. Nine kinds you change by hand, too: pull a column, and its number follows. Nine more, such as funnels, flows and heat maps, are drawn by [Apache ECharts](https://echarts.apache.org), which is built in, and your AI can change every detail of them.
+
 ## What the AI writes
 
 Most tools make an AI write long JSON. White has its own small language, [Chalk](LANGUAGE.md). These lines are part of the pictures above:

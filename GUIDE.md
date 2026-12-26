@@ -81,6 +81,24 @@ away, say so under **Set up White** in the menu.
 Make a box, a note or some words look the way you like, then **More**, **Save this style**, and give it a name. It stands in **Insert** and under **Shape** from then on. An AI uses it by its
 name: `Mill Lane [VIP]`. Each style is a small file in `~/White/styles`, so you can give it to somebody else.
 
+## Charts
+
+A chart is a table that shows itself as a picture. Take one from **Insert**, or select a table and choose its kind in the bar. An AI writes the same thing as rows:
+
+```
+Sales [line, goal 350]:
+  | Jan | 210 |
+  | Feb | 248 |
+  | Mar | 310 |
+```
+
+- **Change a number:** pull a column, or open the rows with a double click and type.
+- **Kinds of White itself:** `columns`, `stacked`, `bars`, `line`, `share`, `ring`, `dots`, `waterfall` and `number`. How to write each is in the [language](LANGUAGE.md). `[chart]` alone picks one that fits.
+- **Drawn by Apache ECharts:** `funnel`, `sankey`, `heatmap`, `radar`, `treemap`, `sunburst`, `candles`, `boxplot`, `gauge`, and `[chart custom]` for everything else. An AI can change any detail of them.
+- **In PowerPoint, Excel and Word** the kinds of White itself arrive as real charts with their numbers behind them. The others are pictures there, and Excel gets their numbers.
+
+A board with a chart in it needs White 0.4.0. An older one does not open it and leaves the file as it is.
+
 ## Files on the board
 
 Drop a file, paste it, or use Insert. White keeps a copy next to the board, in a folder with the board's name, so a board does not break when the
