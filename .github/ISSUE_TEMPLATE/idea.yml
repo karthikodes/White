@@ -1,0 +1,15 @@
+name: An idea
+description: Something White could do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to get done?
+      description: The situation you were in says more than the button you have in mind.
+    validations: { required: true }
+  - type: textarea
+    id: way
+    attributes:
+      label: How could it work?
+      description: Leave it empty if you do not know. A sketch is welcome, also one from White.
