@@ -303,25 +303,28 @@ test("a thousand items stay smooth", async () => {
   await p.waitForFunction(() => (window as any).whiteboard.items.size >= 990);
   await p.keyboard.press("1");
   await pause(4600);
-  const frames = () => p.evaluate(() => new Promise<number[]>((done) => {
-    const t: number[] = [];
-    let last = performance.now();
-    const f = (now: number) => { t.push(now - last); last = now; t.length < 60 ? requestAnimationFrame(f) : done(t.slice(2)); };
+  // For each picture: how long after the one before, and how much of that time the page itself needed.
+  const frames = () => p.evaluate(() => new Promise<[number, number][]>((done) => {
+    const t: [number, number][] = [], after = new MessageChannel();
+    let last = performance.now(), began = 0, gap = 0;
+    after.port1.onmessage = () => { t.push([gap, performance.now() - began]); t.length < 60 ? requestAnimationFrame(f) : done(t.slice(2)); };
+    const f = (now: number) => { gap = now - last; last = now; began = performance.now(); after.port2.postMessage(0); };
     requestAnimationFrame(f);
   }));
-  const middle = (t: number[]) => [...t].sort((x, y) => x - y)[Math.floor(t.length * 0.9)]!;
+  const middle = (t: [number, number][], which: 0 | 1) => t.map((x) => x[which]).sort((x, y) => x - y)[Math.floor(t.length * 0.9)]!;
   const at = await spot(p, "n300");
   await p.mouse.move(at.x, at.y);
   await p.mouse.down();
   const moving = frames();
   for (let k = 0; k < 60; k++) await p.mouse.move(at.x + k * 3, at.y + k * 2);
-  const dragging = middle(await moving);
+  const drag = await moving, dragging = middle(drag, 0);
   await p.mouse.up();
   const panned = frames();
   for (let k = 0; k < 60; k++) await p.mouse.wheel(4, 6);
-  const panning = middle(await panned);
-  console.log(`# 9 of 10 frames within: dragging ${dragging.toFixed(1)} ms, moving the board ${panning.toFixed(1)} ms`);
-  assert.ok(dragging < 34 && panning < 34);
+  const pan = await panned, panning = middle(pan, 0), own = Math.max(middle(drag, 1), middle(pan, 1));
+  console.log(`# 9 of 10 frames within: dragging ${dragging.toFixed(1)} ms, moving the board ${panning.toFixed(1)} ms, of that the page itself ${own.toFixed(1)} ms`);
+  // The machines of GitHub have no graphics card, so there only the work of the page itself counts.
+  assert.ok(process.env.CI ? own < 17 : dragging < 34 && panning < 34);
 });
 
 test("what is inside a box is not drawn on top of the page around it", async () => {

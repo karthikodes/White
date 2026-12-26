@@ -25,15 +25,17 @@ const at = (p: Page, name: string, dx = 0.5, dy = 0.5) => p.evaluate(([n, dx, dy
   const w = (window as any).whiteboard, i: any = [...w.items.values()].find((i: any) => i.kind !== "arrow" && i.text.split("\n")[0] === n);
   return [(i.x + i.w * (dx as number) - w.view.x) * w.view.zoom, (i.y + i.h * (dy as number) - w.view.y) * w.view.zoom] as [number, number];
 }, [name, dx, dy] as const);
-const rest = async (p: Page) => {
-  let last = "";
-  for (let k = 0; k < 60; k++) {
-    const now = await p.evaluate(() => JSON.stringify((window as any).whiteboard.view));
-    if (now === last) return;
+/** Until the board stands still. Counted in pictures and not in time: without a graphics card the next one can take longer than one thinks. */
+const rest = (p: Page) => p.evaluate(() => new Promise<void>((done) => {
+  let last = "", same = 0, left = 400;
+  const look = () => {
+    const now = JSON.stringify((window as any).whiteboard.view);
+    same = now === last ? same + 1 : 0;
     last = now;
-    await pause(60);
-  }
-};
+    same >= 4 || !left-- ? done() : requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+}));
 const where = (p: Page) => p.locator("#path").isHidden().then((h) => (h ? [] : p.locator("#path button:not(.up)").allInnerTexts()));
 const twice = async (p: Page, name: string) => (await p.mouse.dblclick(...await at(p, name)), await rest(p));
 const tapTwice = async (p: Page, name: string) => {
@@ -119,14 +121,14 @@ test("two fingers go in and out on a phone, in one go", async () => {
   await touch("touchStart", ...spread(20));
   const start = await size();
   for (let d = 24; d <= 330; d *= 1.12) await touch("touchMove", ...spread(d));
-  await pause(80);
+  await rest(p);
   // Still the same two fingers.
   assert.deepEqual(await where(p), ["Shop"]);
   const far = await size();
   assert.ok(far > start * 8, `${start} ${far}`);
   for (let d = 320; d >= 20; d /= 1.12) await touch("touchMove", ...spread(d));
   await touch("touchMove", ...spread(20));
-  await pause(80);
+  await rest(p);
   assert.deepEqual(await where(p), []);
   assert.ok(Math.abs((await size()) / start - 1) < 0.02, `as large as before: ${start} ${await size()}`);
   await touch("touchEnd");
