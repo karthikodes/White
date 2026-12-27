@@ -166,10 +166,13 @@ fn unquote(text: &str) -> String {
     out
 }
 
+const SAME: &str = "same as";
 const PLACES: &[(&str, &str)] = &[
     ("to the right of ", "right of"), ("right of ", "right of"), ("to the left of ", "left of"), ("left of ", "left of"),
     ("above ", "above"), ("below ", "below"), ("under ", "below"), ("next to ", "near"), ("near ", "near"),
     ("inside ", "inside"), ("in ", "inside"), ("between ", "between"),
+    // No place, but found in the same way: the box whose inside this one has, too.
+    ("the same as ", SAME), ("same as ", SAME), ("same inside as ", SAME),
 ];
 /// Out of every box and section.
 const ON_THE_PAGE: &[&str] = &["on the page", "on page", "in the page"];
@@ -192,10 +195,13 @@ fn detail(word: &str) -> Option<Vec<(&'static str, Value)>> {
         "file" => return Some(vec![]),
         "section" => return Some(vec![("kind", json!("section"))]),
         "table" => return Some(vec![("kind", json!("table"))]),
+        "own inside" | "an inside of its own" => return Some(vec![("same", Value::Null)]),
         "maybe" => return Some(vec![("maybe", json!(true))]),
         "keep" | "kept" => return Some(vec![("maybe", Value::Null)]),
         "done" => return Some(vec![("done", json!(true))]),
         "open" => return Some(vec![("done", json!(false))]),
+        // The same for what the numbers in it come to.
+        _ if w.ends_with(" over") && w.contains(" inside is ") || w.ends_with(" inside is in units that cannot be added") || w.strip_suffix(" inside").is_some_and(|f| crate::facts::read(f).is_some()) => return Some(vec![]),
         // What `look` says of a box with something in it. Sent back, it changes nothing.
         _ if w.split_once(' ').is_some_and(|(n, what)| matches!(what, "inside" | "open") && n.parse::<u32>().is_ok()) => return Some(vec![]),
         "fill" | "filled" | "solid" => return Some(vec![("style", json!("fill"))]),
@@ -245,12 +251,22 @@ fn detail(word: &str) -> Option<Vec<(&'static str, Value)>> {
         let (x, y) = (x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?);
         return Some(vec![("x", json!(x)), ("y", json!(y))]);
     }
+    if let Some(n) = times(&w) {
+        return Some(vec![("times", json!(n))]);
+    }
     if let Some((a, b)) = w.split_once('x') {
         if let (Ok(a), Ok(b)) = (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
             return Some(vec![("w", json!(a)), ("h", json!(b))]);
         }
     }
     read_color(&json!(w)).ok().map(|c| vec![("color", json!(c))])
+}
+
+/// `x6`, `6x` or `6 times`: how often something is there, in a row.
+fn times(w: &str) -> Option<u32> {
+    let sign = ['x', '\u{d7}'];
+    let n = w.strip_prefix(sign).or_else(|| w.strip_suffix(sign)).or_else(|| w.strip_suffix(" times"))?.trim();
+    n.bytes().all(|b| b.is_ascii_digit()).then(|| n.parse().ok()).flatten().filter(|n| (1..=crate::model::MOST_TIMES as u32).contains(n))
 }
 
 /// The kinds of charts by all their names. The second says whether the word can mean nothing else. The others count only for something
@@ -291,7 +307,7 @@ pub fn known_details() -> Vec<String> {
     let words = [
         "box", "rectangle", "ellipse", "diamond", "pill", "db", "database", "note", "text", "maybe", "keep", "done", "open", "fill", "outline", "dashed", "small",
         "heading", "title", "large", "huge", "hand", "code", "left", "centre", "works", "partly", "suggested", "later", "hurts", "bars", "columns", "stacked", "waterfall", "chart",
-        "sankey", "heatmap", "treemap", "sunburst", "candlestick", "boxplot", "chart custom",
+        "sankey", "heatmap", "treemap", "sunburst", "candlestick", "boxplot", "chart custom", "x6", "own inside", "size 4 GB", "size none",
     ];
     words.iter().map(|w| w.to_string()).chain(Meaning::ALL.iter().map(|w| w.to_string())).chain(look().colors.iter().cloned()).collect()
 }
@@ -309,6 +325,10 @@ fn read_details(inside: &str, rows: bool) -> Result<(Details, Vec<String>), Opti
     for p in at_commas(inside) {
         match parts.last_mut() {
             Some(last) if last.trim().to_lowercase().starts_with("goal ") && last.ends_with(|c: char| c.is_ascii_digit()) && p.starts_with(|c: char| c.is_ascii_digit()) => {
+                *last = format!("{last},{p}");
+            }
+            // And in "cost 1,200".
+            Some(last) if p.len() >= 3 && p.bytes().take(3).all(|b| b.is_ascii_digit()) && !p.as_bytes().get(3).is_some_and(u8::is_ascii_digit) && last.ends_with(|c: char| c.is_ascii_digit()) && crate::facts::read(last).is_some() => {
                 *last = format!("{last},{p}");
             }
             Some(last) if last.trim().to_lowercase().starts_with("at ") && !last.contains(',') && p.trim().parse::<f64>().is_ok() => {
@@ -334,6 +354,10 @@ fn read_details(inside: &str, rows: bool) -> Result<(Details, Vec<String>), Opti
             out.fields.extend(fields.into_iter().map(|(k, v)| (k.to_string(), v)));
         } else if let Some(fields) = crate::styles::named(p) {
             saved.extend(fields);
+        } else if let Some((name, value)) = crate::facts::read(p).map(|(n, v)| (n, json!(v))).or_else(|| Some((p.strip_suffix(" none").filter(|n| crate::facts::read(&format!("{n} 1")).is_some())?.into(), Value::Null))) {
+            // `size 4 GB`, and `size none` takes it away.
+            let all = out.fields.entry("facts").or_insert_with(|| json!({}));
+            all.as_object_mut().unwrap().insert(name, value);
         } else {
             let near = known_details().into_iter().chain(crate::styles::all_names()).map(|k| (distance(&low, &k), k)).min();
             if let Some((_, k)) = near.filter(|(d, _)| *d <= 1 + low.len() / 5 && low.chars().count() > 3) {
@@ -507,6 +531,104 @@ fn into_with_details(line: &str) -> Option<(String, String)> {
     read_details(details, false).ok()?;
     let indent = &line[..line.len() - t.len()];
     Some((format!("{indent}{whole}]"), format!("{indent}inside {}:", name.trim_end())))
+}
+
+/// What only the other lines of one text can tell. `Hamburg:` is a box with an inside, and no section, if `Vienna [same as Hamburg]` stands
+/// somewhere. And `Balancer -> Web 1, Web 2` are two arrows if Web 1 and Web 2 are things of their own.
+fn said_together(lines: Vec<Numbered>) -> Vec<Numbered> {
+    let mentions = |l: &Numbered| -> Vec<Mention> {
+        match &l.1 {
+            Ok(Some(Read { line: Line::Items(m, _), .. })) => m.clone(),
+            Ok(Some(Read { line: Line::Section(m), .. })) => vec![m.clone()],
+            _ => vec![],
+        }
+    };
+    let all: Vec<Mention> = lines.iter().flat_map(&mentions).collect();
+    let names: std::collections::HashSet<String> = all.iter().map(|m| norm(&m.words)).collect();
+    let shared: std::collections::HashSet<String> = all.iter().flat_map(|m| &m.details.place).filter(|p| p.0 == SAME).map(|p| norm(&p.1)).collect();
+    let parts = |m: &Mention| -> Vec<Mention> {
+        let words: Vec<&str> = m.words.split(", ").map(str::trim).collect();
+        let several = !m.exact && m.details == Details::default() && m.under.is_none() && words.len() > 1 && words.iter().all(|w| names.contains(&norm(w)));
+        if several { words.iter().map(|w| Mention { words: w.to_string(), ..m.clone() }).collect() } else { vec![m.clone()] }
+    };
+    let deeper = |k: usize, indent: usize| lines[k + 1..].iter().find_map(|l| l.1.as_ref().ok()?.as_ref()).is_some_and(|r| r.indent > indent && !matches!(r.line, Line::Row(_) | Line::Sides(_)));
+    let mut out = vec![];
+    for (k, (n, read)) in lines.iter().enumerate() {
+        let Ok(Some(r)) = read else {
+            out.push((*n, read.clone()));
+            continue;
+        };
+        let mut say = |line: Line| out.push((*n, Ok(Some(Read { line, ..r.clone() }))));
+        match &r.line {
+            Line::Section(m) if shared.contains(&norm(&m.words)) && deeper(k, r.indent) => {
+                let mut m = m.clone();
+                m.details.fields.shift_remove("kind");
+                say(Line::Items(vec![m.clone()], vec![]));
+                say(Line::Inside(vec![m.words]));
+            }
+            Line::Items(m, links) if links.is_empty() && m.len() == 1 && shared.contains(&norm(&m[0].words)) && deeper(k, r.indent) => {
+                say(r.line.clone());
+                say(Line::Inside(vec![m[0].words.clone()]));
+            }
+            Line::Items(m, links) if !links.is_empty() && m.iter().any(|m| parts(m).len() > 1) => {
+                for (i, l) in links.iter().enumerate() {
+                    for a in parts(&m[i]) {
+                        for b in parts(&m[i + 1]) {
+                            say(Line::Items(vec![a.clone(), b], vec![l.clone()]));
+                        }
+                    }
+                }
+            }
+            _ => say(r.line.clone()),
+        }
+    }
+    sources_first(out)
+}
+/// `Two [same as Step]` can stand before Step does: what it shares is then said again where Step is there, and not where it is not.
+fn sources_first(mut lines: Vec<Numbered>) -> Vec<Numbered> {
+    let first = |lines: &[Numbered], name: &str| {
+        lines.iter().position(|l| match &l.1 {
+            Ok(Some(Read { line: Line::Items(m, _), .. })) => m.iter().any(|m| norm(&m.words) == name),
+            Ok(Some(Read { line: Line::Section(m), .. })) => norm(&m.words) == name,
+            Ok(Some(Read { line: Line::Inside(way), .. })) => way.last().is_some_and(|w| norm(w) == name),
+            _ => false,
+        })
+    };
+    // The boxes one is in at a line, with how far they are indented.
+    let mut within: Vec<(usize, Vec<String>)> = vec![];
+    let mut late: Vec<(usize, Numbered)> = vec![];
+    for k in 0..lines.len() {
+        let Ok(Some(r)) = &lines[k].1 else { continue };
+        let (indent, line) = (r.indent, r.line.clone());
+        within.retain(|(i, _)| *i < indent);
+        let way: Vec<String> = within.iter().flat_map(|(_, w)| w.clone()).collect();
+        match line {
+            Line::Inside(w) => within.push((indent, w)),
+            Line::Items(mut all, links) => {
+                let before = late.len();
+                for m in &mut all {
+                    let Some(at) = m.details.place.iter().position(|p| p.0 == SAME) else { continue };
+                    let Some(source) = first(&lines, &norm(&m.details.place[at].1)).filter(|s| *s > k) else { continue };
+                    let place = m.details.place.remove(at);
+                    let again = Mention { words: way.iter().chain([&m.words]).cloned().collect::<Vec<_>>().join(" / "), details: Details { place: vec![place], ..Details::default() }, under: None, exact: m.exact && way.is_empty() };
+                    // Behind all that is indented under the source, as this line stands for itself.
+                    let to = (source + 1..lines.len()).find(|i| matches!(&lines[*i].1, Ok(Some(r)) if r.indent == 0 && !matches!(r.line, Line::Row(_) | Line::Sides(_)))).unwrap_or(lines.len());
+                    late.push((to, (lines[k].0, Ok(Some(Read { indent: 0, line: Line::Items(vec![again], vec![]), notes: vec![] })))));
+                }
+                if late.len() > before {
+                    if let Ok(Some(r)) = &mut lines[k].1 {
+                        r.line = Line::Items(all, links);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    late.sort_by_key(|l| l.0);
+    for (to, line) in late.into_iter().rev() {
+        lines.insert(to, line);
+    }
+    lines
 }
 
 /// What stands behind `with`, if it is JSON.
@@ -940,16 +1062,62 @@ impl Reader {
         }
     }
 
+    /// `Two: tokens x 768` as `look` writes it means the box Two, whose second line that is. Also when these lines have only just made it.
+    /// The second one is the line under its name, if it has none yet.
+    fn by_both_lines(&self, book: &Book, words: &str, here: Option<&str>) -> Option<(String, Option<String>)> {
+        let (name, under) = words.split_once(": ")?;
+        let Found::One(id) = self.find(book, name, here, Some(true), Reach::Around) else { return None };
+        if !can_hold(book.all[&id].0) {
+            return None;
+        }
+        let said = |f: &Fields| f.get("text").and_then(Value::as_str).map(str::to_string);
+        let new = self.new.iter().find(|n| n.id == id).and_then(|n| said(&n.fields));
+        let edit = book.edits.iter().find(|(i, _)| *i == id).and_then(|(_, f)| said(f));
+        let text = new.or(edit).or_else(|| Some(book.board?.get(&id)?.text.clone()))?;
+        match text.split_once('\n') {
+            Some((_, line)) => (norm(line) == norm(under)).then_some((id, None)),
+            None => Some((id, Some(under.trim().to_string()))),
+        }
+    }
+
     /// "Web shop / Checkout": each name in the box before it. The first one can be anywhere.
     fn on_the_way(&self, book: &Book, way: &[String]) -> Option<String> {
         let (first, rest) = way.split_first()?;
         let Found::One(mut at) = self.find(book, first, None, None, Reach::Anywhere) else { return None };
         for name in rest {
-            let inside: Vec<&String> = book.by_words.get(&norm(name))?.iter().filter(|i| book.tree.home(i) == Some(&at)).collect();
+            let inside: Vec<&String> = book.by_words.get(&norm(name))?.iter().filter(|i| book.tree.home(i) == Some(&self.real_box(book, &at))).collect();
             let [one] = inside[..] else { return None };
             at = one.clone();
         }
         Some(at)
+    }
+
+    /// Where the inside of a box really is: in itself, or in the one it shares it with, also if these lines have only just said so.
+    fn real_box(&self, book: &Book, id: &str) -> String {
+        let mut at = id.to_string();
+        for _ in 0..100 {
+            let new = self.new.iter().find(|n| n.id == at).map(|n| n.fields.get("same"));
+            let edit = book.edits.iter().rev().find_map(|(i, f)| (*i == at).then(|| f.get("same")).flatten());
+            let next = match (edit, new) {
+                (Some(v), _) | (None, Some(Some(v))) => v.as_str().map(str::to_string),
+                (None, Some(None)) => None,
+                (None, None) => book.board.and_then(|b| b.get(&at)?.same.clone()),
+            };
+            match next.filter(|n| book.all.contains_key(n)) {
+                Some(n) => at = n,
+                None => break,
+            }
+        }
+        at
+    }
+
+    /// The same for lines that go inside, and says so: whoever writes there changes it for all of them.
+    fn the_real(&self, book: &Book, id: String, notes: &mut Vec<String>) -> String {
+        let real = self.real_box(book, &id);
+        if real != id {
+            notes.push(format!("{} has the same inside as {}, so this counts for both", short(&book.way(&id), 60), short(&book.way(&real), 60)));
+        }
+        real
     }
 
     /// Something that has to be there.
@@ -997,6 +1165,7 @@ impl Reader {
             return same.iter().find(|i| book.tree.home(i).is_none()).cloned().or(Some(id));
         }
         let Found::One(b) = self.find(book, name, here, Some(true), Reach::Anywhere) else { return None };
+        let b = self.real_box(book, &b);
         same.iter().find(|i| book.tree.home(i) == Some(&b) || book.all[*i].1.as_ref() == Some(&b)).cloned()
     }
 
@@ -1117,7 +1286,28 @@ impl Reader {
             let (a, (), b) = split_outside(name, |_, r| r.starts_with(" and ").then_some((5, ()))).ok_or("write \"between A and B\"")?;
             return Ok((way.into(), self.known(book, &unquote(a), here)?, Some(self.known(book, &unquote(b), here)?)));
         }
-        match self.find(book, name, here, (way == "inside").then_some(true), Reach::Anywhere) {
+        let wants = match way {
+            "inside" => Some(true),
+            SAME => Some(false),
+            _ => None,
+        };
+        match self.find(book, name, here, wants, Reach::Anywhere) {
+            Found::One(i) if way == SAME => {
+                let real = self.real_box(book, &i);
+                let words = |id: &str| short(&book.way(id), 60);
+                let within = |a: &str| book.tree.is_within(id, a);
+                if real == id {
+                    Err("a box cannot share its own inside".into())
+                } else if !can_hold(book.all[&real].0) {
+                    Err(format!("a {} has no inside that could be shared", book.all[&real].0.word()))
+                } else if within(&real) {
+                    Err(format!("{} is in {}, so sharing that inside would never end", words(id), words(&real)))
+                } else if book.all.keys().any(|k| book.tree.home(k) == Some(id)) {
+                    Err(format!("{} has things of its own inside. Take them out first, or leave it as it is", words(id)))
+                } else {
+                    Ok((way.into(), real, None))
+                }
+            }
             Found::One(i) if i == id => Err("it cannot be placed by itself".into()),
             Found::One(i) => Ok((way.into(), i, None)),
             Found::Many(ids) => Err(several(book, name, &ids)),
@@ -1125,7 +1315,7 @@ impl Reader {
                 // `below Alpha, first`: the comma ended the name.
                 let whole = book.by_words.keys().find(|w| w.strip_prefix(&norm(name)).is_some_and(|r| r.starts_with(',')));
                 let hint = whole.map_or_else(|| book.hint(name), |w| format!(". A name with a comma needs quotes, as in {way} \"{w}\""));
-                Err(format!("there is no \"{}\" to place it {way}{hint}", short(name, 60)))
+                Err(if way == SAME { format!("there is no \"{}\" whose inside it could share{hint}", short(name, 60)) } else { format!("there is no \"{}\" to place it {way}{hint}", short(name, 60)) })
             }
         }
     }
@@ -1133,10 +1323,29 @@ impl Reader {
     /// Adds details to an item. On something that is already on the board only what is different counts,
     /// so sending a line again changes nothing.
     fn details(&mut self, book: &mut Book, id: &str, d: &Details, here: Option<&str>) -> Result<(), String> {
+        // Neither is an icon that is not there.
+        let known: Details;
+        let d = match d.fields.get("icon").and_then(Value::as_str).filter(|n| !n.is_empty() && *n != "none" && crate::icons::find(n).is_none()) {
+            Some(name) => {
+                self.wrong_places.push({ let said = crate::icons::hint(name); format!("{said}{} The rest of the line is drawn.", if said.ends_with('?') { "" } else { "." }) });
+                let mut less = d.clone();
+                less.fields.shift_remove("icon");
+                known = less;
+                &known
+            }
+            None => d,
+        };
         let mut place = vec![];
+        let mut same = None;
         for (way, name) in &d.place {
             match self.place(book, id, way, name, here) {
-                Ok(p) => place.push(p),
+                Ok(p) if p.0 == SAME => same = Some(json!(p.1)),
+                Ok(mut p) => {
+                    if p.0 == "inside" {
+                        p.1 = self.real_box(book, &p.1);
+                    }
+                    place.push(p);
+                }
                 // A wrong place is no reason to lose the colour, the kind and the arrows of the line.
                 Err(e) => self.wrong_places.push(format!("{e}{} The rest of the line is drawn.", if e.ends_with(['.', '?']) { "" } else { "." })),
             }
@@ -1147,7 +1356,11 @@ impl Reader {
         };
         if let Some(n) = self.new.iter_mut().find(|n| n.id == id) {
             for (k, v) in &d.fields {
-                n.fields.insert(k.clone(), v.clone());
+                let v = if k == "facts" { crate::facts::joined(n.fields.get(k).unwrap_or(&Value::Null), v) } else { v.clone() };
+                n.fields.insert(k.clone(), v);
+            }
+            if let Some(b) = same {
+                n.fields.insert("same".into(), b);
             }
             if let Some(kind) = d.fields.get("kind").and_then(Value::as_str).and_then(Kind::read) {
                 book.all.entry(id.to_string()).and_modify(|a| a.0 = kind);
@@ -1172,6 +1385,13 @@ impl Reader {
         }
         let Some(item) = book.board.and_then(|b| b.get(id)) else { return Ok(()) };
         let mut fields = d.fields.clone();
+        if let Some(b) = same {
+            fields.insert("same".into(), b);
+        }
+        if let Some(f) = fields.get_mut("facts") {
+            let now = book.edits.iter().find(|(i, _)| i == id).and_then(|(_, f)| f.get("facts").cloned()).unwrap_or(item.get("facts"));
+            *f = crate::facts::joined(&now, f);
+        }
         // A shape on a note makes it a box, but a sign on a box does not make it a note.
         let sign = fields.get("kind") == Some(&json!("note")) && !fields.contains_key("shape") && fields.contains_key("meaning");
         // `API [heading]` makes the words of a box that is there larger, and no more.
@@ -1503,7 +1723,7 @@ impl Reader {
                 None => out.push((self.count, if self.ended { Ok(None) } else { read_line(l) })),
             }
         }
-        out
+        said_together(out)
     }
 
     /// What is missing when no more lines come.
@@ -1809,11 +2029,13 @@ impl Reader {
                 // "Checkout:" for a box that is there means what is in it.
                 let box_ = match self.find(book, &m.words, here, Some(true), Reach::Here) {
                     Found::One(id) if can_hold(book.all[&id].0) && m.details.id.is_none() && !self.is_only_named(&id) => Some(id),
+                    // Only if it says all of it. `Phase 1: plan:` may well be a section beside a box Phase 1.
+                    Found::None if m.details.id.is_none() && m.details.place.is_empty() => self.by_both_lines(book, &m.words, here).filter(|b| b.1.is_none()).map(|b| b.0),
                     _ => None,
                 };
                 if let Some(id) = box_ {
                     notes.push(format!("read as `inside {}:`, because that is a {}", quote(&m.words), book.all[&id].0.word()));
-                    self.open.push((read.indent, Open::Inside(id)));
+                    self.open.push((read.indent, Open::Inside(self.the_real(book, id, notes))));
                     self.under = Some(read.indent);
                     return Ok(());
                 }
@@ -1834,14 +2056,22 @@ impl Reader {
                     (Some(id), _) => id,
                     (None, [one]) => match self.find(book, one, here, None, Reach::Around) {
                         Found::Many(ids) => return Err(several(book, one, &ids)),
-                        _ => self.mention(book, &Mention { words: one.clone(), exact: true, ..Default::default() }, here, true, notes)?,
+                        _ => match self.by_both_lines(book, one, here) {
+                            Some((id, line)) => {
+                                if let Some(line) = line {
+                                    self.put_under(book, &id, &line)?;
+                                }
+                                id
+                            }
+                            None => self.mention(book, &Mention { words: one.clone(), exact: true, ..Default::default() }, here, true, notes)?,
+                        },
                     },
                     _ => return Err(format!("there is no \"{}\"{}", way.join(" / "), book.hint(way.last().unwrap()))),
                 };
                 let kind = book.all[&id].0;
                 match kind {
                     Kind::Section => self.open.push((read.indent, Open::Section(id))),
-                    _ if can_hold(kind) => self.open.push((read.indent, Open::Inside(id))),
+                    _ if can_hold(kind) => self.open.push((read.indent, Open::Inside(self.the_real(book, id, notes)))),
                     _ => return Err(format!("a {} cannot have anything inside", kind.word())),
                 }
             }
@@ -1874,7 +2104,7 @@ impl Reader {
                 }
                 // What a section can have as well does not speak against it.
                 let d = &mentions[0].details;
-                let plain = d.place.is_empty() && d.id.is_none() && d.fields.keys().all(|k| k == "icon" || k == "color");
+                let plain = d.place.is_empty() && d.id.is_none() && d.fields.keys().all(|k| ["icon", "color", "facts", "times", "state"].contains(&k.as_str()));
                 if alone && plain && self.new.iter().any(|n| n.id == ids[0]) {
                     self.last = Some((read.indent, ids.remove(0)));
                 }
@@ -2119,6 +2349,8 @@ struct Writer<'a> {
     home: HashMap<&'a str, Option<&'a str>>,
     /// How much is in each box.
     counts: HashMap<String, (usize, usize)>,
+    /// What the numbers in it come to.
+    sums: std::collections::BTreeMap<String, Vec<crate::facts::Sum>>,
     /// The level that is written now.
     at: Option<&'a str>,
     introduced: HashSet<&'a str>,
@@ -2167,14 +2399,22 @@ fn short_words(words: &str) -> String {
     if words.chars().count() > 120 { short(words, 120) } else { words.into() }
 }
 
-fn details_of(i: &Item, by_sign: bool, twice: bool, places: bool, inside: Option<&(usize, usize)>) -> String {
+fn details_of(i: &Item, by_sign: bool, twice: bool, places: bool, inside: Option<&(usize, usize)>, same: Option<String>, sums: &[crate::facts::Sum]) -> String {
     let mut d: Vec<String> = vec![];
-    if let Some((n, open)) = inside {
+    if let Some(b) = same {
+        d.push(format!("{SAME} {b}"));
+    }
+    if let Some((n, open)) = inside.filter(|i| i.0 > 0) {
         d.push(format!("{n} inside"));
         if *open > 0 {
             d.push(format!("{open} open"));
         }
     }
+    if i.times > 1 {
+        d.push(format!("x{}", i.times));
+    }
+    d.extend(i.facts.iter().map(|(n, v)| format!("{n} {v}")));
+    d.extend(sums.iter().map(|s| s.told.clone()).filter(|t| !t.is_empty()));
     match i.kind {
         Kind::Box if i.shape != Shape::Rounded => d.push(if i.shape == Shape::Cylinder { "db" } else { i.shape.word() }.into()),
         Kind::Image if crate::files::is_pdf(&i.src) => d.push("pdf".into()),
@@ -2250,7 +2490,7 @@ fn sign_of(i: &Item) -> Option<&'static str> {
 }
 
 /// One item as Chalk says it the first time.
-pub fn say(i: &Item, twice: bool, places: bool, inside: Option<&(usize, usize)>) -> String {
+pub fn say(i: &Item, twice: bool, places: bool, inside: Option<&(usize, usize)>, same: Option<String>, sums: &[crate::facts::Sum]) -> String {
     let sign = sign_of(i);
     let by_sign = sign.is_some_and(|s| s != "- ");
     let words = match i.text.split_once('\n') {
@@ -2260,10 +2500,18 @@ pub fn say(i: &Item, twice: bool, places: bool, inside: Option<&(usize, usize)>)
         }
         _ => quote(&i.text),
     };
-    format!("{}{words}{}", sign.unwrap_or(""), details_of(i, by_sign, twice, places, inside))
+    format!("{}{words}{}", sign.unwrap_or(""), details_of(i, by_sign, twice, places, inside, same, sums))
 }
 
 impl<'a> Writer<'a> {
+    /// The name of the box whose inside this one has, too, as it can be written behind `same as`.
+    fn same(&self, i: &Item) -> Option<String> {
+        let real = self.board.source(&i.id);
+        (real != i.id).then(|| {
+            let name = self.names.of(real, self.at);
+            if name.contains([',', ']']) && !name.starts_with('"') { in_quotes(&name) } else { name }
+        })
+    }
     fn mention(&mut self, id: &'a str) -> String {
         let i = &self.board.items[id];
         // Only on its own level a name can bring details along. Elsewhere it would be a new item.
@@ -2271,7 +2519,7 @@ impl<'a> Writer<'a> {
             if self.counts.contains_key(id) {
                 self.boxes.push(id);
             }
-            return say(i, !called(i).is_empty() && self.names.twice(i), self.show.places, self.counts.get(id));
+            return say(i, !called(i).is_empty() && self.names.twice(i), self.show.places, self.counts.get(id), self.same(i), self.sums.get(id).map_or(&[], |s| s));
         }
         self.names.of(id, self.at)
     }
@@ -2288,7 +2536,7 @@ impl<'a> Writer<'a> {
         let to = self.mention(a.to.as_deref().unwrap_or(""));
         line.push_str(&to);
         line.push_str(&at_row(&a.to_row));
-        let mut details = details_of(a, false, false, false, None);
+        let mut details = details_of(a, false, false, false, None, None, &[]);
         if a.heads == Heads::None && dashed {
             details = if details.is_empty() { " [dashed]".into() } else { details.replacen('[', "[dashed, ", 1) };
         }
@@ -2370,7 +2618,7 @@ impl<'a> Writer<'a> {
         // Tables first: arrows may lead to their rows.
         for t in here.iter().filter(|i| i.kind == Kind::Table) {
             self.rule(&t.id, depth);
-            let mut words = format!("{indent}{}{}:\n", quote(called(t)), details_of(t, false, self.names.twice(t) && !called(t).is_empty(), self.show.places, None));
+            let mut words = format!("{indent}{}{}:\n", quote(called(t)), details_of(t, false, self.names.twice(t) && !called(t).is_empty(), self.show.places, None, None, &[]));
             for (k, r) in t.text.split('\n').skip(1).enumerate() {
                 let cells = table::cells(r);
                 let sides = table::sides(&cells);
@@ -2399,7 +2647,7 @@ impl<'a> Writer<'a> {
         }
         for s in here.iter().filter(|i| i.kind == Kind::Section) {
             self.rule(&s.id, depth);
-            let words = format!("{indent}{}{}:\n", quote(&s.text), details_of(s, false, self.names.twice(s) && !s.text.is_empty(), self.show.places, None));
+            let words = format!("{indent}{}{}:\n", quote(&s.text), details_of(s, false, self.names.twice(s) && !s.text.is_empty(), self.show.places, None, None, self.sums.get(&s.id).map_or(&[], |s| s)));
             self.out.push_str(&words);
             self.introduced.insert(&s.id);
             if depth < 20 {
@@ -2470,7 +2718,8 @@ pub fn written(board: &Board, show: &Show) -> (String, Option<String>) {
     }
     let home = items.iter().map(|i| (i.id.as_str(), board.parent(&i.id).map(|p| p.id.as_str()).filter(|p| shown.contains(p)))).collect();
     let counts = if show.only.is_some() { HashMap::new() } else { board.counts(&names.tree) };
-    let mut w = Writer { board, show, names, home, counts, at: start, introduced: HashSet::new(), boxes: vec![], out: String::new() };
+    let sums = if show.only.is_some() { Default::default() } else { crate::facts::sums(board) };
+    let mut w = Writer { board, show, names, home, counts, sums, at: start, introduced: HashSet::new(), boxes: vec![], out: String::new() };
     if let Some(t) = show.title {
         w.out.push_str(&format!("# {}\n", if t.trim() == t && !t.contains(['"', '\n']) { t.to_string() } else { quote(t) }));
     }

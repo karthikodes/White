@@ -3,7 +3,7 @@ import { $, h, icon, keep, kept, narrow } from "./dom.ts";
 import { LINES } from "./icons.ts";
 import { between, nameOf, type Item, type Rect } from "./look.ts";
 import { aim, fit, goTo, margins, overview, rebase, slideAll, still, stopTrip, takeView } from "./motion.ts";
-import { all, app, around, boundsOf, fold, here, hooks, inner, isDeep, items, on, opened, refold, select, tell, toWorld, version, view } from "./state.ts";
+import { all, app, around, boundsOf, fold, here, hooks, inner, isDeep, items, on, opened, refold, select, sharersOf, sourceOf, tell, toWorld, version, view } from "./state.ts";
 import { seenOf } from "./legend.ts";
 import type { Route } from "./route.ts";
 import { room } from "./unfold.ts";
@@ -30,6 +30,7 @@ let of = -1;
 /** What lies in a box, on its own level. Worked out once for each state of the board. */
 export function insideOf(box: string): Inside {
   if (of !== version) known.clear(), (of = version);
+  box = sourceOf(box);
   let i = known.get(box);
   if (!i) {
     const f = fold(all, box);
@@ -60,12 +61,28 @@ export function way(to = here.inside): Item[] {
   return out;
 }
 
+/** By which box one went into an inside that several share. Without an entry it is the one that has it. */
+const gates = new Map<string, string>();
+/** The box one went in by, for an inside: that is where one comes out again. */
+function gateOf(inside: string): Item | undefined {
+  const by = all.get(gates.get(inside) ?? "");
+  return by && sourceOf(by.id) === inside ? by : all.get(inside);
+}
+/** Where one is, as the box one went in by. */
+const at = () => (here.inside ? gateOf(here.inside) : undefined);
+/** The boxes one came through, from the page inwards. The way at the top says where that really is (`way`). */
+export function trail(): Item[] {
+  const out: Item[] = [];
+  for (let b = at(); b && out.length < 200; b = b.inside ? gateOf(b.inside) : undefined) out.unshift(b);
+  return out;
+}
+
 // Going in and out
 
 /** How much of the window a box covers, with this view of the level it lies on. */
 const share = (box: Rect, v: View) => Math.max((box.w * v.zoom) / innerWidth, (box.h * v.zoom) / innerHeight);
 /** Where a flight ends, and for each box one is in, how small it may become before one is out of it. */
-let landing: { goal: string | null; view: View; pick?: string[] } | null = null;
+let landing: { goal: string | null; path: Item[]; view: View; pick?: string[] } | null = null;
 const floors = new Map<string, number>();
 /** How much of the wall of a box one sees when it covers so much of the window: none once one is well inside. */
 export const wallOf = (box: Item, share: number): number => { const f = floors.get(box.id) ?? OUT; return 1 - between(f * 1.02, f * 1.24, share); };
@@ -85,10 +102,13 @@ function goIn(box: Item): void {
   if (!landing) before.set(box.id, { ...view });
   rebase(into(box));
   floors.set(box.id, OUT);
-  change(box.id);
+  const real = sourceOf(box.id);
+  if (real === box.id) gates.delete(real);
+  else gates.set(real, box.id);
+  change(real);
 }
 function goOut(): void {
-  const box = all.get(here.inside!)!;
+  const box = at()!;
   rebase(outOf(box));
   change(box.inside);
 }
@@ -96,7 +116,7 @@ function goOut(): void {
 function settle(): void {
   if (opened.size || !app.ready || hooks.held() || !isDeep() && !here.inside) return;
   for (let k = 0; k < 40; k++) {
-    const box = here.inside ? all.get(here.inside) : undefined, goal = landing ? way(landing.goal).map((i) => i.id) : null;
+    const box = at(), goal = landing ? landing.path.map((i) => i.id) : null;
     if (box && !goal?.includes(box.id) && share(box, outOf(box)(view)) < (floors.get(box.id) ?? OUT)) {
       goOut();
       continue;
@@ -110,14 +130,13 @@ function settle(): void {
 on("view", settle);
 hooks.landed = () => {
   if (!landing) return settle();
-  const { goal, view: to, pick } = landing;
+  const { path, view: to, pick } = landing;
   landing = null;
   // Rounding, or a very small window: what is left of the way is done at once.
-  const path = way(goal);
-  while (here.inside && !path.some((b) => b.id === here.inside)) goOut();
-  for (const b of path.slice(path.findIndex((b) => b.id === here.inside) + 1)) goIn(b);
+  while (here.inside && !path.some((b) => b.id === at()?.id)) goOut();
+  for (const b of path.slice(path.findIndex((b) => b.id === at()?.id) + 1)) goIn(b);
   Object.assign(view, to);
-  const box = here.inside ? all.get(here.inside) : undefined;
+  const box = at();
   // A small inside does not fill a large window. One is in it all the same, until one goes away from it.
   if (box) floors.set(box.id, Math.min(OUT, share(box, outOf(box)(view)) * 0.8));
   if (pick) select(pick);
@@ -126,7 +145,7 @@ hooks.landed = () => {
 hooks.stopped = () => (landing = null);
 /** One stays in a box while what is in it is shown, however little of the window that takes. */
 hooks.framed = (to) => {
-  const box = here.inside ? all.get(here.inside) : undefined;
+  const box = at();
   if (box) floors.set(box.id, Math.min(floors.get(box.id) ?? OUT, share(box, outOf(box)(to)) * 0.8));
 };
 hooks.leads = (x, y) => {
@@ -146,21 +165,21 @@ function whole(level: string | null): View {
   const b = r ?? { x: 0, y: 0, w: 0, h: 0 }, w = Math.max(b.w, narrow() ? 300 : 900), hi = Math.max(b.h, narrow() ? 420 : 520);
   return aim({ x: b.x + b.w / 2 - w / 2, y: b.y + b.h / 2 - hi / 2, w, h: hi });
 }
-/** Flies to a level, in or out, over as many others as there are between. */
-export function visit(goal: string | null, to: View = whole(goal), smooth = true, pick?: string[]): void {
+/** Flies to a level, in or out, over as many others as there are between. `path`: the boxes one goes through. */
+export function visit(goal: string | null, to: View = whole(goal), smooth = true, pick?: string[], path = way(goal)): void {
   if (opened.size) toLevel(1, false);
   takeView();
   if (!smooth || still()) {
-    landing = { goal, view: to, pick };
+    landing = { goal, path, view: to, pick };
     return hooks.landed();
   }
   // Where that is, in the numbers of the level one is on now: first out to a box both lie in, then in again.
-  const mine = way(), its = way(goal), common = mine.filter((b, k) => its[k]?.id === b.id).length;
+  const mine = trail(), its = path, common = mine.filter((b, k) => its[k]?.id === b.id).length;
   let v = to;
   for (const b of its.slice(common).reverse()) v = outOf(b)(v);
   for (const b of mine.slice(common)) v = into(b)(v);
   goTo(v, true, FLY);
-  landing = { goal, view: to, pick };
+  landing = { goal, path, view: to, pick };
   drawLevels();
 }
 /** Shows items wherever they are, and chooses them if `pick`: goes there first if need be. */
@@ -180,16 +199,21 @@ export function showThem(ids: string[], most = 1, pick = false): boolean {
   visit(home, there ? aim(room(there), most) : whole(home), true, pick ? ids : undefined);
   return true;
 }
-/** Goes into a box, also one with nothing in it yet. */
-export const enter = (box: Item): void => visit(box.id);
+/** Goes into a box, also one with nothing in it yet. By one that shares an inside one gets to the box that has it, and comes out again where one went in. */
+export function enter(box: Item, to?: View): void {
+  const real = sourceOf(box.id), mine = trail();
+  // From where one is. Somebody who comes from elsewhere has the usual way there.
+  const before_ = (box.inside ?? null) === here.inside ? mine : way(box.inside);
+  visit(real, to ?? whole(real), true, undefined, [...before_, box]);
+}
 /** One level out. Pressed again on the way it is one more. */
 export function leave(): boolean {
-  const from = landing ? landing.goal : here.inside;
-  if (!from) return false;
-  const box = all.get(from)!, to = box.inside, old = before.get(from);
-  before.delete(from);
+  const through = landing ? landing.path : trail(), box = through[through.length - 1];
+  if (!box) return false;
+  const to = box.inside, old = before.get(box.id);
+  before.delete(box.id);
   // Back to what one saw, if that still shows the box one was in.
-  visit(to, old && share(box, old) < IN && !narrow() ? old : whole(to));
+  visit(to, old && share(box, old) < IN && !narrow() ? old : whole(to), true, undefined, through.slice(0, -1));
   return true;
 }
 
@@ -265,7 +289,7 @@ export function back(): boolean {
 const path = $("#path"), levels = $("#levels");
 let shown = "";
 export function drawLevels(): void {
-  const goal = landing ? landing.goal : here.inside, boxes = way(goal), key = JSON.stringify([boxes.map((b) => [b.id, nameOf(b)]), app.title, here.level, [...here.open], opened.size, isDeep(), here.preview]);
+  const goal = landing ? landing.goal : here.inside, boxes = way(goal), also = goal ? sharersOf(goal).map((s) => nameOf(s) || "another box") : [], key = JSON.stringify([also, boxes.map((b) => [b.id, nameOf(b)]), app.title, here.level, [...here.open], opened.size, isDeep(), here.preview]);
   if (key === shown) return;
   shown = key;
   path.hidden = !boxes.length;
@@ -277,6 +301,7 @@ export function drawLevels(): void {
     h("button", { class: "up", "aria-label": "Out of this box", title: "Out of this box (Esc)", on: () => void back() }, icon("M12.2 4.5 6.7 10l5.5 5.5")),
     ...(near.length < boxes.length ? [h("i", {}, "...")] : []),
     ...near.flatMap((b, k) => [...(k || near.length < boxes.length ? [h("i", {}, "/")] : []), h("button", { ...(k === near.length - 1 ? { "aria-current": "location" } : {}), on: () => visit(b.id) }, nameOf(b) || "A box")]),
+    ...(also.length ? [h("span", { class: "everywhere", title: `What is in here is in ${also.join(", ")} as well. A change counts for all of them.` }, `also in ${also[0]}${also.length > 1 ? ` and ${also.length - 1} more` : ""}`)] : []),
   );
   levels.hidden = !isDeep() || !inner.size;
   const button = (n: number, name: string, title: string) => h("button", { "aria-pressed": String(here.level === n && !here.open.size), title, "aria-label": title, on: () => toLevel(n) }, name);
@@ -288,7 +313,7 @@ on(["items", "title"], drawLevels);
 export const hasLevels = () => isDeep() && inner.size > 0;
 /** Where something is on the screen, and how large one of its points is there, on whatever level it lies. For the tests. */
 export function onScreen(id: string): [x: number, y: number, size: number] {
-  const i = all.get(id)!, its = way(i.inside), mine = way(), common = mine.filter((b, k) => its[k]?.id === b.id).length;
+  const i = all.get(id)!, its = way(i.inside), mine = trail(), common = mine.filter((b, k) => its[k]?.id === b.id).length;
   let v = view as View;
   for (const b of mine.slice(common).reverse()) v = outOf(b)(v);
   for (const b of its.slice(common)) v = into(b)(v);

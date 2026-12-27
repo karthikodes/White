@@ -25,6 +25,7 @@ mod draw;
 mod echarts;
 #[cfg(test)]
 mod echarts_tests;
+mod facts;
 mod files;
 mod frame;
 mod home;
@@ -57,6 +58,12 @@ mod store;
 mod swap;
 #[cfg(test)]
 mod swap_tests;
+#[cfg(test)]
+mod shares_tests;
+#[cfg(test)]
+mod facts_tests;
+#[cfg(test)]
+mod signs_tests;
 mod styles;
 #[cfg(test)]
 mod tests;

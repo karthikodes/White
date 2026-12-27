@@ -5,18 +5,21 @@ use crate::model::{Board, Item, Kind, Rect};
 use crate::route::{crosses, routes};
 
 /// The same row of numbers for the same start, everywhere.
-struct Dice(u64);
+pub struct Dice(u64);
 impl Dice {
+    pub fn new(n: u64) -> Dice {
+        Dice(0x9E37_79B9_7F4A_7C15 ^ (n + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9))
+    }
     fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
-    fn to(&mut self, n: usize) -> usize {
+    pub fn to(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
-    fn chance(&mut self, percent: usize) -> bool {
+    pub fn chance(&mut self, percent: usize) -> bool {
         self.to(100) < percent
     }
 }
@@ -24,7 +27,7 @@ impl Dice {
 /// One to four parts of three to seven steps, or loose steps only. Some steps are skipped, some arrows lead from part to part.
 pub fn flow(n: u64) -> String {
     const WORDS: [&str; 12] = ["Check", "Pack", "Send", "Weigh", "Reserve stock", "Ask the manager", "Write bill", "Print", "Sort", "Count again", "Close", "Tell the customer"];
-    let d = &mut Dice(0x9E37_79B9_7F4A_7C15 ^ (n + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+    let d = &mut Dice::new(n);
     let parts = d.to(4) + usize::from(n % 5 != 0);
     let mut lines = vec![];
     let mut names: Vec<Vec<String>> = vec![];
@@ -134,7 +137,7 @@ fn arrows_go_round_what_they_skip() {
     }
     println!("{all:?}, in {} flows, the worst {:?}, {time:?}", worst.len(), &worst[..worst.len().min(12)]);
     // Before arrows went round boxes it was 23 through boxes, 5 through names and 61 on others.
-    assert!(all.through <= 2 && all.names <= 4 && all.on_others <= 52 && all.squeezed == 0, "{all:?}");
+    assert!(all.through <= 2 && all.names <= 4 && all.on_others <= 24 && all.squeezed == 0, "{all:?}");
 }
 
 /// From a report: the arrow "no" ran through "Ask manager" and its words.
@@ -217,7 +220,7 @@ fn heads_have_room_in_boxes_that_are_open() {
         all = Count { through: all.through + c.through, names: all.names + c.names, on_others: all.on_others + c.on_others, squeezed: all.squeezed + c.squeezed, steps: all.steps + c.steps, arrows: all.arrows + c.arrows };
     }
     // It was 653: most by half a point, and 49 had 6 to 9 of the 12 a head is long.
-    assert!(all.through <= 2 && all.names <= 3 && all.on_others <= 54 && all.squeezed == 0, "{all:?}, the worst {worst:?}");
+    assert!(all.through <= 2 && all.names <= 3 && all.on_others <= 30 && all.squeezed == 0, "{all:?}, the worst {worst:?}");
 }
 
 /// The box that is open is wide, and what follows stands under a part of it: straight down, not out at the side and round.
@@ -238,4 +241,97 @@ inside Kitchen:
     let v = crate::unfold::unfold(&b, &b.tree(), None, 3, &Default::default()).board;
     let way = &routes(&v)["oven-plate"].points;
     assert!(way.len() == 2 && way[0].1 < way[1].1 - 40.0 && (way[0].0 - way[1].0).abs() < 0.01, "{way:?}");
+}
+
+/// The name of a section over the middle of a box: the arrow comes in beside it, and does not wander along the frames.
+#[test]
+fn a_name_over_the_middle_is_passed_beside_it() {
+    let b = crate::chalk_tests::board("beside", "Listen [at 600,0, 160x48]\nOnly sometimes: [at 0,170, 400x100]\n  Translate [at 20,196, 200x48]\nListen ..> Translate");
+    let r = routes(&b).into_values().next().unwrap();
+    assert!(r.points.len() <= 4 && r.pauses.is_empty(), "{r:?}");
+}
+
+/// Boards on which nearly everything names a neighbour. `kind` 0 are charts and sections, the parts of a page, 1 loose boxes.
+/// Of each it is said whether that spot is still free when all are put on squared paper in turn. Two cannot have the same one.
+fn neighbours(n: usize, kind: usize) -> (String, Vec<(String, &'static str, String, bool)>) {
+    let mut d = Dice(977 + n as u64 * 7919 + kind as u64 * 104729);
+    let (mut lines, mut said) = (vec![], vec![]);
+    let mut taken: Vec<(usize, usize)> = vec![];
+    let mut paper: Vec<(i32, i32)> = vec![];
+    for k in 0..5 + d.to(3) {
+        let way = d.to(4);
+        let other = d.to(k.max(1));
+        let place = if k == 0 || d.chance(15) || taken.contains(&(way, other)) {
+            paper.push((0, 100 * k as i32));
+            String::new()
+        } else {
+            taken.push((way, other));
+            let (at, step) = (paper[other], [(0, 1), (1, 0), (0, -1), (-1, 0)][way]);
+            let spot = (at.0 + step.0, at.1 + step.1);
+            let way = ["below", "right of", "above", "left of"][way];
+            said.push((format!("Thing {k}"), way, format!("Thing {other}"), !paper.contains(&spot)));
+            paper.push(spot);
+            format!("{way} Thing {other}")
+        };
+        let with = |what: &str| if place.is_empty() { if what.is_empty() { String::new() } else { format!(" [{what}]") } } else if what.is_empty() { format!(" [{place}]") } else { format!(" [{what}, {place}]") };
+        match (kind, d.to(2)) {
+            (1, _) => lines.push(format!("Thing {k}{}", with(""))),
+            (_, 0) => lines.push(format!("Thing {k}{}:\n  | One | {} |\n  | Two | {} |\n  | Three | {} |", with(["bars", "line", "funnel"][d.to(3)]), 3 + d.to(9), 3 + d.to(9), 3 + d.to(9))),
+            _ => lines.push(format!("Thing {k}{}:\n{}", with(""), (0..1 + d.to(3)).map(|m| format!("  Note {k}{m}")).collect::<Vec<_>>().join("\n"))),
+        }
+    }
+    (lines.join("\n"), said)
+}
+/// How many stand on another side than they said, and how many on the right side but past the neighbour or behind somebody else.
+fn misplaced(kind: usize) -> (usize, usize, usize) {
+    let (mut side, mut past, mut all) = (0, 0, 0);
+    for n in 0..400 {
+        let (lines, said) = neighbours(n, kind);
+        // Where two want one spot, one of them has to give way, and that says nothing.
+        if said.iter().any(|s| !s.3) {
+            continue;
+        }
+        let b = crate::chalk_tests::board(&format!("near-{kind}-{n}"), &lines);
+        let named = |t: &str| b.solids().find(|i| i.text.lines().next() == Some(t)).map(|i| (i.id.clone(), crate::look::outer(i))).unwrap_or_else(|| panic!("{t} in {lines}"));
+        for (me, way, other, _) in &said {
+            let ((a, r), (o, q)) = (named(me), named(other));
+            let down = matches!(*way, "below" | "above");
+            let there = match *way { "below" => r.y >= q.bottom(), "above" => r.bottom() <= q.y, "right of" => r.x >= q.right(), _ => r.right() <= q.x };
+            all += 1;
+            if !there {
+                side += 1;
+                continue;
+            }
+            let beside = if down { r.x < q.right() && q.x < r.right() } else { r.y < q.bottom() && q.y < r.bottom() };
+            let gap = if down { let (y, end) = (r.bottom().min(q.bottom()), r.y.max(q.y)); let x = r.x.max(q.x); Rect::new(x, y, (r.right().min(q.right()) - x).max(0.0), end - y) } else { let (x, end) = (r.right().min(q.right()), r.x.max(q.x)); let y = r.y.max(q.y); Rect::new(x, y, end - x, (r.bottom().min(q.bottom()) - y).max(0.0)) };
+            let between = b.solids().any(|i| i.id != a && i.id != o && i.inside.is_none() && !r.contains(&i.rect()) && !q.contains(&i.rect()) && i.rect().touches(&gap));
+            past += usize::from(!beside || between);
+        }
+    }
+    (side, past, all)
+}
+#[test]
+fn whoever_names_a_neighbour_stands_beside_it() {
+    let (parts, boxes) = (misplaced(0), misplaced(1));
+    println!("parts {parts:?}, boxes {boxes:?}");
+    // Among the parts it was 154: each that said "below" got a row of its own, from the far left.
+    assert!(parts.0 == 0 && parts.1 <= 4 && parts.2 > 700, "{parts:?}");
+    assert!(boxes.0 == 0 && boxes.1 == 0 && boxes.2 > 800, "{boxes:?}");
+}
+
+/// Two charts below two others: side by side, each under its own, also when the last one comes later.
+#[test]
+fn two_that_stand_below_two_others_share_a_row() {
+    let chart = |name: &str, rows: usize| format!("{name}:\n{}\n", (0..rows).map(|k| format!("  | Row {k} | {} |", 100 - 9 * k)).collect::<Vec<_>>().join("\n"));
+    let first = chart("Sales [line, goal 350]", 5) + &chart("From sales to profit [waterfall, right of Sales]", 6) + &chart("Who becomes a regular [funnel, below Sales]", 4);
+    let last = chart("Busy hours [bars, below From sales to profit]", 4);
+    let h = crate::tests::hub("row-later");
+    crate::chalk_tests::draw(&h, &first);
+    crate::chalk_tests::draw(&h, &last);
+    for (b, later) in [(crate::chalk_tests::board("row", &(first + &last)), false), (h.state().board.clone(), true)] {
+        let at = |t: &str| b.solids().find(|i| i.text.starts_with(t)).unwrap().rect();
+        let (sales, profit, funnel, busy) = (at("Sales"), at("From sales"), at("Who becomes"), at("Busy"));
+        assert!(funnel.x == sales.x && (later || funnel.y == busy.y), "{funnel:?} {busy:?}");
+        assert!(funnel.y >= sales.bottom() && busy.x >= profit.x && busy.x < profit.x + 48.0, "{profit:?} {busy:?}");
+    }
 }

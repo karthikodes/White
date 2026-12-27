@@ -1,6 +1,6 @@
 import { advance } from "./motion.ts";
 import { gliding } from "./draw-chart.ts";
-import { render, resize } from "./draw.ts";
+import { doors, render, resize } from "./draw.ts";
 import "./input.ts";
 import { enter } from "./key.ts";
 import "./pages.ts";
@@ -61,4 +61,4 @@ if (may === "in") {
 ask();
 
 // For the browser tests.
-Object.assign(window, { whiteboard: { pace, cage, items, all, selection, view, app, search, render, legends, onScreen, level: toLevel, enter: (id: string) => goInside(all.get(id)!), put: (list: object[]) => commit(list.map((add) => ({ add }))), drop: (id: string) => commit([{ remove: id }]) } });
+Object.assign(window, { whiteboard: { doors, pace, cage, items, all, selection, view, app, search, render, legends, onScreen, level: toLevel, enter: (id: string) => goInside(all.get(id)!), put: (list: object[]) => commit(list.map((add) => ({ add }))), drop: (id: string) => commit([{ remove: id }]) } });

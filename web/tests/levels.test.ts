@@ -317,3 +317,52 @@ test("everything opens at once in every look without a frame that is lost", asyn
     await p.close();
   }
 });
+
+test("around the box one is in only what fits whole is seen, and nothing jumps on the way in", async () => {
+  const s = await start();
+  await run(["draw", s.file], ["Farm deliveries [at -400,0]", "Bakery [at 0,0, 240x100]", "Salt [at 80,106, 80x28]", "Shops in the whole city [at 400,0]", "Farm deliveries -> Bakery -> Shops in the whole city", "inside Bakery:", "  Flour -> Dough -> Rest -> Bake"], 0, s.env);
+  const p = await open(b, s.address, { w: 1200, h: 760, calm: true });
+  /** All words the canvas writes in one picture: how strong, and whether they are whole in the window. */
+  const written = () => p.evaluate(() => {
+    const w = (window as any).whiteboard, C = CanvasRenderingContext2D.prototype, old = C.fillText, out: { t: string; much: number; whole: boolean }[] = [];
+    C.fillText = function (t: string, x: number, y: number) {
+      if (this.canvas.id === "board") {
+        const m = this.getTransform(), d = this.canvas.width / innerWidth, wide = this.measureText(t).width, left = this.textAlign === "center" ? x - wide / 2 : x;
+        const [x0, x1, at] = [(left * m.a + m.e) / d, ((left + wide) * m.a + m.e) / d, (y * m.d + m.f) / d];
+        if (x1 > 0 && x0 < innerWidth && at > 0 && at < innerHeight) out.push({ t, much: this.globalAlpha, whole: x0 >= 0 && x1 <= innerWidth });
+      }
+      return old.call(this, t, x, y);
+    };
+    try { w.render(performance.now()); } finally { C.fillText = old; }
+    return { words: out.filter((o) => o.much > 0.02), inside: !!document.querySelector("#path:not([hidden])") };
+  });
+  const near = (list: { t: string; much: number }[]) => Math.max(0, ...list.filter((o) => o.t === "Salt").map((o) => o.much));
+  const [x, y] = await at(p, "Bakery");
+  await p.mouse.move(x, y);
+  await p.keyboard.down("Control");
+  let last = 1, was = false, steps = 0;
+  for (; steps < 90; steps++) {
+    const now = await written(), much = near(now.words);
+    assert.ok(Math.abs(much - last) < 0.45, `step ${steps}: from ${last} to ${much}, ${was ? "in" : "out"} to ${now.inside ? "in" : "out"}`);
+    if (now.inside) assert.deepEqual(now.words.filter((o) => !o.whole), [], `step ${steps}: words that are cut off`);
+    [last, was] = [much, now.inside];
+    if (was && much === 0) break;
+    await p.mouse.wheel(0, -4);
+    await rest(p);
+  }
+  await p.keyboard.up("Control");
+  assert.ok(was && last === 0, `after ${steps} steps ${last}`);
+  // Moved a little, so that all of the neighbour is in the window: it is there, faintly.
+  // Two fingers, so a little sideways as well: a wheel that only goes up and down is that of a mouse, and zooms. And for 180 ms after the
+  // last turn all of it still belongs to the zoom before.
+  await pause(300);
+  await p.mouse.wheel(1, 150);
+  await rest(p);
+  const moved = await written(), much = near(moved.words);
+  assert.ok(moved.inside && much > 0.2 && much < 0.8, `${much}`);
+  // One is all the way in. What is in the box is there, and nothing else.
+  await p.keyboard.press("1");
+  await p.evaluate(() => { const w = (window as any).whiteboard; w.enter([...w.all.values()].find((i: any) => i.text === "Bakery").id); });
+  await rest(p);
+  assert.deepEqual([...new Set((await written()).words.map((o) => o.t))].sort(), ["Bake", "Dough", "Flour", "Rest"]);
+});

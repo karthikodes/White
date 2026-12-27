@@ -43,8 +43,8 @@ pub struct Frame {
     pub fill: String,
 }
 #[derive(Deserialize)]
-struct Hurt {
-    edge: String,
+pub struct Hurt {
+    pub edge: String,
     width: f64,
     shadow: Vec<Shadow>,
 }
@@ -104,7 +104,7 @@ pub struct Paint {
     plain: Body,
     accent: Body,
     later: Body,
-    hurts: Hurt,
+    pub hurts: Hurt,
     full: Full,
     badge: Badge,
     badge_hurts: Badge,

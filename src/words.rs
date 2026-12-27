@@ -23,7 +23,7 @@ fn describe(b: &Board, i: &Item) -> String {
         return format!("the table \"{}\"{kind}: {}", chalk::called(i), rows.join(" "));
     }
     if i.kind != Kind::Arrow {
-        return chalk::say(i, false, false, None);
+        return chalk::say(i, false, false, None, None, &[]);
     }
     let label = if i.text.is_empty() { String::new() } else { format!(": {}", i.text.replace('\n', " ")) };
     format!("{}{label}", chalk::name_of(b, &i.id))
@@ -223,6 +223,26 @@ impl Net {
         }
         if has("icon") {
             did.push(if i.icon.is_empty() { "removed its icon".into() } else { format!("gave it the icon {}", i.icon) });
+        }
+        if has("same") {
+            did.push(match i.same.as_deref() {
+                Some(b) => format!("gave it the same inside as {}", chalk::name_of(&s.board, b)),
+                None => "gave it an inside of its own".into(),
+            });
+        }
+        if has("facts") {
+            let was = b.get("facts").and_then(|f| f.as_object().cloned()).unwrap_or_default();
+            let new: Vec<String> = i.facts.iter().filter(|(n, v)| was.get(n).and_then(serde_json::Value::as_str) != Some(v)).map(|(n, v)| format!("{n} {v}")).collect();
+            let gone: Vec<&str> = was.keys().filter(|n| !i.facts.iter().any(|f| f.0 == **n)).map(String::as_str).collect();
+            if !new.is_empty() {
+                did.push(format!("says {}", new.join(" and ")));
+            }
+            if !gone.is_empty() {
+                did.push(format!("took away its {}", gone.join(" and ")));
+            }
+        }
+        if has("times") {
+            did.push(if i.times > 1 { format!("says that it is there {} times", i.times) } else { "says that it is there once".into() });
         }
         if has("meaning") {
             did.push(i.meaning.map_or("removed its meaning".into(), |m| format!("marked it as {}", m.word())));

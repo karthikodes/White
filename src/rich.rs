@@ -152,7 +152,7 @@ fn plain(kind: Kind) -> bool {
 fn paragraphs(item: &Item, first: Role) -> Vec<Paragraph> {
     let size = size_as(item, first);
     let mut named = item.kind == Kind::Box;
-    item.text
+    crate::facts::shown(item)
         .split('\n')
         .enumerate()
         .map(|(n, t)| {

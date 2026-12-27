@@ -40,6 +40,26 @@ test("state and icon by button, and the legend explains only what is there", asy
   assert.match((await claude.call("look")).text, /Shop \[works\] -> Bank \[later, icon card\]/);
 });
 
+test("how often a box is there is one field, and an agent reads and writes it as [x6]", async () => {
+  const s = await start();
+  await run(["draw", s.file], ["Attention -> Norm"], 0, s.env);
+  const p = await open(b, s.address), a = await overHttp(s.address), at = (t: string) => p.evaluate((t) => [...(window as any).whiteboard.items.values()].find((i: any) => i.text === t), t);
+  await rest(p);
+  const spot_ = await spot(p, (await at("Attention")).id);
+  await p.mouse.click(spot_.x, spot_.y);
+  await p.click('#bar [aria-label^="Meaning"]');
+  await p.fill('[aria-label="How often it is there"]', "6");
+  await p.keyboard.press("Enter");
+  assert.match((await a.call("look")).text, /Attention \[x6\] -> Norm/);
+  await a.call("draw", { lines: "Attention [x24]" });
+  await p.waitForFunction(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.times === 24));
+  await p.click('#bar [aria-label^="Meaning"]');
+  await p.fill('[aria-label="How often it is there"]', "1");
+  await p.keyboard.press("Enter");
+  assert.match((await a.call("look")).text, /Attention -> Norm/);
+  assert.equal((await at("Attention")).times, 0);
+});
+
 test("somebody says what a colour means, agents read it, and it is in the picture", async () => {
   await click("Shop");
   await p.click('#bar [aria-label^="Colour"]');

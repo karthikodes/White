@@ -22,7 +22,7 @@ const NEAR = 5, ALONG = 160;
 /** How often a way is mended that goes through something, and what it costs then to lie on another arrow or to cross it. */
 const DODGES = 2, SHARED = 120, OVER = 40;
 /** So many pairs of sides may try a way round, and so many arrows on one board. Beyond that it is a tangle, and only takes time. */
-const PAIRS = 3, ROUND = 16;
+const PAIRS = 3, ROUND = 10, APART = 8;
 /** So far beside something a straight arrow passes it. */
 const ASIDE = 8, SLIP = 6;
 /** So much longer has the way round the name of a section to be, before a line goes on behind the name. */
@@ -53,7 +53,8 @@ interface Path {
   through: boolean;
 }
 /** What a detour has to look at: `alone`, while the sides are chosen, or where all others run. */
-type Round = "never" | "alone" | Piece[];
+/** `apart` is for one that lies on another: it may turn a little earlier or later. */
+type Round = "never" | "alone" | Piece[] | { apart: Piece[] };
 
 const grow = (r: Rect, by: number): Rect => ({ x: r.x - by, y: r.y - by, w: r.w + 2 * by, h: r.h + 2 * by });
 
@@ -179,6 +180,12 @@ function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend
     for (const x of [r.x - LANE, r.x + LANE, r.x + r.w - LANE, r.x + r.w + LANE]) shapes.push([[x, p1[1]], [x, q1[1]]]);
     for (const y of [r.y - LANE, r.y + LANE, r.y + r.h - LANE, r.y + r.h + LANE]) shapes.push([[p1[0], y], [q1[0], y]]);
   }
+  if (typeof around === "object" && "apart" in around) {
+    for (const by of [LANE, 2 * LANE]) {
+      for (const x of [right + by, left - by, mx - by, mx + by]) shapes.push([[x, p1[1]], [x, q1[1]]]);
+      for (const y of [bottom + by, top - by, my - by, my + by]) shapes.push([[p1[0], y], [q1[0], y]]);
+    }
+  }
   // The corners of a diamond are drawn in. Whoever turns to go round something first leaves all of it behind.
   const clear = ({ r, shape }: End, at: Point, d: Point, stub: number): Point => {
     const past = d[0] > 0 ? r.x + r.w - at[0] : d[0] < 0 ? at[0] - r.x : d[1] > 0 ? r.y + r.h - at[1] : at[1] - r.y, by = shape !== null && past > stub - 6 ? past + 10 : stub;
@@ -197,7 +204,7 @@ function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend
     }
     return { cost, points };
   };
-  const seen = typeof around !== "string", taken = seen ? around : [];
+  const seen = typeof around !== "string", apart = typeof around === "object" && "apart" in around, taken: Piece[] = typeof around === "string" ? [] : "apart" in around ? around.apart : around;
   let found: Path | null = null;
   // The least bad way so far, and what it goes through.
   let least = Infinity, hits: Rect[] = [];
@@ -221,7 +228,7 @@ function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend
       cost += 900 * hit.length;
       for (const [r, free, each] of walls) cost += each * Math.max(crossings(points, r) - free, 0) + (along(points, r) > 24 ? ALONG : 0);
       // Beside what is in the way others may run already, and on one of its two sides fewer are crossed.
-      if (round > 0 && cost < limit) {
+      if ((round > 0 || apart) && cost < limit) {
         const own = pieces(points);
         for (const t of taken) if (cost < limit) cost += (own.some((w) => liesOn(w, t)) ? SHARED : 0) + (own.some((w) => cuts(w, t) || cuts(t, w)) ? OVER : 0);
       }
@@ -230,7 +237,7 @@ function best(a: End, sa: number, pa: Point, b: End, sb: number, pb: Point, bend
     }
     // Something is in every way: right beside it, on either side, there is one that goes round.
     const [r] = hits;
-    if (!r || round === DODGES || around === "never") return found;
+    if (!r || round === DODGES || around === "never" || apart) return found;
     const p1 = clear(a, p, da, first), q1 = clear(b, q, db, last), xs = [p1[0], q1[0], mx], ys = [p1[1], q1[1], my];
     for (let k = 0; k < (seen ? 3 : 1); k++) {
       const by = 4 + LANE * k;
@@ -406,6 +413,21 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
           if (path && !path.through) [cost, through, long, sides, aside] = [path.cost + 24, false, lengthOf(path.points), [sa, sb], [v - ca, v - cb]];
         }
       }
+      // The name of a section over the middle of a box: in or out beside it, at that end only.
+      for (const [sa, sb] of straight(a, b)) {
+        if (sa % 2 === 0) continue;
+        for (const k of [0, 1]) {
+          const e = k ? b : a, mid = e.r.x + e.r.w / 2;
+          for (const r of blocks) {
+            if (!named(r) || r.x >= mid + ASIDE || mid - ASIDE >= r.x + r.w) continue;
+            for (const v of [r.x - ASIDE, r.x + r.w + ASIDE]) {
+              if (Math.abs(v - mid) > reach(e, k ? sb : sa)) continue;
+              const off: [number, number] = k ? [0, v - mid] : [v - mid, 0], path = leads(sa, sb, off[0], off[1], "never", cost - 24);
+              if (path && !path.through) [cost, through, long, sides, aside] = [path.cost + 24, false, lengthOf(path.points), [sa, sb], off];
+            }
+          }
+        }
+      }
       // Something is in the way from every side. The best few get a chance to go round it.
       if (through) {
         const all = sidesOf(a).flatMap((sa) => sidesOf(b).map((sb) => ({ sa, sb, cost: way(sa, sb, "never", Infinity)?.cost ?? Infinity }))).sort((x, y) => x.cost - y.cost);
@@ -481,7 +503,7 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
   }
 
   // Beside the middle only where no other arrow needs the room.
-  for (const p of plans) if (p.aside && p.count[0] === 1 && p.count[1] === 1) p.off = p.aside;
+  for (const p of plans) if (p.aside?.every((v, k) => !v || p.count[k] === 1)) p.off = [p.aside[0] || p.off[0], p.aside[1] || p.off[1]];
 
   const middle = (p: Plan, k: number) => {
     const r = (k === 0 ? p.a : p.b).r;
@@ -512,8 +534,7 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
     }
   }
   // First all whose way is free, then those that have to go round something: they see where the others run.
-  const taken: Piece[] = [], later: Plan[] = [];
-  const lead = (p: Plan, around: Round): void => {
+  const lead = (p: Plan, around: Round): Path | null => {
     const [sa, sb] = p.sides;
     let pa = at(p.a, sa, p.off[0]), pb = at(p.b, sb, p.off[1]);
     // A step of a few points looks like a slip. One end moves over, and the line is straight.
@@ -525,14 +546,32 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
     const ahead = sa % 2 === 0 ? pb[1] - pa[1] : pb[0] - pa[0];
     const way = ahead > 0.5 ? 1 : ahead < -0.5 ? -1 : 0;
     const most = (p.count[0] + p.count[1]) / 2 - 1, lane = (p.nth[0] + p.nth[1]) * way;
-    const path = best(p.a, sa, pa, p.b, sb, pb, { atStart: p.back, by: LANE * (p.back ? most - lane : most + lane) }, p.blocks, p.walls, around, Infinity);
-    if (!path) return;
-    if (path.through && around === "never" && later.length < ROUND) return void later.push(p);
-    taken.push(...pieces(path.points));
-    out.set(p.id, { points: path.points, label: labelAt(path.points), pauses: pausesOf(path.points, names) });
+    return best(p.a, sa, pa, p.b, sb, pb, { atStart: p.back, by: LANE * (p.back ? most - lane : most + lane) }, p.blocks, p.walls, around, Infinity);
   };
-  for (const p of plans) lead(p, "never");
-  for (const p of later) lead(p, taken);
+  const later: number[] = [], ways = plans.map((p, n): Point[] | null => {
+    const path = lead(p, "never");
+    if (path?.through && later.length < ROUND) return later.push(n), null;
+    return path && path.points;
+  });
+  const taken = ways.flatMap((w) => (w ? pieces(w) : []));
+  for (const n of later) {
+    const w = (ways[n] = lead(plans[n]!, taken)?.points ?? null);
+    if (w) taken.push(...pieces(w));
+  }
+  // Two that have nothing to do with each other and lie on one line read like one arrow. The later one moves over.
+  const cut = ways.map((w) => (w ? pieces(w) : []));
+  let moved = 0;
+  plans.forEach((p, n) => {
+    const own = cut[n]!, apart = (q: Plan) => p.from !== q.from && p.from !== q.to && p.to !== q.from && p.to !== q.to;
+    if (moved === APART || !own.length || !plans.some((q, m) => m < n && apart(q) && cut[m]!.some((t) => own.some((o) => liesOn(o, t))))) return;
+    moved++;
+    const path = lead(p, { apart: cut.flatMap((w, m) => (m === n ? [] : w)) });
+    if (path && !path.through) [ways[n], cut[n]] = [path.points, pieces(path.points)];
+  });
+  plans.forEach((p, n) => {
+    const points = ways[n];
+    if (points) out.set(p.id, { points, label: labelAt(points), pauses: pausesOf(points, names) });
+  });
   placeLabels(items, walls, open, out);
   return out;
 }

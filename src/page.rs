@@ -256,8 +256,7 @@ impl Plan<'_> {
                 match way {
                     Dir::Right => out[o.0].blocks.insert(o.1 + 1, *b),
                     Dir::Left => out[o.0].blocks.insert(o.1, *b),
-                    Dir::Above => out.insert(o.0, Row { blocks: vec![*b], columns: ANY, lane: false }),
-                    _ => out.insert(o.0 + 1, Row { blocks: vec![*b], columns: ANY, lane: false }),
+                    _ => self.over_or_under(&mut out, o.0, *b, *way),
                 }
             }
             if !moved {
@@ -265,6 +264,26 @@ impl Plan<'_> {
             }
         }
         out
+    }
+
+    /// Whom a block stands over or under, if somebody said so.
+    fn beside(&self, b: usize, way: Dir) -> Option<usize> {
+        self.hints.iter().find(|h| h.0 == b && (h.1 == Dir::Above) == (way == Dir::Above) && !matches!(h.1, Dir::Left | Dir::Right)).map(|h| h.2)
+    }
+    /// Puts a block into the row over or under row `r`. Those that say the same of others in `r` are there already, and stay: they
+    /// share the row, in the order of the ones they belong to.
+    fn over_or_under(&self, out: &mut Vec<Row>, r: usize, b: usize, way: Dir) {
+        let place = |o: usize| self.beside(o, way).and_then(|n| out[r].blocks.iter().position(|x| *x == n));
+        let next = if way == Dir::Above { r.checked_sub(1) } else { Some(r + 1).filter(|n| *n < out.len()) };
+        let mine = place(b);
+        let shared = next.filter(|n| mine.is_some() && !out[*n].lane && out[*n].blocks.iter().all(|o| place(*o).is_some()));
+        match shared {
+            Some(n) => {
+                let at = out[n].blocks.iter().filter(|o| place(**o) <= mine).count();
+                out[n].blocks.insert(at, b);
+            }
+            None => out.insert(if way == Dir::Above { r } else { r + 1 }, Row { blocks: vec![b], columns: ANY, lane: false }),
+        }
     }
 
     /// The same before anybody's places.
@@ -283,8 +302,7 @@ impl Plan<'_> {
                         let at = out[r].blocks.iter().position(|o| *o == other).unwrap();
                         out[r].blocks.insert(if way == Dir::Right { at + 1 } else { at }, b);
                     }
-                    Some((Dir::Above, r, _)) => out.insert(r, one(b)),
-                    Some((_, r, _)) => out.insert(r + 1, one(b)),
+                    Some((way, r, _)) => self.over_or_under(&mut out, r, b, way),
                     _ if out.last().is_some_and(|r| room(r, b)) => out.last_mut().unwrap().blocks.push(b),
                     _ => out.push(one(b)),
                 }
@@ -377,8 +395,21 @@ impl Plan<'_> {
             let high = row.blocks.iter().map(|b| self.size(*b, row.columns).1 - self.blocks[*b].over).fold(0.0, f64::max);
             // Frames that are joined, or nearly as high as the highest, end at the same height.
             let joined = row.blocks.windows(2).any(|w| self.joined.contains_key(&(w[0].min(w[1]), w[0].max(w[1]))));
+            // Whoever stands to the left of one that was to stand under somebody begins further left, and pushes nobody.
             let mut x = 0.0;
+            let mut before = 0.0;
             for (k, b) in row.blocks.iter().enumerate() {
+                if let Some(o) = self.beside(*b, Dir::Below).filter(|o| at[*o].w > 0.0) {
+                    x = at[o].x - before;
+                    break;
+                }
+                before += columns[k] + row.blocks.get(k + 1).map_or(0.0, |n| self.gap(*b, *n));
+            }
+            for (k, b) in row.blocks.iter().enumerate() {
+                // Under whom it was to stand, or as little to the right of that as there is room for.
+                if let Some(o) = self.beside(*b, Dir::Below).filter(|o| at[*o].w > 0.0) {
+                    x = f64::max(x, at[o].x);
+                }
                 let own = self.size(*b, row.columns).1 - self.blocks[*b].over;
                 at[*b] = Rect::new(x, y + over - self.blocks[*b].over, columns[k], if joined || own >= high * 0.7 { high } else { own } + self.blocks[*b].over);
                 x += columns[k] + row.blocks.get(k + 1).map_or(0.0, |n| self.gap(*b, *n));
@@ -386,6 +417,23 @@ impl Plan<'_> {
             wide = wide.max(x);
             y += over + high + ROWS;
         }
+        // The same for those over somebody, from the bottom up. Whoever stands to the right moves along.
+        for row in rows.iter().rev() {
+            if let Some((b, o)) = row.blocks.iter().find_map(|b| Some((*b, self.beside(*b, Dir::Above)?))) {
+                let by = at[o].x - at[b].x;
+                row.blocks.iter().for_each(|b| at[*b].x += by);
+            }
+            let mut end = f64::NEG_INFINITY;
+            for (k, b) in row.blocks.iter().enumerate() {
+                let want = self.beside(*b, Dir::Above).map_or(at[*b].x, |o| at[o].x.max(at[*b].x));
+                at[*b].x = want.max(end);
+                end = at[*b].right() + row.blocks.get(k + 1).map_or(0.0, |n| self.gap(*b, *n));
+            }
+            wide = wide.max(end);
+        }
+        let left = at.iter().map(|r| r.x).fold(f64::INFINITY, f64::min).min(0.0);
+        at.iter_mut().for_each(|r| r.x -= left);
+        wide -= left;
         (at, wide, (y - ROWS).max(0.0))
     }
 

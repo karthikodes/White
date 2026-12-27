@@ -27,20 +27,23 @@ Keep what they arranged. After drawing, say one line and wait, until they are fi
 
 /// All an agent needs to know of the language. Every agent reads this on every turn, so each word has to earn its place.
 pub const RULES: &str = "one thing per line. Words are names: new ones make an item, known ones mean it.
-API -> Orders: label   also A -> B -> C, <-> both ways, -- plain, ..> dashed
-Backend:   a section, indent what is in it
-Prices:   a table, if rows are indented: | Apples | 3 |. Head first, later only changed rows
-Sales [chart]:   such rows for numbers: over time, compared, parts, steps between totals
-inside Orders:   the inside of a box, indented, for detail, about nine on a level. From elsewhere: Orders / Cache
+API -> Orders: label  also A -> B -> C, <-> both ways, -- plain, ..> dashed
+Backend:  a section, indent what is in it
+Prices:  a table, if rows are indented: | Apples | 3 |. Head first, later only changed rows
+Sales [chart]:  such rows for numbers: over time, compared, parts
+inside Orders:  the inside of a box, indented, for detail, about nine on a level. From elsewhere: Orders / Cache
 ! pain  ? question  = decision  * idea  [ ] task  [x] done task  - note
 API: one short line under its name
-Orders [db, icon cart]   details, also of known items: rectangle ellipse diamond pill db text, a colour, fill, \
-dashed, small, works partly later pick hurts done, in Backend, on the page, right of X
-* Gift card [maybe]   your own ideas, also when asked: pale until kept
-Costs [heading]   begins a part   --- a line between   [green] means paid
-Old words => New words   remove X   remove A -> B
-# board title   // what you draw, for the person
-Words can be **bold**, `code`, [link](url). Quote words with an arrow, colon or bracket. Places and colours only if needed: White lays it out.";
+Orders [db, icon cart]  details, also of known items: diamond pill db, a colour, \
+dashed, works partly later pick hurts done, in Backend, on the page, right of X
+Layer [x6, memory 4 GB, time 3 ms]  six of them, with numbers. White adds up each box and section, so never do it yourself. \
+A limit: Backend [memory 9 GB]
+Step two [same as Step]  shares its inside
+* Gift card [maybe]  your own ideas, also when asked: pale until kept
+Costs [heading]  begins a part  [green] means paid
+Old words => New words  remove X  remove A -> B
+# board title  // for the person
+Quote words with an arrow, colon or bracket. Places and colours only if needed: White lays it out.";
 
 /// MCP over HTTP, for agents that are given an address and a key instead of a program to start.
 #[derive(Clone)]
@@ -244,7 +247,8 @@ impl Hands {
                 Ok(Some(id)) if s.board.items[&id].kind != Kind::Section && !crate::inside::can_hold(s.board.items[&id].kind) => {
                     return Err(format!("\"{id}\" has nothing inside."));
                 }
-                Ok(id) => id,
+                // One that shares an inside has none of its own.
+                Ok(id) => id.map(|i| s.board.source(&i).to_string()),
                 Err(e) => return Err(e),
             }
         };
@@ -430,8 +434,8 @@ impl Hands {
         let mut inside = None;
         let area = match (args.get("of").and_then(Value::as_str), numbers.as_deref()) {
             (Some(name), _) => match change::find_on(&board, name).map(|id| board.items[&id].clone()) {
-                Ok(i) if board.items.values().any(|o| o.inside.as_ref() == Some(&i.id)) => {
-                    inside = Some(i.id.clone());
+                Ok(i) if board.items.values().any(|o| o.inside.as_deref() == Some(board.source(&i.id))) => {
+                    inside = Some(board.source(&i.id).to_string());
                     None
                 }
                 Ok(i) if i.is_solid() => {

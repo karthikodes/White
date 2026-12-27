@@ -110,18 +110,30 @@ async function freePort(): Promise<number> {
   }
 }
 export async function start(file = newFile(), port?: number, more: string[] = [], env = ownFolders()): Promise<Running> {
-  port ??= await freePort();
-  const child = spawn(program, ["serve", "--port", String(port), ...more], { stdio: ["ignore", "pipe", "inherit"], env });
-  whites.push(child.pid!);
-  let out = "";
-  const base = await new Promise<string>((done, fail) => {
-    child.stdout!.on("data", (d) => {
-      out += d;
-      const m = out.match(/is at (http:\S+)/);
-      if (m) done(m[1]!);
+  // Tests run side by side, so somebody may take a port between looking for a free one and using it. Then another one will do.
+  const begin = async (port: number): Promise<{ child: ChildProcess; base: string }> => {
+    const child = spawn(program, ["serve", "--port", String(port), ...more], { stdio: ["ignore", "pipe", "pipe"], env });
+    whites.push(child.pid!);
+    let out = "", wrong = "";
+    child.stderr!.on("data", (d) => ((wrong += d), process.stderr.write(d)));
+    const base = await new Promise<string>((done, fail) => {
+      child.stdout!.on("data", (d) => {
+        out += d;
+        const m = out.match(/is at (http:\S+)/);
+        if (m) done(m[1]!);
+      });
+      child.on("close", () => fail(new Error(`the program stopped: ${out}${wrong}`)));
     });
-    child.on("exit", () => fail(new Error(`the program stopped: ${out}`)));
-  });
+    return { child, base };
+  };
+  let began: { child: ChildProcess; base: string } | undefined;
+  for (let k = 0; !began; k++) {
+    began = await begin(port ?? await freePort()).catch((e: Error) => {
+      if (port === undefined && k < 5 && /Cannot use port/.test(e.message)) return undefined;
+      throw e;
+    });
+  }
+  const { child, base } = began;
   const stop = () => new Promise<void>((done) => {
     if (child.exitCode !== null || child.signalCode !== null) return done();
     child.on("exit", () => done());

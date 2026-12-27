@@ -1,7 +1,7 @@
 // Mouse, touch, pen and keyboard on the board.
 import { blank, nameOf, onGrid, heightFor, type Item, type Font, type Kind, type Point, type Rect, type Shape, type Size } from "./look.ts";
 import { decide } from "./maybe.ts";
-import { DOTS, HANDLES, canvas, choiceAt, corners, dotsOf, dotted, doorOf, drawnWays, labelBox, nameBox, overlay, plusAt, wordsUnder } from "./draw.ts";
+import { DOTS, HANDLES, canvas, choiceAt, corners, dotsOf, dotted, doorOf, drawnWays, labelBox, nameBox, overlay, plusAt, totalOf, wordsUnder } from "./draw.ts";
 import { fitted, follow, startEditing, stopEditing, tick } from "./edit.ts";
 import { pageId } from "./key.ts";
 import { safe } from "./rich.ts";
@@ -14,10 +14,10 @@ import { arrive, fit, goTo, hasArrived, overview, slideAll, stopTrip, takeView, 
 import { ALL, back, enter as goInside, hasLevels, levelItems, showThem, toLevel, toggle } from "./levels.ts";
 import { bring, fetchFrom, openFile, takeWords, titleIn } from "./files.ts";
 import { branch, forget, keepTidy, linesNow, pointAt, pointed, putBack, quick, tidying } from "./more.ts";
-import {
+import { allSums,
   all, app, around, bottom, boundsOf, boxAt, commit, contents, has, here, hold, hooks, inner, inOrder, isDeep, items, newId, opened, preview, refold, right, select, selection, send, shiftAt, stands, tell, touched,
   toWorld, touches, view, within,
-  type Op,
+  type Op, sourceOf,
 } from "./state.ts";
 
 export type Tool = "select" | "hand" | "point" | Kind;
@@ -164,6 +164,12 @@ function under(x: number, y: number, not: string | null): Item | null {
   return null;
 }
 
+/** The box that shares an inside or has numbers in it, or the section with a sum, that the pointer is on: a section only at its sum. */
+function withNumbers(x: number, y: number): string {
+  const sums = allSums();
+  const on = (i: Item) => { const d = inner.has(i.id) && !opened.has(i.id) ? doorOf(i) : null; return d ? has(i, x, y) || has(d, x, y) : has(totalOf(i) ?? { x: 0, y: 0, w: 0, h: 0 }, x, y); };
+  return inOrder().findLast((i) => (sums.has(i.id) || i.same) && on(i))?.id ?? "";
+}
 /** The words of the first cell of the row at this height, if arrows can hang on it. */
 function rowAt(i: Item | null, x: number, y: number): string {
   if (!i || !isGrid(i)) return "";
@@ -289,6 +295,23 @@ function deepOf(list: Item[]): Item[] {
   if (deep.length) for (const a of all.values()) if (a.kind === "arrow" && a.from && a.to && !ids.has(a.id) && known.has(a.from) && known.has(a.to)) deep.push(a);
   return deep;
 }
+/** Whether something in it has the inside of a box that does not come along. */
+const withShares = (list: Item[]) => { const all_ = [...list, ...deepOf(list)], ids = new Set(all_.map((i) => i.id)); return all_.some((i) => i.same && !ids.has(sourceOf(i.same))); };
+/** The same for another board, where the box that has a shared inside is not: the first one that shares it gets it as its own, the others share it from there. */
+function onItsOwn(list: Item[]): { list: Item[]; deep: Item[] } {
+  const out = [...list, ...deepOf(list)].map((i) => ({ ...i })), has = new Map<string, string>(), mine = new Set(out.map((i) => i.id));
+  // What comes along can share an inside again. There is an end, as nothing is inside itself.
+  for (let k = 0; k < out.length && out.length < 20_000; k++) {
+    const i = out[k]!, real = i.same && sourceOf(i.same);
+    if (!real || mine.has(real)) continue;
+    i.same = has.get(real) ?? null;
+    if (i.same) continue;
+    has.set(real, i.id);
+    const inside = deepOf([all.get(real)!]), names = new Map(inside.map((o) => [o.id, newId(`${o.id.slice(0, 24)}_`)])), name = (id: string | null) => id && (names.get(id) ?? (id === real ? i.id : id));
+    out.push(...inside.map((o) => ({ ...o, id: names.get(o.id)!, inside: name(o.inside), same: name(o.same), from: name(o.from), to: name(o.to) })));
+  }
+  return { list: out.slice(0, list.length), deep: out.slice(list.length) };
+}
 function copies(list: Item[], dx: number, dy: number, deep = deepOf(list)): Item[] {
   const names = new Map(list.map((i) => [i.id, newId(i.id.replace(/_[a-z0-9]{6}$/, "").slice(0, 24) + "_")] as const));
   let z = Math.max(0, ...[...items.values()].map((i) => i.z));
@@ -296,7 +319,7 @@ function copies(list: Item[], dx: number, dy: number, deep = deepOf(list)): Item
   // What is in a box that is copied comes along, at the same places in the new one.
   for (const i of deep) names.set(i.id, newId(i.id.replace(/_[a-z0-9]{6}$/, "").slice(0, 24) + "_"));
   const name = (id: string | null) => id && (names.get(id) ?? id);
-  const inner = [...deep].sort((a, b) => Number(a.kind === "arrow") - Number(b.kind === "arrow")).map((i) => ({ ...structuredClone(i), id: names.get(i.id)!, inside: name(i.inside), from: name(i.from), to: name(i.to), edited_by: "" }));
+  const inner = [...deep].sort((a, b) => Number(a.kind === "arrow") - Number(b.kind === "arrow")).map((i) => ({ ...structuredClone(i), id: names.get(i.id)!, inside: name(i.inside), same: name(i.same), from: name(i.from), to: name(i.to), edited_by: "" }));
   // Boxes first, then what is in them.
   const outer: Item[] = [...list]
     .sort((a, b) => Number(a.kind === "arrow") - Number(b.kind === "arrow") || a.z - b.z)
@@ -310,11 +333,29 @@ function copies(list: Item[], dx: number, dy: number, deep = deepOf(list)): Item
       const [from, start] = link(i.from, i.start, way?.[0]);
       const [to, end] = link(i.to, i.end, way?.[way.length - 1]);
       if (i.kind === "arrow" && !((from || start) && (to || end))) return [];
-      return [{ ...structuredClone(i), id: names.get(i.id)!, from, to, start, end, x: round(i.x + dx), y: round(i.y + dy), z: ++z, edited_by: "", inside: null }];
+      return [{ ...structuredClone(i), id: names.get(i.id)!, from, to, start, end, x: round(i.x + dx), y: round(i.y + dy), z: ++z, edited_by: "", inside: null, same: name(i.same) }];
     });
-  return [...outer.filter((i) => i.kind !== "arrow"), ...inner, ...outer.filter((i) => i.kind === "arrow")];
+  // Those that share an inside come after the one that has it, and arrows after both their ends.
+  const all_ = [...outer.filter((i) => i.kind !== "arrow"), ...inner, ...outer.filter((i) => i.kind === "arrow")], late = (i: Item) => (i.kind === "arrow" ? 2 : i.same ? 1 : 0);
+  return all_.sort((a, b) => late(a) - late(b));
 }
 export const adding = (list: Item[]): Op[] => list.map((i) => ({ add: Object.fromEntries(Object.entries(i).filter(([, v]) => v !== null && v !== "")) }));
+
+/** One more box with the same inside as this one, beside it. */
+export function shareInside(one: Item): void {
+  const [next] = copies([one], one.w + 56, 0, []);
+  Object.assign(next!, { same: sourceOf(one.id), times: 0 });
+  const taken = () => [...items.values()].some((o) => o.kind !== "arrow" && o.kind !== "section" && o.x < next!.x + next!.w && next!.x < o.x + o.w && o.y < next!.y + next!.h && next!.y < o.y + o.h);
+  for (let k = 0; k < 40 && taken(); k++) next!.y += one.h + 32;
+  commit(adding([next!]));
+  select([next!.id]);
+  startEditing(next!.id);
+}
+/** What it shared is copied into it, and from now on both go their own way. */
+export function ownInside(one: Item): void {
+  const [box, ...inside] = copies([all.get(sourceOf(one.id))!], 0, 0);
+  commit([{ set: one.id, to: { same: null } }, ...adding(inside.map((i) => (i.inside === box!.id ? { ...i, inside: one.id } : i)))]);
+}
 
 /** The chosen items and what sections among them carry, and arrows that run between them. */
 function carried(ids: Iterable<string>): Item[] {
@@ -962,6 +1003,8 @@ function cursor(x?: number, y?: number): void {
   canvas.style.cursor = c;
   rest(under, under && x !== undefined && y !== undefined ? markAt(under, x - under.x, y - under.y, 8 / view.zoom) : null);
   if (offer !== overlay.offer) overlay.offer = offer, tell("paint");
+  const over = x === undefined || y === undefined || tool.now !== "select" ? "" : withNumbers(x, y);
+  if (over !== overlay.over) overlay.over = over, tell("paint");
   if (dot !== overlay.dot) {
     overlay.dot = dot;
     tell("paint");
@@ -1029,7 +1072,7 @@ function copy(e: ClipboardEvent, cut: boolean): void {
   // Other programs, and agents, get lines they can read. This page takes the exact items.
   const plain = () => list.map((i) => i.text).filter(Boolean).join("\n");
   e.clipboardData!.setData("text/plain", (app.linked && linesNow(list.map((i) => i.id))) || plain() || " ");
-  e.clipboardData!.setData("text/html", `<meta name="${MARK}" content="${encodeURIComponent(JSON.stringify({ page: pageId, list, deep: deepOf(list) }))}">`);
+  e.clipboardData!.setData("text/html", `<meta name="${MARK}" content="${encodeURIComponent(JSON.stringify({ page: pageId, list, deep: deepOf(list), ...(withShares(list) ? { away: onItsOwn(list) } : {}) }))}">`);
   if (cut) removeChosen();
 }
 const writing = () => document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
@@ -1044,7 +1087,9 @@ document.addEventListener("paste", async (e) => {
   const found = data.getData("text/html").match(new RegExp(`${MARK}" content="([^"]+)"`));
   if (found) {
     try {
-      const said = JSON.parse(decodeURIComponent(found[1]!)) as { page: string; list: Item[]; deep?: Item[] };
+      const clip = JSON.parse(decodeURIComponent(found[1]!)) as { page: string; list: Item[]; deep?: Item[]; away?: { list: Item[]; deep: Item[] } };
+      const gone = clip.page !== pageId || [...clip.list, ...clip.deep ?? []].some((i) => i.same && !all.has(i.same));
+      const said = gone && clip.away ? { page: clip.page, ...clip.away } : clip;
       // From another board: the files behind the items come along, or nothing does.
       if (said.page !== pageId && !(await fetchFrom(said.page, [...said.list, ...said.deep ?? []]))) return;
       const old = said.list.map((i) => ({ ...blank(i.id, i.kind), ...i }));

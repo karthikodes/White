@@ -1,5 +1,8 @@
 //! The board as an SVG, and as a PNG for agents and for export.
 
+mod ground;
+
+use crate::facts::Sum;
 use crate::table::Side;
 use crate::look::{self, Face, Role, font_size, insets, lid, look, over};
 use crate::model::{Align, Board, Font, Heads, Item, Kind, Meaning, Rect, Shape, Size, Status, Style};
@@ -484,19 +487,135 @@ fn more_behind(out: &mut String, item: &Item, r: &Rect, paint: &Paint) {
         let _ = write!(out, "<path d=\"M{} {} H{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.2\" stroke-opacity=\"{much}\"/>", n(r.x + less), n(y), n(r.right() - less));
     }
 }
-/// And how many parts that is, on its lower edge.
-fn door(out: &mut String, item: &Item, r: &Rect, (all, open): (usize, usize), paint: &Paint) {
-    let words = all.to_string();
-    let w = 27.0 + 7.5 * words.len() as f64;
+/// How wide words are in a sign.
+fn wide_in_sign(words: &str, paint: &Paint) -> f64 {
+    let (f, scale, _) = paint.face_at(Font::Plain, Role::Name, false);
+    words.chars().map(|c| f.letter(c)).sum::<f64>() * 12.5 * scale
+}
+/// What the sign on the lower edge of a closed box says, and how wide it is: how many parts are inside or whose inside it has, and what the
+/// numbers in there come to, as much as there is room for.
+pub fn door_says(r: &Rect, all: usize, with: Option<&(String, String)>, sums: Option<&Vec<Sum>>, paint: &Paint) -> (String, f64) {
+    let ways = sums.map_or(vec![], |s| crate::facts::ways_to_say(s));
+    if with.is_none() && ways.is_empty() {
+        let words = all.to_string();
+        return (words.clone(), 27.0 + 7.5 * words.len() as f64);
+    }
+    let wide = |t: &str| wide_in_sign(t, paint) + 29.0;
+    let mut head = match with {
+        Some((_, name)) => format!("same as {}", if name.is_empty() { "another box" } else { name }),
+        None => all.to_string(),
+    };
+    // Not much wider than its box, so that it reaches nothing beside it.
+    let room = (r.w + 16.0).max(120.0);
+    if let Some(words) = ways.iter().map(|w| format!("{head} \u{b7} {w}")).find(|w| wide(w) <= room) {
+        let w = wide(&words);
+        return (words, w);
+    }
+    // That it is too much is said in words, also where there is little room.
+    if let (Some((_, name)), true) = (with, sums.is_some_and(|s| s.iter().any(|s| s.over))) {
+        if let Some(words) = ways.iter().map(|w| format!("as {name} \u{b7} {w}")).find(|w| wide(w) <= room) {
+            let w = wide(&words);
+            return (words, w);
+        }
+    }
+    // And never without the beginning of a name.
+    while with.is_some() && wide(&head) > room && head.chars().count() > 12 {
+        head = format!("{}\u{2026}", head.chars().take(head.chars().count() - 2).collect::<String>().trim_end());
+    }
+    let w = wide(&head);
+    (head, w)
+}
+/// Every sign with words, with the thing it belongs to: for the tests, which look what lies on what.
+#[cfg(test)]
+pub fn all_signs(board: &Board, paint: &Paint) -> Vec<(String, Rect, String)> {
+    board.solids().flat_map(|i| {
+        let (r, open, mut out) = (i.rect(), board.walls.contains(&i.id), vec![]);
+        if let Some((q, w)) = times_at(i, open) {
+            out.push((i.id.clone(), q, w));
+        }
+        let sums = board.sums.get(&i.id);
+        if let Some(n) = board.inner.get(&i.id) {
+            let (words, w) = door_says(&r, n.0, board.shares.get(&i.id), sums, paint);
+            let middle = matches!(i.shape, Shape::Ellipse | Shape::Diamond) || r.w < w + 40.0;
+            out.push((i.id.clone(), Rect::new(if middle { r.x + (r.w - w) / 2.0 } else { r.right() - w - 14.0 }, r.bottom() - 8.0, w, 22.0), words));
+        } else if let Some(s) = sums {
+            let (q, w) = total_at(i, open, s, paint);
+            out.push((i.id.clone(), q, w));
+        }
+        out
+    }).collect()
+}
+/// That sign.
+fn door(out: &mut String, item: &Item, r: &Rect, (all, open): (usize, usize), with: Option<&(String, String)>, sums: Option<&Vec<Sum>>, paint: &Paint) {
+    let (words, w) = door_says(r, all, with, sums, paint);
+    let words = escape(&words);
     let middle = matches!(item.shape, Shape::Ellipse | Shape::Diamond) || r.w < w + 40.0;
     let (x, y) = (if middle { r.x + (r.w - w) / 2.0 } else { r.right() - w - 14.0 }, r.bottom() - 8.0);
     let (back, face) = (if paint.dark { "#262B3D" } else { "#FFFFFF" }, paint.face_at(Font::Plain, Role::Name, false));
-    let _ = write!(out, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"22\" rx=\"11\" fill=\"{back}\" stroke=\"{}\" stroke-width=\"{}\"/>", n(x), n(y), n(w), if paint.drawn { &paint.text } else { &paint.line }, if paint.drawn { 1.6 } else { 1.1 });
+    let _ = write!(out, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"22\" rx=\"11\" fill=\"{back}\" stroke=\"{}\" stroke-width=\"{}\"/>", n(x), n(y), n(w), edge_of(sums.map_or(&[], |s| s), paint), if paint.drawn { 1.6 } else { 1.1 });
     let _ = write!(out, "<text x=\"{}\" y=\"{}\" {} font-size=\"{}\" fill=\"{}\">{words}</text>", n(x + 9.0), n(y + 15.4), family(face.0), n(12.5 * face.1), paint.text);
     icon_path(out, "M9.5 6l6 6-6 6", x + w - 11.5, y + 11.0, 12.0, &paint.text);
     if open > 0 {
         let _ = write!(out, "<circle cx=\"{}\" cy=\"{}\" r=\"3.6\" fill=\"{}\"/>", n(x + w - 2.0), n(y + 2.0), paint.lit());
     }
+}
+
+/// What the numbers in a section or an open box come to: on the line of its name, at the right end of the frame. If both do not fit there, on
+/// the frame below the name. `open`: a box whose inside one sees, which has its name within the frame.
+pub fn total_at(item: &Item, open: bool, sums: &[Sum], paint: &Paint) -> (Rect, String) {
+    let r = item.rect();
+    let ways: Vec<(String, f64)> = crate::facts::ways_to_say(sums).into_iter().skip(usize::from(sums.len() > 2)).map(|w| { let n = wide_in_sign(&w, paint) + 20.0; (w, n) }).collect();
+    let at = |x: f64, y: f64, w: &(String, f64)| (Rect::new(x, y, w.1, 22.0), w.0.clone());
+    // What stands on the frame at the right already.
+    let taken = 14.0 + times_at(item, open).map_or(0.0, |t| t.0.w + 6.0) + if open || signs(item).is_empty() { 0.0 } else { 8.0 + 27.5 * signs(item).len() as f64 };
+    let (line, name, end) = if open {
+        let words = item.text.split('\n').next().unwrap_or("");
+        (r.y + 27.0, 26.0 + crate::look::text_width(words, font_size(Kind::Section, Size::M), Role::Heading), r.right() - 26.0)
+    } else {
+        let (line, name) = crate::look::last_line(item);
+        (line, name, r.right() - if signs(item).is_empty() { 14.0 } else { taken })
+    };
+    if name > 0.0 {
+        if let Some(w) = ways.iter().find(|w| end - w.1 >= r.x + name + 14.0) {
+            return at(end - w.1, line - 11.0, w);
+        }
+    }
+    let w = ways.iter().find(|w| w.1 <= r.w - taken - 14.0).unwrap_or(&ways[ways.len() - 1]);
+    if open || name == 0.0 { at((r.right() - taken - w.1).max(r.x + 14.0), r.y - 11.0, w) } else { at(r.x + 14.0, r.y - 9.0, w) }
+}
+fn total(out: &mut String, item: &Item, open: bool, sums: &[Sum], paint: &Paint) {
+    let ((q, words), face) = (total_at(item, open, sums, paint), paint.face_at(Font::Plain, Role::Name, false));
+    let _ = write!(out, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"22\" rx=\"11\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>", n(q.x), n(q.y), n(q.w), if paint.dark { "#262B3D" } else { "#FFFFFF" }, edge_of(sums, paint), if paint.drawn { 1.6 } else { 1.1 });
+    let _ = write!(out, "<text x=\"{}\" y=\"{}\" {} font-size=\"{}\" fill=\"{}\">{}</text>", n(q.x + 10.0), n(q.y + 15.4), family(face.0), n(12.5 * face.1), paint.text, escape(&words));
+}
+/// More than fits is said in words. The edge only helps to see it.
+fn edge_of<'a>(sums: &[Sum], paint: &'a Paint) -> &'a str {
+    if sums.iter().any(|s| s.over) { &paint.hurts.edge } else if paint.drawn { &paint.text } else { &paint.line }
+}
+
+/// Where it says how often something is there: on the corner at the right, across from the badges. `open`: a box whose inside one sees.
+pub fn times_at(item: &Item, open: bool) -> Option<(Rect, String)> {
+    if item.times < 2 {
+        return None;
+    }
+    let (r, words) = (item.rect(), format!("\u{d7}{}", item.times));
+    let w = 15.0 + 7.8 * words.chars().count() as f64;
+    let (x, y) = match (item.kind, item.shape) {
+        (Kind::Box, Shape::Ellipse) => (r.right() - r.w * 0.13, r.y + r.h * 0.13),
+        (Kind::Box, Shape::Diamond) => (r.right() - r.w * 0.22, r.y + r.h * 0.22),
+        (Kind::Box, Shape::Cylinder) => (r.right() - 6.0, r.y + lid(&r)),
+        // Its badges stand there.
+        (Kind::Section, _) => (r.right() - 14.0 - w / 2.0 - if open || signs(item).is_empty() { 0.0 } else { 8.0 + 27.5 * signs(item).len() as f64 }, r.y),
+        (Kind::Text, _) => (r.right() + 6.0 + w / 2.0, r.y + font_size(item.kind, item.size) * 0.62),
+        _ => (r.right() - 6.0 - w * 0.3, r.y),
+    };
+    Some((Rect::new(x - w / 2.0, y - 11.0, w, 22.0), words))
+}
+fn often(out: &mut String, item: &Item, open: bool, paint: &Paint) {
+    let Some((r, words)) = times_at(item, open) else { return };
+    let (back, face) = (if paint.dark { "#262B3D" } else { "#FFFFFF" }, paint.face_at(Font::Plain, Role::Name, false));
+    let _ = write!(out, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"22\" rx=\"11\" fill=\"{back}\" stroke=\"{}\" stroke-width=\"{}\"/>", n(r.x), n(r.y), n(r.w), if paint.drawn { &paint.text } else { &paint.line }, if paint.drawn { 1.6 } else { 1.1 });
+    let _ = write!(out, "<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" {} font-size=\"{}\" fill=\"{}\">{words}</text>", n(r.cx()), n(r.y + 15.6), family(face.0), n(13.0 * face.1), paint.text);
 }
 
 fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Path) {
@@ -530,6 +649,10 @@ fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Pa
                     write_row(out, &name, row, (r.x + 26.0, r.y + 13.0, r.w - 52.0), false, Inks { first: color, second: color, plate: true }, paint);
                 }
                 out.push_str("</g>");
+                often(out, item, true, paint);
+                if let Some(s) = board.sums.get(&item.id) {
+                    total(out, item, true, s, paint);
+                }
                 return;
             }
             let size = font_size(item.kind, item.size);
@@ -572,8 +695,11 @@ fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Pa
     }
     out.push_str("</g>");
     if let Some(&n) = inner {
-        door(out, item, &r, n, paint);
+        door(out, item, &r, n, board.shares.get(&item.id), board.sums.get(&item.id), paint);
+    } else if let Some(s) = board.sums.get(&item.id) {
+        total(out, item, false, s, paint);
     }
+    often(out, item, false, paint);
     let (x, y) = badge_at(item);
     let size = if item.kind == Kind::Text { 26.0 } else { 32.0 };
     // Several stand beside each other, those of a section to the left of the corner.
@@ -806,11 +932,17 @@ pub struct Picture {
     pub area: Rect,
     /// Nothing shows through anywhere.
     pub solid: bool,
+    /// How its ground falls off, if it is not of one colour.
+    soft: Option<ground::Soft>,
 }
 
 /// The ground: one colour or a soft fall of light, clouds, dots, the grain of paper.
 fn ground(out: &mut String, area: &Rect, words: &[Rect], paint: &Paint, grained: bool) {
     let (x, y, w, h) = (n(area.x - 1.0), n(area.y - 1.0), n(area.w + 2.0), n(area.h + 2.0));
+    let soft = !paint.fade.is_empty() || !paint.clouds.is_empty();
+    if soft {
+        out.push_str(ground::FROM);
+    }
     let mut fill = |color: &str| {
         let _ = write!(out, "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"{color}\"/>");
     };
@@ -826,6 +958,9 @@ fn ground(out: &mut String, area: &Rect, words: &[Rect], paint: &Paint, grained:
             "<radialGradient id=\"cloud-{k}\" cx=\"0\" cy=\"0\" r=\"1\" gradientTransform=\"translate({cx} {cy}) scale({rx} {ry})\"><stop stop-color=\"{color}\"/><stop offset=\"{reach}\" stop-color=\"{color}\" stop-opacity=\"0\"/></radialGradient>\
              <rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"url(#cloud-{k})\"/>"
         );
+    }
+    if soft {
+        out.push_str(ground::TO);
     }
     if paint.dots.is_empty() {
         return;
@@ -948,7 +1083,7 @@ pub fn svg_on(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, fil
     }
     out.insert_str(0, &top);
     out.push_str("</svg>");
-    Picture { svg: out, area, solid: behind != Ground::Nothing }
+    Picture { svg: out, area, solid: behind != Ground::Nothing, soft: if behind == Ground::Nothing { None } else { ground::Soft::of(paint) } }
 }
 
 fn fonts() -> &'static FontdbResolver {
@@ -970,20 +1105,22 @@ fn fonts() -> &'static FontdbResolver {
 
 /// The drawing as the library reads it, with our letters.
 pub fn tree_of(picture: &Picture) -> Result<usvg::Tree, String> {
+    tree(&picture.svg)
+}
+pub fn tree(svg: &str) -> Result<usvg::Tree, String> {
     let options = usvg::Options { font_family: "White Glass".into(), ..Default::default() };
     // A picture may name others. Those in it are fine, those elsewhere on this computer are nobody's business.
     let image_href = usvg::ImageHrefResolver { resolve_string: Box::new(|_, _, _| None), ..Default::default() };
     let resolvers = usvg::Resolvers { font: fonts(), image_href };
-    usvg::Tree::from_str(&picture.svg, &options, &resolvers).map_err(|e| e.to_string())
+    usvg::Tree::from_str(svg, &options, &resolvers).map_err(|e| e.to_string())
 }
 
 /// A chart that ECharts draws, without its name, and with its letters as outlines: a picture on a page has no fonts of ours.
 pub fn outlined(item: &Item, paint: &Paint) -> Result<String, String> {
     let made = crate::echarts::svg(item, paint);
     let body = made.as_ref().as_ref().map_err(Clone::clone)?;
-    let area = Rect::new(0.0, 0.0, item.w, item.h);
     let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{0}\" height=\"{1}\" viewBox=\"0 0 {0} {1}\">{body}</svg>", n(item.w), n(item.h));
-    Ok(tree_of(&Picture { svg, area, solid: false })?.to_string(&usvg::WriteOptions::default()))
+    Ok(tree(&svg)?.to_string(&usvg::WriteOptions::default()))
 }
 
 /// So many rows of points are drawn at once.
@@ -991,13 +1128,18 @@ const STRIP: u32 = 512;
 /// Draws the picture `scale` times its size, but never more than `most` points on a side. In strips, each on a core of
 /// its own: a large one would need more memory than some computers have.
 pub fn png(picture: &Picture, scale: f64, most: f64) -> Result<Vec<u8>, String> {
-    let tree = tree_of(picture)?;
+    // The soft ground is not drawn but worked out, behind all the rest.
+    let bare = picture.soft.as_ref().and_then(|soft| Some((soft, format!("{}{}", picture.svg.split_once(ground::FROM)?.0, picture.svg.split_once(ground::TO)?.1))));
+    let tree = tree(bare.as_ref().map_or(&picture.svg, |b| &b.1))?;
     let scale = scale.min(most / picture.area.w.max(picture.area.h).max(1.0));
     let side = |v: f64| ((v * scale).round() as u32).max(1);
     let (w, h) = (side(picture.area.w), side(picture.area.h));
     let strip = |k: u32| -> Result<Vec<u8>, String> {
         let mut map = tiny_skia::Pixmap::new(w, STRIP.min(h - k * STRIP)).ok_or("the picture is too big")?;
         resvg::render(&tree, tiny_skia::Transform::from_translate(0.0, -((k * STRIP) as f32)).pre_scale(scale as f32, scale as f32), &mut map.as_mut());
+        if let Some((soft, _)) = &bare {
+            return Ok(soft.behind(map.data(), k * STRIP, (w, h)));
+        }
         if picture.solid {
             return Ok(map.data().chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect());
         }
@@ -1008,7 +1150,11 @@ pub fn png(picture: &Picture, scale: f64, most: f64) -> Result<Vec<u8>, String> 
     head.set_color(if picture.solid { png::ColorType::Rgb } else { png::ColorType::Rgba });
     head.set_depth(png::BitDepth::Eight);
     // For very large ones time matters more than the last tenth of the size.
-    head.set_compression(if w as u64 * h as u64 > 20_000_000 { png::Compression::Fast } else { png::Compression::Balanced });
+    head.set_compression(if bare.is_none() && w as u64 * h as u64 > 20_000_000 { png::Compression::Fast } else { png::Compression::Balanced });
+    // The pattern of the ground packs best as it is. Photos do not.
+    if bare.is_some() && !picture.svg.contains("<image") {
+        head.set_filter(png::Filter::NoFilter);
+    }
     let mut body = head.write_header().map_err(|e| e.to_string())?;
     let mut to = body.stream_writer().map_err(|e| e.to_string())?;
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32).clamp(1, 12);

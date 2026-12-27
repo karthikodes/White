@@ -33,6 +33,8 @@ export interface Item extends Rect {
   kind: Kind;
   /** The box it lives in, or null for the page itself. */
   inside: string | null;
+  /** The box whose inside this one has, too. The inside is there only once. */
+  same: string | null;
   shape: Shape;
   text: string;
   color: string;
@@ -46,6 +48,10 @@ export interface Item extends Rect {
   state: State | null;
   /** The name of a small icon at its corner. */
   icon: string;
+  /** How often it is there, in a row. 0 where nobody says so. */
+  times: number;
+  /** Numbers about it, by name, as they are written: size, 4 GB. */
+  facts: Record<string, string> | null;
   done: boolean | null;
   /** Only suggested by an agent, and no part of the board until somebody keeps it. */
   maybe: boolean;
@@ -92,9 +98,9 @@ export const LINE = data.lineHeight;
 
 export function blank(id: string, kind: Kind): Item {
   return {
-    id, kind, inside: null, shape: "rounded", x: 0, y: 0, w: 144, h: 72, text: "",
+    id, kind, inside: null, same: null, shape: "rounded", x: 0, y: 0, w: 144, h: 72, text: "",
     color: "ink", style: kind === "box" || kind === "note" ? "outline" : "fill", size: "m", font: "plain", align: null,
-    meaning: null, state: null, icon: "", done: null, maybe: false, from: null, to: null, start: null, end: null, points: [], cols: [], goal: "", with: "", from_row: "", to_row: "", heads: "end", src: "", z: 0, by: "", edited_by: "",
+    meaning: null, state: null, icon: "", times: 0, facts: null, done: null, maybe: false, from: null, to: null, start: null, end: null, points: [], cols: [], goal: "", with: "", from_row: "", to_row: "", heads: "end", src: "", z: 0, by: "", edited_by: "",
   };
 }
 
@@ -222,6 +228,11 @@ export function title(i: Item): Rect {
   const r = { x: i.x + 4, y: i.y - high, w: Math.max(0, ...lines.map((t) => textWidth(t, size, "heading"))), h: Math.max(0, high - 6) };
   names.set(i, { key, r });
   return r;
+}
+/** The middle of the last line of the name of a section, and how far that line reaches from the left end of the frame. 0 without a name. */
+export function lastLine(i: Item): [y: number, reach: number] {
+  const size = fontSize(i.kind, i.size), lines = i.text.trim() ? wrap(i.text, Math.max(60, i.w - 8), size, "heading") : [], over = lines.length ? up(lines.length * size * LINE + 5, 12) : 0;
+  return [i.y - over + (lines.length - 0.5) * size * LINE, lines.length ? 4 + textWidth(lines[lines.length - 1]!, size, "heading") : 0];
 }
 /** The name of a box that stands open: inside its wall, at the top left. src/look.rs has the same. */
 export const wallName = (i: Item): Rect => ({ x: i.x + 26, y: i.y + 12, w: Math.min(textWidth(i.text.split("\n", 1)[0]!, fontSize("section", "m"), "heading"), i.w - 52), h: 30 });

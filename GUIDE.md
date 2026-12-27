@@ -151,6 +151,24 @@ the sign means that something in there is still open.
 - **Put things in:** drag them onto a box, or select them and choose "Put in a box" under More. "Take out of ..." brings them back.
 - **For your AI:** `inside Roastery:` and the lines indented under it. `look` shows the first level, and more when it asks.
 
+## The same inside for several boxes
+
+When two boxes are alike, let them share one inside. Choose a box and take "Another box with this inside" under More. A change counts for both, and the sign
+on the second one says whose inside it has. "Give it an inside of its own" parts them again.
+
+- **How often it is there:** the field "There ... times" under Meaning, for example for three servers that are all alike. A small ×3 stands on its corner.
+- **For your AI:** `Second database [same as Database]` and `Shop server [x3]`.
+
+## Numbers that add up
+
+Write numbers about a box into the field with the # under Meaning, such as `memory 4 GB, cost 1,200`. White adds up what is in a box or a section, counts
+what is there several times, and shows the sum next to the name. Give the section a number of its own, and that is the limit: `memory 27 of 24 GB, 3 over`.
+
+- **Units:** ms and s, or MB and GB, are turned into each other. What makes no sum, such as a version, a speed or a percentage, gets none.
+- **For your AI:** `Load balancer [memory 1 GB]`, and `Berlin [memory 24 GB]:` for a section with a limit. It never has to add up anything itself.
+
+A board with any of this needs White 0.5.0. An older one does not open it and leaves the file as it is.
+
 ## See a codebase
 
 ```
@@ -168,7 +186,7 @@ marked "loop" closes a circle. Web calls between a page and its server are found
 
 ## Standard forms
 
-A statement of work, a decision record, a C4 picture, a risk list: many things have a known good form. White knows thirty-one of them and finds the
+A statement of work, a decision record, a C4 picture, a risk list: many things have a known good form. White knows thirty-two of them and finds the
 right one in plain words. No AI and no network is needed for that.
 
 ```

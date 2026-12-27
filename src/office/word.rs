@@ -327,7 +327,7 @@ impl Doc<'_> {
 pub fn only(board: &Board, ids: &[String]) -> Board {
     let own = |id: &Option<String>| id.as_ref().is_some_and(|i| ids.contains(i));
     let items = board.items.iter().filter(|(id, i)| ids.contains(id) || i.kind == Kind::Arrow && own(&i.from) && own(&i.to)).map(|(k, v)| (k.clone(), v.clone())).collect();
-    Board { items, inner: board.inner.clone(), ..Default::default() }
+    Board { items, inner: board.inner.clone(), shares: board.shares.clone(), sums: board.sums.clone(), ..Default::default() }
 }
 fn run(text: &str, how: &str) -> String {
     if text.is_empty() {

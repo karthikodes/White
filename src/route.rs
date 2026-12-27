@@ -41,7 +41,8 @@ const DODGES: usize = 2;
 const SHARED: f64 = 120.0;
 /// So many pairs of sides may try a way round, and so many arrows on one board. Beyond that it is a tangle, and only takes time.
 const PAIRS: usize = 3;
-const ROUND: usize = 16;
+const ROUND: usize = 10;
+const APART: usize = 8;
 /// So far beside something a straight arrow passes it.
 const ASIDE: f64 = 8.0;
 const SLIP: f64 = 6.0;
@@ -117,6 +118,8 @@ enum Round<'a> {
     Never,
     Alone,
     Beside(&'a [(Point, Point)]),
+    /// The same, for one that lies on another: it may turn a little earlier or later.
+    Apart(&'a [(Point, Point)]),
 }
 
 pub fn crosses(p: Point, q: Point, r: &Rect) -> bool {
@@ -233,6 +236,12 @@ fn best(
         shapes.extend([r.x - LANE, r.x + LANE, r.right() - LANE, r.right() + LANE].map(|x| [(x, p1.1), (x, q1.1), (x, q1.1)]));
         shapes.extend([r.y - LANE, r.y + LANE, r.bottom() - LANE, r.bottom() + LANE].map(|y| [(p1.0, y), (q1.0, y), (q1.0, y)]));
     }
+    if matches!(around, Round::Apart(_)) {
+        for by in [LANE, 2.0 * LANE] {
+            shapes.extend([right + by, left - by, mx - by, mx + by].map(|x| [(x, p1.1), (x, q1.1), (x, q1.1)]));
+            shapes.extend([bottom + by, top - by, my - by, my + by].map(|y| [(p1.0, y), (q1.0, y), (q1.0, y)]));
+        }
+    }
     // The corners of a diamond are drawn in. Whoever turns to go round something first leaves all of it behind.
     let clear = |e: &End, at: Point, d: Point, stub: f64| {
         let r = &e.rect;
@@ -255,7 +264,7 @@ fn best(
         }
         (cost, points)
     };
-    let (taken, lanes) = match around { Round::Beside(t) => (t, 3), _ => (&[][..], 1) };
+    let (taken, lanes) = match around { Round::Beside(t) | Round::Apart(t) => (t, 3), _ => (&[][..], 1) };
     let mut found: Option<Path> = None;
     // The least bad way so far, and what it goes through.
     let mut least = (f64::INFINITY, vec![]);
@@ -274,7 +283,7 @@ fn best(
                 cost += if along(&points, &w.rect) > 24.0 { ALONG } else { 0.0 };
             }
             // Beside what is in the way others may run already, and on one of its two sides fewer are crossed.
-            if round > 0 {
+            if round > 0 || matches!(around, Round::Apart(_)) {
                 for t in taken {
                     if cost >= limit {
                         break;
@@ -292,7 +301,7 @@ fn best(
             }
         }
         // Something is in every way: right beside it, on either side, there is one that goes round.
-        let Some(r) = least.1.first().filter(|_| round < DODGES && !matches!(around, Round::Never)) else { break };
+        let Some(r) = least.1.first().filter(|_| round < DODGES && !matches!(around, Round::Never | Round::Apart(_))) else { break };
         let (p1, q1) = (clear(a, p, da, stubs[0]), clear(b, q, db, stubs[1]));
         let (mut xs, mut ys) = (vec![p1.0, q1.0, mx], vec![p1.1, q1.1, my]);
         for k in 0..lanes {
@@ -464,6 +473,22 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
                     }
                 }
             }
+            // The name of a section over the middle of a box: in or out beside it, at that end only.
+            for (s, middle) in straight(&a, &b).into_iter().filter(|s| s.0[0] % 2 == 1) {
+                for (k, e) in [&a, &b].into_iter().enumerate() {
+                    let c = middle(&e.rect);
+                    for v in blocks.iter().filter(|r| names.contains(r) && r.x < c + ASIDE && c - ASIDE < r.right()).flat_map(|r| [r.x - ASIDE, r.right() + ASIDE]) {
+                        let off = if k == 0 { [v - c, 0.0] } else { [0.0, v - c] };
+                        if (v - c).abs() > e.reach(s[k]) {
+                            continue;
+                        }
+                        if let Some(path) = at(s, off, &blocks, Round::Never, cost - 24.0).filter(|p| !p.through) {
+                            (cost, through, long) = (path.cost + 24.0, false, length(&path.points));
+                            (sides, aside) = (Some(s), Some(off));
+                        }
+                    }
+                }
+            }
             // Something is in the way from every side. The best few get a chance to go round it.
             if through {
                 let mut all: Vec<(f64, [usize; 2])> = a.sides().iter().flat_map(|sa| b.sides().iter().map(|sb| [*sa, *sb])).filter_map(|s| Some((way(s[0], s[1], Round::Never, f64::INFINITY)?.cost, s))).collect();
@@ -564,8 +589,8 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
 
     // Beside the middle only where no other arrow needs the room.
     for p in &mut plans {
-        if let Some(aside) = p.aside.filter(|_| p.count == [1.0, 1.0]) {
-            p.off = aside;
+        if let Some(aside) = p.aside.filter(|a| (0..2).all(|k| a[k] == 0.0 || p.count[k] == 1.0)) {
+            (0..2).filter(|k| aside[*k] != 0.0).for_each(|k| p.off[k] = aside[k]);
         }
     }
 
@@ -613,7 +638,6 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
     }
     backs.into_iter().for_each(|n| plans[n].back = true);
     // First all whose way is free, then those that have to go round something: they see where the others run.
-    let mut taken: Vec<(Point, Point)> = vec![];
     let mut later = vec![];
     let lead = |p: &Plan, around: Round| {
         let [sa, sb] = p.sides;
@@ -636,20 +660,37 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
         let bend = Bend { at_start: p.back, by: LANE * if p.back { most - lane } else { most + lane } };
         best(&p.a, sa, pa, &p.b, sb, pb, bend, &p.blocks, &p.walls, around, f64::INFINITY)
     };
-    let mut keep = |p: &Plan, points: Vec<Point>, taken: &mut Vec<(Point, Point)>| {
-        taken.extend(points.windows(2).map(|w| (w[0], w[1])));
-        out.insert(p.arrow.id.clone(), Route { label: label(&points), points, pauses: vec![] });
-    };
-    for p in &plans {
+    let pieces = |w: &[Point]| w.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>();
+    let mut ways: Vec<Option<Vec<Point>>> = vec![None; plans.len()];
+    for (n, p) in plans.iter().enumerate() {
         match lead(p, Round::Never) {
-            Some(path) if path.through && later.len() < ROUND => later.push(p),
-            Some(path) => keep(p, path.points, &mut taken),
-            None => {}
+            Some(path) if path.through && later.len() < ROUND => later.push(n),
+            path => ways[n] = path.map(|p| p.points),
         }
     }
-    for p in later {
-        if let Some(path) = lead(p, Round::Beside(&taken)) {
-            keep(p, path.points, &mut taken);
+    let mut taken: Vec<(Point, Point)> = ways.iter().flatten().flat_map(|w| pieces(w)).collect();
+    for n in later {
+        ways[n] = lead(&plans[n], Round::Beside(&taken)).map(|p| p.points);
+        taken.extend(ways[n].iter().flat_map(|w| pieces(w)));
+    }
+    // Two that have nothing to do with each other and lie on one line read like one arrow. The later one moves over.
+    let mut moved = 0;
+    for n in 0..plans.len() {
+        let Some(own) = ways[n].as_ref().map(|w| pieces(w)) else { continue };
+        let apart = |m: usize| !plans[n].ends.iter().any(|e| plans[m].ends.contains(e));
+        let lies = |w: &Vec<Point>| pieces(w).iter().any(|t| own.iter().any(|o| lies_on(*o, *t)));
+        if moved == APART || !(0..n).any(|m| apart(m) && ways[m].as_ref().is_some_and(lies)) {
+            continue;
+        }
+        moved += 1;
+        let others: Vec<(Point, Point)> = ways.iter().enumerate().filter(|(m, _)| *m != n).flat_map(|(_, w)| w).flat_map(|w| pieces(w)).collect();
+        if let Some(path) = lead(&plans[n], Round::Apart(&others)).filter(|p| !p.through) {
+            ways[n] = Some(path.points);
+        }
+    }
+    for (p, w) in plans.iter().zip(ways) {
+        if let Some(points) = w {
+            out.insert(p.arrow.id.clone(), Route { label: label(&points), points, pauses: vec![] });
         }
     }
     for r in out.values_mut() {

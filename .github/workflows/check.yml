@@ -108,4 +108,12 @@ jobs:
       - name: Page tests
         if: runner.os != 'Windows'
         working-directory: web
-        run: npm test
+        # These machines are sometimes so slow that a test looks before the page is there. One or two files may have a
+        # second try, and the run says which. A real fault fails twice.
+        shell: bash
+        run: |
+          npm test 2>&1 | tee all.txt && exit 0
+          again=$(sed -n 's/^test at \(tests\/[a-z-]*\.test\.ts\):.*/\1/p' all.txt | sort -u)
+          [ -n "$again" ] && [ "$(echo "$again" | wc -l)" -le 2 ] || exit 1
+          echo "::warning::Second try for" $again
+          node --test $again

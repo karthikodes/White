@@ -80,7 +80,7 @@ fn words(i: &Item, look: &str) -> Result<Vec<(String, crate::model::Rect)>, Stri
     let made = svg(i, paint(look));
     let body = made.as_ref().as_ref().map_err(Clone::clone)?;
     let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{0}\" height=\"{1}\" viewBox=\"0 0 {0} {1}\">{body}</svg>", i.w, i.h);
-    let tree = crate::draw::tree_of(&crate::draw::Picture { svg, area: crate::model::Rect::new(0.0, 0.0, i.w, i.h), solid: false })?;
+    let tree = crate::draw::tree(&svg)?;
     let (mut out, mut groups) = (vec![], vec![tree.root().clone()]);
     while let Some(g) = groups.pop() {
         for n in g.children() {

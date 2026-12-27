@@ -88,6 +88,15 @@ Keep the first picture simple and put the detail inside. Double click a box to g
 
 Ask your AI, or take one from **Insert** and type your numbers. Nine kinds you change by hand, too: pull a column, and its number follows. Nine more, such as funnels, flows and heat maps, are drawn by [Apache ECharts](https://echarts.apache.org), which is built in, and your AI can change every detail of them.
 
+## Numbers add up
+
+Give a box a number, such as *memory 4 GB* or *cost 1,200*, and say how often it is there. White adds up what is in it and tells you when it is more than you allowed. Boxes that are alike can share one inside: change it once, and it is changed in all of them.
+
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/sums-night.png">
+<img src="docs/sums-day.png" width="100%" alt="Four boxes in a row: a load balancer, three shop servers, a database and a second one with the same inside. Together they need 27 of 24 GB, 3 too much.">
+</picture>
+
 ## What the AI writes
 
 Most tools make an AI write long JSON. White has its own small language, [Chalk](LANGUAGE.md). These lines are part of the coffee board at the top:
@@ -116,7 +125,7 @@ The board answers in the same lines, so an AI reads a board as easily as it draw
 
 **With your AI**
 - **A whole project from one sentence:** tell your AI *map this project on the whiteboard*. White knows what such a map needs: what it does, how it works, where it stands, what is open. It also tells your AI which notes are the newest, so the numbers are too.
-- **Thirty more forms like that:** a statement of work, a decision record, a risk check. The board tells you what is still missing.
+- **Thirty-one more forms like that:** a statement of work, a decision record, a risk check. The board tells you what is still missing.
 - **Your code as a picture:** `white map ~/code/my-project` draws which files use which. No AI needed.
 
 **Take it with you**

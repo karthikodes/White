@@ -325,6 +325,9 @@ pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, ch
         view.board.items.insert(l.id.clone(), l.clone());
     }
     view.board.inner = board.counts(tree).into_iter().filter(|(id, _)| view.board.items.contains_key(id) && !view.open.contains(id)).collect();
+    view.board.sums = crate::facts::sums(board).into_iter().filter(|(id, _)| view.board.items.contains_key(id)).collect();
+    let name = |id: &str| board.get(id).map_or(String::new(), crate::office::name_of);
+    view.board.shares = view.board.items.values().filter(|i| i.same.is_some() && board.source(&i.id) != i.id).map(|i| (i.id.clone(), (board.source(&i.id).to_string(), name(board.source(&i.id))))).collect();
     view
 }
 

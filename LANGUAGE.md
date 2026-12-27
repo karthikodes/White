@@ -31,6 +31,7 @@ Still open:
    `API: takes orders from the shop` is a name with a short line under it. It goes by its name: `API -> Orders`. Words may hold Markdown: `**bold**`,
    `~~strike~~`, `==highlight==`, `` `code` ``, `[link](https://...)`, and in notes lists with `- `, `1. ` and `[ ] ` (new lines as `\n` in quotes).
 3. **Arrows:** `A -> B`, `A -> B: label`, `A -> B -> C`, `A <-> B` (both ways), `A -- B` (plain line), `A ..> B` (dashed).
+   `A -> B, C` is two arrows if B and C are things of their own in the same text. Otherwise "B, C" is a name.
    `-->` means the same as `->`, and `A <- B` is `B -> A`. The way back, `B -> A`, is a second arrow. Details of an arrow stand
    after its colon: `A -> B: label [red]`, or `A -> B: [red]`. Something new between two that are joined goes between them, and what
    comes after moves along.
@@ -116,6 +117,11 @@ Still open:
    also be in the boxes around: in Checkout, `Pay -> Bank` leads out to the Bank on the page. For anything else say the way there:
    `Checkout / Pay`. `Pay [in Checkout]` puts something into a box, `Checkout / Pay [on the page]` takes it out. `look` shows a closed
    box as `Checkout [12 inside, 3 open]`. Those details change nothing when they come back.
+
+   **The same inside for several boxes:** `Step two [same as Step]`. The inside is there once, in Step, and what goes into Step two goes there. A change counts for
+   both, and the answer says so. If Step is removed, its inside stays in Step two. `Step two [own inside]` ends it, and Step two is empty then. A box cannot have the
+   inside of a box it is in, and one with things of its own inside keeps those. `look` says `Step two [same as Step, 4 inside]` and writes the inside once.
+   In one text it may stand before Step does, and `Step:` with lines below it is then a box as well, and no section.
 5. **Meanings** are the first sign on the line: `!` pain, `?` question, `=` decision, `*` idea, `[ ]` task, `[x]` task that is done.
    These become notes. `- text` is a plain note. A sign is followed by a space, so `Paid?` is just a name.
 6. **Details go in brackets at the end,** in any order: `Orders [db]`, `Paid? [diamond, green]`, `Card provider [red, fill]`.
@@ -124,6 +130,11 @@ Still open:
    - meaning: `step` `system` `pain` `question` `decision` `idea` `task`
    - state: `done` `open`, and how far a thing is: `works` (there today), `partly`, `later` (not yet), `pick` (the one you suggest, also `suggested`). `hurts`
      for what does not go well. The board explains by itself what these mean, as long as something has them
+   - how often it is there, in a row: `Attention [x6]` for six layers that are all alike, also `6 times`. A small ×6 stands on its corner. `x1` takes it away
+   - numbers about it: `Cache [size 4 GB]`, `Parse [time 3 ms, cost 1,200]`. A name of one or two words, a number, a unit if it has one, six at most. They stand under its name.
+     White adds up what is in a section or a box, with `x6`, and shows it next to the name: never write sums yourself. `Backend [size 12 GB]` with 12.4 GB in it says
+     `size 12.4 of 12 GB, 0.4 over`. ms and s, or MB and GB, are turned into each other. Other units cannot be added, and White says so. What makes no sum, such as a version, a
+     speed or %, gets none. `look` says `size 12.4 GB inside`, which changes nothing when it comes back. `[size none]` takes one away
    - an icon before the name: `[icon cart]`. There are:
      `alert` `archive` `award` `bell` `bike` `book` `bot` `brain` `branch` `briefcase` `bug` `building` `bulb` `calendar` `camera` `card`
      `cart` `chart` `chat` `check` `clock` `cloud` `code` `coffee` `cpu` `database` `download` `eye` `file` `flag` `flame` `flow` `folder`
@@ -131,7 +142,8 @@ Still open:
      `music` `package` `phone` `pin` `plant` `plug` `puzzle` `rocket` `school` `search` `send` `server` `settings` `sheet` `shield` `slides`
      `smartphone` `sparkles` `split` `star` `store` `target` `terminal` `trash` `truck` `upload` `user` `users` `video` `wifi` `wrench` `x`
      `zap`
-     Many other words lead to one of these, such as `icon payment` to the card.
+     Many other words lead to one of these, such as `icon payment` to the card. An icon that is not there is left out and said,
+     and the rest of the line is drawn.
    - `maybe`, as in `* Gift card [maybe]`: only an idea. It is drawn pale, with a tick and a cross on it, and is no part of the board until the person keeps it. New things in
      a suggested section or box, and arrows at a suggestion, are part of it. `[keep]` keeps it when the person says so in words. What is
      there already never becomes a suggestion. The agent hears what was kept and what was dropped.

@@ -212,6 +212,13 @@ pub fn over(item: &Item) -> f64 {
     let size = font_size(item.kind, item.size);
     up(wrap(&item.text, (item.w - 8.0).max(60.0), size, Role::Heading).len() as f64 * size * look().line_height + 5.0, 12.0)
 }
+/// The middle of the last line of the name of a section, and how far that line reaches from the left end of the frame. 0 without a name.
+pub fn last_line(item: &Item) -> (f64, f64) {
+    let size = font_size(item.kind, item.size);
+    let lines = if item.text.trim().is_empty() { vec![] } else { wrap(&item.text, (item.w - 8.0).max(60.0), size, Role::Heading) };
+    let high = size * look().line_height;
+    (item.y - over(item) + (lines.len() as f64 - 0.5) * high, lines.last().map_or(0.0, |l| 4.0 + text_width(l, size, Role::Heading)))
+}
 /// How high the name of a section or a table is, over its frame or over its first row. Beside each other the two are on one line.
 pub fn named(item: &Item) -> f64 {
     match item.kind {

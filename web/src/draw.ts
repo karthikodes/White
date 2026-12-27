@@ -1,8 +1,6 @@
 // Draws the board on the canvas. The SVG export in src/draw.rs draws the same shapes.
-import {
-  ICON, ICONS, LINE, LOOK, between, iconOf, isIcon, fontSize, insets, isOpen, labelOf, lid, nameOf, penWidth, textWidth, title,
-  type Face, type Item, type Kind, type Point, type Rect, type Role, type Shape,
-} from "./look.ts";
+import { shown, waysToSay } from "./facts.ts";
+import { ICON, ICONS, LINE, LOOK, between, iconOf, isIcon, fontSize, insets, isOpen, labelOf, lastLine, lid, nameOf, penWidth, textWidth, title, type Face, type Item, type Kind, type Point, type Rect, type Role, type Shape, outer } from "./look.ts";
 import { CODE, height, rows, type Row, type Run } from "./rich.ts";
 import { BAR, PAD, at as cell, grid, isBars, number, read, rowRect, tint } from "./table.ts";
 import { badgeOf, bodyOf, chipInks, faceOf, full, inLine, inWords, paint, tickInks, wash, type Badge, type Body, type Shadow } from "./paint.ts";
@@ -11,11 +9,11 @@ import { chart, wearsColor } from "./draw-chart.ts";
 import { legends } from "./legend.ts";
 import { ARRIVE, GLOW, TICK, arrivals, ease, glows, hasArrived, landing, shownRect, sliding, ticks } from "./motion.ts";
 import { isPdf, sharp } from "./sharp.ts";
-import { insideOf, levelItems, roomOf, viewAround, wallOf, way, type Inside } from "./levels.ts";
+import { insideOf, levelItems, roomOf, trail, viewAround, wallOf, type Inside } from "./levels.ts";
 import { routes, type Route } from "./route.ts";
 import { NO, YES, ideas } from "./maybe.ts";
 import { nameRows } from "./plot.ts";
-import { allRoutes, app, around, has, here, inner, inOrder, items, opened, ordered, right, routesWith, selection, tell, touches, view } from "./state.ts";
+import { all, allRoutes, allSums, app, around, has, here, inner, inOrder, items, opened, ordered, right, routesWith, selection, sourceOf, tell, touches, view } from "./state.ts";
 
 export const canvas = document.querySelector<HTMLCanvasElement>("#board")!;
 /** Where everything is drawn: the board, or for a moment a small picture of it. */
@@ -39,6 +37,8 @@ export const overlay = {
   offer: "",
   /** Which of the dots next to the chosen item the pointer is on, or -1. */
   dot: -1,
+  /** The box or the section with numbers in it that the pointer is on. */
+  over: "",
   /** No marks around what is selected, to see the board itself. */
   quiet: false,
   /** What is dragged is over a box and would go into it. */
@@ -168,7 +168,7 @@ function pen(kind: Kind, shape: Shape, w: number, h: number, id: string): { edge
 
 const broken = new WeakMap<Item, { key: string; rows: Row[]; high: number }>();
 function rowsOf(i: Item, room: number): { rows: Row[]; high: number } {
-  const key = `${room}|${i.size}|${i.kind}|${i.font}|${i.text}`;
+  const key = `${room}|${i.size}|${i.kind}|${i.font}|${shown(i)}`;
   const old = broken.get(i);
   if (old?.key === key) return old;
   const made = rows(i, room), all = { key, rows: made, high: height(made) };
@@ -610,7 +610,9 @@ function section(i: Item, r: Rect): void {
   }
   if (app.editing === i.id || !i.text.trim()) return;
   const name = i.color === "ink" ? paint.text : inWords(i.color), top = r.y - (i.y - title(i).y);
-  if (grown(i, i.text, r.x + 4, r.y - Math.max(14.7, (READ / view.zoom) * 0.32), r.w - 8, r.h, name)) return;
+  // A sum may stand at the end of that line.
+  const sum = totalAt(i, r), room = sum && sum.y < r.y - 12 && view.zoom >= 0.2 ? sum.x - r.x - 16 : r.w - 8;
+  if (grown(i, i.text, r.x + 4, r.y - Math.max(14.7, (READ / view.zoom) * 0.32), room, r.h, name)) return;
   for (const row of rowsOf(i, Math.max(60, r.w - 8)).rows) writeRow(i, row, r.x + 4, top + row.y, Math.max(76, r.w), false, { first: name, second: name, plate: true });
 }
 
@@ -622,7 +624,88 @@ function thing(i: Item, r: Rect): void {
   else if (n) closed(i, r, n);
   else front(i, r);
   c.globalAlpha = alpha;
+  often(i, r);
+  if (opened.has(i.id) || i.kind === "section") total(i, r);
   badges(i, r);
+}
+/** More than fits is said in words. The edge only helps to see it. */
+const isOver = (i: Item) => !!allSums().get(i.id)?.some((s) => s.over);
+/** How wide words are in a sign. */
+const wideInSign = (words: string) => { const [f, k] = faceOf("plain", "name", false); return [...words].reduce((n, l) => n + f.wide(l), 0) * 12.5 * k; };
+interface Sign extends Rect { words: string }
+/**
+ * What the numbers in a section or an open box come to: on the line of its name, at the right end of the frame. If both do not fit there, on
+ * the frame below the name. As in src/draw.rs. `whole`: all of it, for whoever points there.
+ */
+function totalAt(i: Item, r: Rect, whole = false): Sign | null {
+  const sum = allSums().get(i.id);
+  if (!sum) return null;
+  const all = waysToSay(sum), ways = (whole ? all.slice(0, 1) : all.slice(sum.length > 2 ? 1 : 0)).map((words) => ({ words, w: wideInSign(words) + 20 }));
+  const open = opened.has(i.id), sign = open ? 0 : signs(i).length, right = r.x + r.w, at = (x: number, y: number, s: { words: string; w: number }): Sign => ({ ...s, x, y, h: 22 });
+  const taken = 14 + (i.times > 1 ? 15 + 7.8 * `\u00d7${i.times}`.length + 6 : 0) + (sign && 8 + 27.5 * sign);
+  const [line, name, end] = open ? [r.y + 27, 26 + textWidth(i.text.split("\n", 1)[0]!, fontSize("section", "m"), "heading"), right - 26] : [...lastLine({ ...i, x: r.x, y: r.y, w: r.w }), right - (sign ? taken : 14)] as const;
+  if (name > 0) {
+    const w = ways.find((w) => end - w.w >= r.x + name + 14);
+    if (w) return at(end - w.w, line - 11, w);
+  }
+  const w = ways.find((w) => w.w <= r.w - taken - 14) ?? ways[ways.length - 1]!;
+  return open || !name ? at(Math.max(right - taken - w.w, r.x + 14), r.y - 11, w) : at(r.x + 14, r.y - 9, w);
+}
+export const totalOf = (i: Item) => (opened.has(i.id) || i.kind === "section" ? totalAt(i, i) : null);
+/** Room for the name of an open box, if a sum stands at the end of its line. */
+const sumRoom = (i: Item, r: Rect) => { const t = totalAt(i, r); return t && t.y > r.y && view.zoom >= 0.2 ? t.x - r.x - 38 : null; };
+function total(i: Item, r: Rect, whole = false): void {
+  const t = view.zoom < 0.2 ? null : totalAt(i, r, whole);
+  if (!t) return;
+  const [f, k] = faceOf("plain", "name", false);
+  c.beginPath();
+  c.roundRect(t.x, t.y, t.w, 22, 11);
+  c.fillStyle = paint.dark ? "#262B3D" : "#FFFFFF";
+  c.fill();
+  c.strokeStyle = isOver(i) ? paint.hurts.edge : paint.drawn ? paint.text : paint.line;
+  c.lineWidth = paint.drawn ? 1.6 : 1.1;
+  c.stroke();
+  c.font = f.css(12.5 * k);
+  c.textAlign = "left";
+  c.fillStyle = paint.text;
+  c.fillText(t.words, t.x + 10, t.y + 15.4);
+}
+/** All that the signs of a thing leave out for want of room, over everything else: where one points, and for what one has chosen. */
+function tellAll(id: string): void {
+  const i = items.get(id), sum = i && allSums().get(id);
+  if (!i || !sum && !i.same) return;
+  const n = inner.get(id);
+  if (n && !opened.has(id)) {
+    if (doorSays(i, i, n.all, true)[0] !== doorSays(i, i, n.all)[0]) door(i, i, n, true);
+  } else if (sum && totalAt(i, i)!.words !== waysToSay(sum)[0]) total(i, i, true);
+}
+/** Where it says how often something is there: on the corner at the right, across from the badges. */
+function timesAt(i: Item, r: Rect, w: number): Point {
+  const right = r.x + r.w;
+  if (opened.has(i.id)) return [right - 14 - w / 2, r.y];
+  if (i.kind === "box" && i.shape === "ellipse") return [right - r.w * 0.13, r.y + r.h * 0.13];
+  if (i.kind === "box" && i.shape === "diamond") return [right - r.w * 0.22, r.y + r.h * 0.22];
+  if (i.kind === "box" && i.shape === "cylinder") return [right - 6, r.y + lid(r)];
+  // Its badges stand there.
+  if (i.kind === "section") return [right - 14 - w / 2 - (signs(i).length && 8 + 27.5 * signs(i).length), r.y];
+  if (i.kind === "text") return [right + 6 + w / 2, r.y + fontSize(i.kind, i.size) * 0.62];
+  return [right - 6 - w * 0.3, r.y];
+}
+function often(i: Item, r: Rect): void {
+  if (i.times < 2 || view.zoom < 0.2) return;
+  const words = `\u00d7${i.times}`, w = 15 + 7.8 * words.length, [x, y] = timesAt(i, r, w), [f, k] = faceOf("plain", "name", false);
+  c.beginPath();
+  c.roundRect(x - w / 2, y - 11, w, 22, 11);
+  c.fillStyle = paint.dark ? "#262B3D" : "#FFFFFF";
+  c.fill();
+  c.strokeStyle = paint.drawn ? paint.text : paint.line;
+  c.lineWidth = paint.drawn ? 1.6 : 1.1;
+  c.stroke();
+  c.font = f.css(13 * k);
+  c.textAlign = "center";
+  c.fillStyle = paint.text;
+  c.fillText(words, x, y + 4.6);
+  c.textAlign = "left";
 }
 /** `only` the words, because the body is there. */
 function front(i: Item, r: Rect, only = false): void {
@@ -640,8 +723,8 @@ function front(i: Item, r: Rect, only = false): void {
 // Boxes with something in them
 
 /** A name on one line, as large as it is on the board or as one can still read it, if there is room for that. */
-function nameIn(i: Item, x: number, y: number, room: number, size: number, color: string): void {
-  const [f, k] = faceOf(i.font, "name", false), words = nameOf(i).replace(/\*\*|==|~~|`|:[\w-]+:/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+function nameIn(i: Item, x: number, y: number, room: number, size: number, color: string, share: number): void {
+  const [f, k] = faceOf(i.font, "name", false), words = plainName(i);
   c.font = f.css(size * k);
   const w = c.measureText(words).width, high = Math.min(Math.max(size, 11.5 / view.zoom), size * Math.max(1, room / Math.max(1, w)), size * 3.2);
   if (high * view.zoom < 4) return;
@@ -651,6 +734,7 @@ function nameIn(i: Item, x: number, y: number, room: number, size: number, color
   c.fillStyle = color;
   let t = words;
   while (t.length > 1 && c.measureText(t).width > room) t = `${t.slice(0, -2)}\u2026`;
+  c.globalAlpha *= whole({ x, y: y - high / 2, w: Math.min(w * (high / size), room), h: high }, share);
   c.fillText(t, x, y);
   c.textBaseline = "alphabetic";
 }
@@ -671,12 +755,20 @@ function wall(i: Item, r: Rect): void {
   c.setLineDash([]);
   if (app.editing === i.id) return;
   const ink = i.color === "ink" ? paint.text : inWords(i.color), name = { ...i, kind: "section", size: "m", text: nameOf(i) } as Item;
-  if (!grown(i, name.text, r.x + 26, r.y + 34.7, r.w - 36, r.h, ink)) for (const row of rowsOf(name, 1e6).rows.slice(0, 1)) writeRow(name, row, r.x + 26, r.y + 13, r.w - 52, false, { first: ink, second: ink, plate: true });
+  if (!grown(i, name.text, r.x + 26, r.y + 34.7, sumRoom(i, r) ?? r.w - 36, r.h, ink)) for (const row of rowsOf(name, 1e6).rows.slice(0, 1)) writeRow(name, row, r.x + 26, r.y + 13, r.w - 52, false, { first: ink, second: ink, plate: true });
 }
 /** How much of the window something covers. */
 const covers = (r: Rect) => Math.max((r.w * view.zoom) / innerWidth, (r.h * view.zoom) / innerHeight);
 /** What lies around a box steps back the more of the window that box takes. The same before and after one is in. */
 const back = (share: number) => 1 - 0.6 * between(0.62, 1.1, share);
+
+/** Half a word or the end of an arrow at the edge looks like a mistake. The more of the window the box takes, the more only
+ * what fits whole is left of what lies around it. It comes and goes softly. The same before and after one is in. */
+function whole(r: Rect, share: number): number {
+  const z = view.zoom, room = Math.min(r.x - view.x, r.y - view.y, view.x + innerWidth / z - r.x - r.w, view.y + innerHeight / z - r.y - r.h) * z;
+  return 1 - between(0.66, 0.8, share) * (1 - between(0, 36, room));
+}
+const allOf = (i: Item, w?: Route): Rect => (w ? around(w.points.map(([x, y]) => ({ x: x - 7, y: y - 7, w: 14, h: 14 })))! : outer(i));
 
 /** How large a tick or a cross is on the screen, whatever the zoom. */
 const ROUND = 11;
@@ -725,16 +817,36 @@ function offer(i: Item): void {
     c.restore();
   }
 }
-/** The small sign on the lower edge of a closed box: how many parts are in it. Pressed, it goes in. */
-export function doorOf(i: Item, r: Rect = i): Rect | null {
+/** A name without the marks of Markdown. */
+const plainName = (i: Item) => nameOf(i).replace(/\*\*|==|~~|`|:[\w-]+:/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+/** What the sign of a closed box says: how many parts are inside or whose inside it has, and what the numbers in there come to. As in src/draw.rs. */
+function doorSays(i: Item, r: Rect, all_: number, whole = false): [words: string, w: number] {
+  const real = sourceOf(i.id), ways = waysToSay(allSums().get(i.id) ?? []), shares = real !== i.id;
+  if (!shares && !ways.length) return [String(all_), 27 + 7.5 * String(all_).length];
+  const wide = (t: string) => wideInSign(t) + 29, room = whole ? Infinity : Math.max(r.w + 16, 120);
+  let head = shares ? `same as ${plainName(all.get(real)!) || "another box"}` : String(all_);
+  const said = ways.map((w) => `${head} \u00b7 ${w}`).find((w) => wide(w) <= room);
+  if (said) return [said, wide(said)];
+  // That it is too much is said in words, also where there is little room.
+  if (shares && isOver(i)) {
+    const short = ways.map((w) => `as ${plainName(all.get(real)!)} \u00b7 ${w}`).find((w) => wide(w) <= room);
+    if (short) return [short, wide(short)];
+  }
+  while (shares && wide(head) > room && [...head].length > 12) head = `${[...head].slice(0, -2).join("").trimEnd()}\u2026`;
+  return [head, wide(head)];
+}
+/** The small sign on the lower edge of a closed box. Pressed, it goes in. */
+export function doorOf(i: Item, r: Rect = i, whole = false): Rect | null {
   const n = inner.get(i.id);
   if (!n || opened.has(i.id) || view.zoom < 0.3) return null;
   // Coming near, the box grows and its sign does not.
-  const k = Math.min(1, 1.5 / view.zoom), w = (27 + 7.5 * String(n.all).length) * k, middle = i.shape === "ellipse" || i.shape === "diamond" || r.w < w + 40;
+  const k = Math.min(1, 1.5 / view.zoom), w = doorSays(i, r, n.all, whole)[1] * k, middle = i.shape === "ellipse" || i.shape === "diamond" || r.w < w + 40;
   return { x: middle ? r.x + (r.w - w) / 2 : r.x + r.w - w - 14, y: r.y + r.h - 8 * k, w, h: 22 * k };
 }
-function door(i: Item, r: Rect, n: { all: number; open: number }): void {
-  const d = doorOf(i, r);
+/** The signs of all closed boxes that one sees, with their words. For the tests. */
+export const doors = () => [...items.values()].flatMap((i) => { const d = inner.has(i.id) && doorOf(i), t = i.kind === "section" || opened.has(i.id) ? totalAt(i, i) : null; return [...(d ? [{ words: doorSays(i, i, inner.get(i.id)!.all)[0], ...d }] : []), ...(t ? [t] : [])]; });
+function door(i: Item, r: Rect, n: { all: number; open: number }, whole = false): void {
+  const d = doorOf(i, r, whole);
   if (!d) return;
   const b = badgeOf({ ...i, meaning: null, state: null, done: null }), [f, k] = faceOf("plain", "name", false), size = d.h / 22, w = d.w / size;
   c.save();
@@ -744,13 +856,13 @@ function door(i: Item, r: Rect, n: { all: number; open: number }): void {
   c.roundRect(0, 0, w, 22, 11);
   c.fillStyle = paint.dark ? "#262B3D" : "#FFFFFF";
   c.fill();
-  c.strokeStyle = b.ring || paint.line;
+  c.strokeStyle = isOver(i) ? paint.hurts.edge : b.ring || paint.line;
   c.lineWidth = paint.drawn ? 1.6 : 1.1;
   c.stroke();
   c.font = f.css(12.5 * k);
   c.textAlign = "left";
   c.fillStyle = paint.text;
-  c.fillText(String(n.all), 9, 15.4);
+  c.fillText(doorSays(i, r, n.all, whole)[0], 9, 15.4);
   icon("M9.5 6l6 6-6 6", w - 11.5, 11, 12, paint.text);
   if (n.open) {
     // Something in there still waits for an answer.
@@ -814,7 +926,7 @@ function closed(i: Item, r: Rect, n: { all: number; open: number }, within = fal
   if (near > 0) {
     c.globalAlpha = alpha * Math.max(0, 2 * near - 1);
     const text = cut > 0.5 || i.kind === "text" || i.kind === "image" ? paint.text : bodyOf(i).text;
-    nameIn(i, r.x + r.w * 0.05, r.y + Math.max(r.h * 0.15, Math.min(14, r.h * 0.24)), r.w * 0.9, Math.min(r.h * 0.15, 16, 30 / z), text);
+    nameIn(i, r.x + r.w * 0.05, r.y + Math.max(r.h * 0.15, Math.min(14, r.h * 0.24)), r.w * 0.9, Math.min(r.h * 0.15, 16, 30 / z), text, share);
     if (!within && r.h * z > 9 && depth < 6) {
       c.save();
       outline(i.kind === "text" ? "section" : i.kind, i.shape, r, 1);
@@ -843,13 +955,15 @@ const place = () => {
   c.setTransform(k, 0, 0, k, -view.x * k, -view.y * k);
 };
 /** Another level than the one somebody is on, with the view set for it. */
-function level(l: Inside, alpha: number, but = ""): void {
+function level(l: Inside, alpha: number, but = "", share = 0): void {
   l.order ??= ordered(l.items.values());
   l.ways ??= routes(l.items);
   const z = view.zoom, seen = { x: view.x - 40, y: view.y - 40, w: innerWidth / z + 80, h: innerHeight / z + 80 };
   for (const i of l.order) {
     if (i.id === but) continue;
-    c.globalAlpha = alpha;
+    const much = share ? alpha * whole(allOf(i, l.ways.get(i.id)), share) : alpha;
+    if (much < 0.01) continue;
+    c.globalAlpha = much;
     if (i.kind === "arrow") {
       const w = l.ways.get(i.id);
       if (w && z > 0.04 && touches(around(w.points.map(([x, y]) => ({ x: x - 100, y: y - 40, w: 200, h: 80 })))!, seen)) arrow(i, w);
@@ -857,7 +971,7 @@ function level(l: Inside, alpha: number, but = ""): void {
     // From far away: a small lit window. Coral hurts, the accent is open, the rest is quiet.
     else if (z < 0.13 && i.kind !== "section" && i.kind !== "text") {
       c.fillStyle = i.meaning === "pain" && !i.done ? paint.coral : isOpen(i) ? paint.accent.top.slice(0, 7) : paint.text;
-      c.globalAlpha = alpha * (i.done ? 0.15 : i.meaning ? 0.9 : 0.3);
+      c.globalAlpha = much * (i.done ? 0.15 : i.meaning ? 0.9 : 0.3);
       c.fillRect(i.x, i.y, i.w, i.h);
     } else thing(i, i);
   }
@@ -865,7 +979,7 @@ function level(l: Inside, alpha: number, but = ""): void {
 }
 /** What lies around the box one is in, two levels of it, each stepping back. Leaves the room of the box free for what is in it. */
 function outside(): void {
-  const boxes = way().slice(-2), own = { ...view }, views: (typeof view)[] = [];
+  const boxes = trail().slice(-2), own = { ...view }, views: (typeof view)[] = [];
   [...boxes].reverse().reduce((v, b) => { const o = viewAround(b, v); views.unshift(o); return o; }, own);
   boxes.forEach((b, k) => {
     Object.assign(view, views[k]);
@@ -875,7 +989,7 @@ function outside(): void {
     c.globalAlpha = dim * wallOf(b, covers(b));
     dots(l.order ?? []);
     if (k === boxes.length - 1) as(b, b, () => (c.globalAlpha = 1 - wallOf(b, covers(b)), dots([])));
-    level(l, dim, b.id);
+    level(l, dim, b.id, covers(b));
     c.globalAlpha = 1;
     closed(b, b, { all: 0, open: 0 }, true);
   });
@@ -1250,7 +1364,7 @@ export function render(now: number): void {
     const start = arrivals.get(i.id);
     if (start !== undefined && start > now) return;
     const part = start === undefined ? 1 : ease(Math.min(1, (now - start) / ARRIVE));
-    c.globalAlpha = (app.onlyOpen && !isOpen(i) && !inner.get(i.id)?.open ? 0.16 : 1) * (i === ahead ? 1 : dim) * (overlay.sinks && selection.has(i.id) ? 0.3 : 1) * (i.maybe ? 0.62 : 1) * (overlay.walk && !overlay.walk.has(i.id) ? 0.13 : 1);
+    c.globalAlpha = (app.onlyOpen && !isOpen(i) && !inner.get(i.id)?.open ? 0.16 : 1) * (i === ahead ? 1 : ahead ? dim * whole(allOf(i, ways.get(i.id)), covers(ahead)) : 1) * (overlay.sinks && selection.has(i.id) ? 0.3 : 1) * (i.maybe ? 0.62 : 1) * (overlay.walk && !overlay.walk.has(i.id) ? 0.13 : 1);
     if (i.kind === "arrow") {
       const r = ways.get(i.id);
       const box = r && around(r.points.map(([x, y]) => ({ x: x - 100, y: y - 40, w: 200, h: 80 })));
@@ -1300,6 +1414,7 @@ export function render(now: number): void {
   }
   c.globalAlpha = 1;
   if (!overlay.quiet && !overlay.sinks) chosen(now, ways);
+  if (!sliding()) for (const id of new Set([...(overlay.over ? [overlay.over] : []), ...(selection.size === 1 ? selection : [])])) tellAll(id);
   // Above everything, at full strength.
   if (!app.editing) for (const i of ideas()) if (hasArrived(i.id, now)) offer(i);
   const target = overlay.target && items.get(overlay.target);

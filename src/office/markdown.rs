@@ -204,10 +204,14 @@ pub fn mermaid(board: &Board, from: Option<&str>) -> String {
             (Kind::Box, _) => ("(", ")"),
             _ => ("[", "]"),
         };
-        let text = if i.kind == Kind::Table { crate::table::read(&i.text).0 } else { i.text.clone() };
+        let text = if i.kind == Kind::Table { crate::table::read(&i.text).0 } else { outline::words_of(&Item { text: crate::facts::shown(i).into(), ..(*i).clone() }) };
+        let text = match board.source(&i.id) {
+            real if real != i.id => format!("{text}\n(same as {})", board.get(real).map_or(String::new(), outline::name_of)),
+            _ => text,
+        };
         format!("{}{a}\"{}\"{b}", short[i.id.as_str()], if text.trim().is_empty() { outline::called(i) } else { words(&text) })
     };
-    let name = |i: &Item| format!("{} [\"{}\"]", short[i.id.as_str()], words(crate::chalk::called(i)));
+    let name = |i: &Item| format!("{} [\"{}\"]", short[i.id.as_str()], words(&outline::called(i)));
     // One after the other, not one within the other: boxes can lie very deep.
     let mut next: Vec<(Option<&Item>, usize)> = kids.get(&None).into_iter().flatten().rev().map(|i| (Some(*i), 1)).collect();
     while let Some((i, depth)) = next.pop() {

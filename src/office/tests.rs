@@ -489,3 +489,12 @@ fn charts_fill_their_slides_and_no_name_is_said_twice() {
     let s = slides(&page("Mix", vec![(0.0, 0.0, one("Sales")), (500.0, 0.0, b)]));
     assert!(placed(&s[0])[0].1[2] < 700);
 }
+
+#[test]
+fn a_document_says_how_often_something_is_there() {
+    let mut p = all_kinds("times");
+    p.board.items.get_mut("b").unwrap().set("times", &serde_json::json!(6)).unwrap();
+    assert!(markdown::mermaid(&p.board, None).contains("[(\"Orders \u{d7}6\")]"));
+    let text = String::from_utf8(make("md", &[p], "T").unwrap()).unwrap();
+    assert!(text.contains("Orders \u{d7}6"), "{text}");
+}

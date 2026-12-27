@@ -692,7 +692,7 @@ async fn export(State(house): State<Arc<House>>, Page(hub): Page, axum::Json(mut
     if let Some(words) = ask["in"].as_str() {
         let board = hub.state().board.clone();
         match crate::change::find_on(&board, words) {
-            Ok(id) if board.items.values().any(|i| i.inside.as_deref() == Some(&id)) => ask["inside"] = json!(id),
+            Ok(id) if board.items.values().any(|i| i.inside.as_deref() == Some(board.source(&id))) => ask["inside"] = json!(board.source(&id)),
             // A section lies on the page itself, so it is its things that are taken.
             Ok(id) if board.items[&id].kind == crate::model::Kind::Section => {
                 let home = board.items[&id].inside.clone();

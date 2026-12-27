@@ -311,7 +311,7 @@ export function restyle(ids: Iterable<string>, to: Partial<Item>): void {
     const i = items.get(id);
     if (!i) continue;
     const next = { ...i, ...to };
-    const size = "size" in to || "shape" in to || "kind" in to || "font" in to ? fitted(next, isNatural(i)) : {};
+    const size = "size" in to || "shape" in to || "kind" in to || "font" in to || "facts" in to ? fitted(next, isNatural(i)) : {};
     ops.push({ set: id, to: { ...to, ...size } });
   }
   commit(ops);

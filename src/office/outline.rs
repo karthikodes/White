@@ -115,9 +115,22 @@ pub fn plain(l: &Line) -> String {
     l.runs.iter().map(|r| r.0.as_str()).collect::<String>().trim().to_string()
 }
 /// What a thing is called in a sentence.
+/// Only its name, without the marks of Markdown.
+pub fn name_of(i: &Item) -> String {
+    plain(&line(crate::chalk::called(i).split('\n').next().unwrap_or("")))
+}
 pub fn called(i: &Item) -> String {
-    let name = plain(&line(crate::chalk::called(i).split('\n').next().unwrap_or("")));
-    if !name.is_empty() { name } else if i.kind == Kind::Image { "a picture".into() } else { "something without words".into() }
+    let name = name_of(i);
+    let name = if !name.is_empty() { name } else if i.kind == Kind::Image { "a picture".into() } else { "something without words".into() };
+    if i.times > 1 { format!("{name} \u{d7}{}", i.times) } else { name }
+}
+/// The words of something, with how often it is there behind its first line.
+pub fn words_of(i: &Item) -> String {
+    if i.times < 2 || i.text.trim().is_empty() {
+        return i.text.clone();
+    }
+    let (first, rest) = i.text.split_once('\n').map_or((i.text.as_str(), None), |(a, b)| (a, Some(b)));
+    format!("{first} \u{d7}{}{}", i.times, rest.map_or(String::new(), |r| format!("\n{r}")))
 }
 
 /// Row by row, each from left to right. What stands about as high as the first of a row belongs to it.
@@ -280,7 +293,7 @@ impl Reader<'_> {
             let block = match i.kind {
                 Kind::Table => table(i),
                 Kind::Image => Block::Picture((*i).clone()),
-                Kind::Text => Block::Words(lines(i), i.size),
+                Kind::Text => Block::Words(lines(&Item { text: words_of(i), ..(*i).clone() }), i.size),
                 _ => {
                     if !i.text.trim().is_empty() {
                         points.push(point(i));
@@ -295,6 +308,13 @@ impl Reader<'_> {
         into.blocks.extend(out);
         // Then one part for each box that can be opened, in the order of the flow.
         for i in along(board, items) {
+            let real = self.full.source(&i.id);
+            if real != i.id && self.holds.contains(real) {
+                let name = self.full.get(real).map_or(String::new(), name_of);
+                let mut p = Part::new(&called(i), into.level.as_deref());
+                p.blocks.push(Block::Words(vec![line(&format!("The same inside as {name}."))], Size::S));
+                into.parts.push(p);
+            }
             if self.holds.contains(i.id.as_str()) && self.seen.insert(i.id.clone()) {
                 let mut p = self.level(Some(&i.id));
                 p.name = called(i);
@@ -357,7 +377,7 @@ fn table(i: &Item) -> Block {
     if crate::chart::is(i) { Block::Chart { item: i.clone(), name, rows } } else { Block::Table { name, rows, sides } }
 }
 pub fn point(i: &Item) -> Point {
-    let mut all = lines(i);
+    let mut all = lines(&Item { text: words_of(i), ..i.clone() });
     let name = (i.kind == Kind::Box && all.first().is_some_and(|l| l.lead.is_none())).then(|| all.remove(0));
     all.retain(|l| !l.runs.is_empty());
     Point { meaning: i.meaning, done: i.done, state: i.state, name, lines: all }

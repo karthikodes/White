@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import type { Browser, Page } from "playwright-core";
-import { type AgentHands, type Running, browser, open, overHttp, pause, spot, start, stopAll } from "./kit.ts";
+import { type AgentHands, type Running, browser, open, overHttp, pause, rest, spot, start, stopAll } from "./kit.ts";
 
 let s: Running, b: Browser, p: Page, claude: AgentHands;
 const all = (): Promise<any[]> => p.evaluate(() => [...(window as any).whiteboard.items.values()].map((i: any) => ({ ...i })));
@@ -127,7 +127,7 @@ test("numbers stand on the right when the line of dashes says so, and stay there
   await claude.call("draw", { lines: "Prices:\n| What | Price {green} |\n|---|---:|\n| Bread with butter | 3 |\n| Cake | 12 |" });
   await words("Prices\nWhat | Price {right} {green}\nBread with butter | 3\nCake | 12");
   await p.keyboard.press("1");
-  await p.waitForTimeout(600);
+  await rest(p);
   // Where the ink of a cell begins and ends, from the edges of its column.
   const ink = (row: number, column: number) => p.evaluate(([row, column]) => {
     const w = (window as any).whiteboard, t = [...w.items.values()].find((i: any) => i.kind === "table"), v = w.view, c = document.querySelector("canvas")!, d = c.width / c.clientWidth;
@@ -138,7 +138,9 @@ test("numbers stand on the right when the line of dashes says so, and stay there
     return [Math.min(...dark) / d / v.zoom, (wide - Math.max(...dark)) / d / v.zoom] as [number, number];
   }, [row, column] as const);
   for (const [row, column, end] of [[1, 0, 0], [2, 0, 0], [1, 1, 1], [2, 1, 1]] as const) {
-    const at = await ink(row, column);
+    // The table may still be on its way into view when the machine is slow.
+    let at = await ink(row, column);
+    for (let k = 0; k < 40 && !(at[end] > 11 && at[end] < 18); k++) await pause(250), at = await ink(row, column);
     assert.ok(at[end] > 11 && at[end] < 18, `row ${row}, column ${column}: ${at}`);
   }
   // New words in the head: the column keeps its colour and its side, and an agent reads both.

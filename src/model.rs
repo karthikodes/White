@@ -43,8 +43,10 @@ pub const MAX_TABLE: usize = 40_000;
 pub const PLACE: &[&str] = &["x", "y", "w", "h", "from", "to", "start", "end", "points", "cols", "from_row", "to_row", "inside"];
 pub const WORDS: &[&str] = &["text"];
 
+/// More than that is a number to write in words.
+pub const MOST_TIMES: u64 = 9999;
 const FIELDS: &[&str] = &[
-    "kind", "shape", "inside", "x", "y", "w", "h", "cols", "goal", "with", "from", "to", "from_row", "to_row", "start", "end", "heads", "src", "text", "color", "style", "size", "font", "align", "state", "icon", "meaning",
+    "kind", "shape", "inside", "same", "x", "y", "w", "h", "cols", "goal", "with", "from", "to", "from_row", "to_row", "start", "end", "heads", "src", "text", "color", "style", "size", "font", "align", "state", "icon", "times", "facts", "meaning",
     "done", "maybe", "points", "z", "by", "edited_by",
 ];
 
@@ -55,6 +57,8 @@ pub struct Item {
     pub shape: Shape,
     /// The box this lives in, with places of its own. `None`: on the page. An arrow between two items has no say in it.
     pub inside: Option<String>,
+    /// The box whose inside this one has, too. The inside is there only once.
+    pub same: Option<String>,
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -71,6 +75,10 @@ pub struct Item {
     pub state: Option<Status>,
     /// The name of a small icon at its corner.
     pub icon: String,
+    /// How often it is there, in a row: six layers that are all alike. 0 where nobody says so.
+    pub times: u32,
+    /// Numbers about it, by name, as they are written: size, 4 GB.
+    pub facts: Vec<(String, String)>,
     pub done: Option<bool>,
     /// Only suggested by an agent. It is not part of the board until the person keeps it.
     pub maybe: bool,
@@ -209,6 +217,7 @@ impl Item {
             kind,
             shape: Shape::Rounded,
             inside: None,
+            same: None,
             x: 0.0,
             y: 0.0,
             w,
@@ -230,6 +239,8 @@ impl Item {
             end: None,
             points: vec![],
             cols: vec![],
+            times: 0,
+            facts: vec![],
             goal: String::new(),
             with: String::new(),
             from_row: String::new(),
@@ -268,10 +279,13 @@ impl Item {
         match field {
             "shape" => self.kind == Kind::Box,
             "inside" => self.from.is_none() || self.to.is_none(),
+            "same" => crate::inside::can_hold(self.kind),
             "x" | "y" | "w" | "h" => self.is_solid(),
             "from" | "to" | "from_row" | "to_row" | "start" | "end" => self.kind == Kind::Arrow,
             "cols" | "goal" | "with" => self.kind == Kind::Table,
             "points" => self.kind == Kind::Pen,
+            "facts" => matches!(self.kind, Kind::Box | Kind::Note | Kind::Text | Kind::Section),
+            "times" => self.is_solid() && self.kind != Kind::Pen,
             "heads" => self.kind == Kind::Arrow && self.heads != Heads::End,
             "src" => matches!(self.kind, Kind::Image | Kind::Box),
             "font" => self.font != Font::Plain,
@@ -287,6 +301,7 @@ impl Item {
             "kind" => json!(self.kind.word()),
             "shape" => json!(self.shape.word()),
             "inside" => self.inside.as_deref().map_or(Value::Null, |s| json!(s)),
+            "same" => self.same.as_deref().map_or(Value::Null, |s| json!(s)),
             "x" => number(self.x),
             "y" => number(self.y),
             "w" => number(self.w),
@@ -300,6 +315,9 @@ impl Item {
             "meaning" => self.meaning.map_or(Value::Null, |m| json!(m.word())),
             "state" => self.state.map_or(Value::Null, |s| json!(s.word())),
             "icon" => word(&self.icon),
+            "facts" if self.facts.is_empty() => Value::Null,
+            "facts" => Value::Object(self.facts.iter().map(|(n, v)| (n.clone(), json!(v))).collect()),
+            "times" => if self.times > 1 { json!(self.times) } else { Value::Null },
             "done" => self.done.map_or(Value::Null, |d| json!(d)),
             "maybe" => if self.maybe { json!(true) } else { Value::Null },
             "from" => self.from.as_deref().map_or(Value::Null, |s| json!(s)),
@@ -364,6 +382,29 @@ impl Item {
                 let name = v.as_str().unwrap_or("");
                 self.icon = if name.is_empty() || name == "none" { String::new() } else { crate::icons::find(name).ok_or_else(|| crate::icons::hint(name))?.into() };
             }
+            "facts" => {
+                let mut all = vec![];
+                for (n, v) in v.as_object().into_iter().flatten().filter(|(_, v)| !v.is_null()) {
+                    let words = v.as_str().map_or(v.to_string(), str::to_string);
+                    all.push(crate::facts::read(&format!("{n} {words}")).ok_or(format!("`facts` are a name and a number each, such as size and 4 GB, not {n} and {words}"))?);
+                }
+                if all.len() > crate::facts::MOST {
+                    return Err(format!("`facts` can be {} at most", crate::facts::MOST));
+                }
+                self.facts = all;
+            }
+            "times" => {
+                let n = match v {
+                    Value::Null => Some(0),
+                    Value::String(s) => s.trim().trim_matches(['x', 'X', '\u{d7}']).trim().parse().ok(),
+                    _ => v.as_u64(),
+                };
+                self.times = match n.ok_or("`times` must be a whole number, such as 6")? {
+                    0 | 1 => 0,
+                    n if n <= MOST_TIMES => n as u32,
+                    _ => return Err(format!("`times` can be {MOST_TIMES} at most")),
+                }
+            }
             "done" => {
                 self.done = match v {
                     Value::Null => None,
@@ -375,6 +416,7 @@ impl Item {
             }
             "maybe" => self.maybe = v == true || v == "true",
             "inside" => self.inside = id(v)?.filter(|_| self.uses("inside")),
+            "same" => self.same = id(v)?,
             "from" => self.from = id(v)?,
             "to" => self.to = id(v)?,
             "start" => self.start = read_point(field, v)?,
@@ -484,6 +526,10 @@ pub struct Board {
     pub walls: std::collections::BTreeSet<String>,
     /// The closed boxes in it that hold something: how much, and how much of that is open. Also from `unfold`, and not kept.
     pub inner: BTreeMap<String, (usize, usize)>,
+    /// The boxes in it that have the inside of another one, with its id and its name. From `unfold` as well.
+    pub shares: BTreeMap<String, (String, String)>,
+    /// What the numbers in its boxes and sections come to. Also from `unfold`.
+    pub sums: BTreeMap<String, Vec<crate::facts::Sum>>,
 }
 
 impl Board {

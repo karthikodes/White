@@ -4,7 +4,7 @@
 import { $, close, h, icon, narrow, note, pop } from "./dom.ts";
 import { canvas, overlay } from "./draw.ts";
 import { extraKeys, pick, tool, type Tool } from "./input.ts";
-import { insideOf, visit } from "./levels.ts";
+import { enter, insideOf, visit } from "./levels.ts";
 import { nameOf, outer, type Item, type Rect } from "./look.ts";
 import { goTo, stopTrip, takeView } from "./motion.ts";
 import { actions } from "./palette.ts";
@@ -126,7 +126,7 @@ function into(box: Item): void {
   from.push({ level: here.inside, list, at });
   overlay.walk = null;
   const area = insideOf(box.id).bounds;
-  visit(box.id, area ? viewOf({ id: "", name: "", ids: null, area, most: 1.4 }) : undefined);
+  enter(box, area ? viewOf({ id: "", name: "", ids: null, area, most: 1.4 }) : undefined);
 }
 on("level", () => {
   if (!walking() || here.inside === level) return;

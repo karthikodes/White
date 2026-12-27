@@ -127,6 +127,7 @@ header > * { pointer-events: auto; }
 #path button:hover { background: var(--hover); color: inherit; }
 #path .up { display: grid; place-items: center; flex: none; width: 30px; padding: 0; color: inherit; }
 #path [aria-current] { color: inherit; font-weight: 600; }
+#path .everywhere { flex: 0 1 auto; margin-left: 6px; padding: 3px 9px; border-radius: 11px; box-shadow: inset 0 0 0 1px var(--faint); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #path i { font-style: normal; color: var(--soft); opacity: .6; }
 #levels { position: fixed; right: 18px; bottom: 68px; bottom: calc(max(18px, env(safe-area-inset-bottom)) + 50px); display: flex; align-items: center; height: 40px; padding: 0 5px 0 13px; font-size: 14px; }
 #levels span { color: var(--soft); margin-right: 5px; }
@@ -264,6 +265,10 @@ header > * { pointer-events: auto; }
 #pop input[type="text"]:focus { border-color: var(--me); }
 #pop input::placeholder { color: var(--soft); opacity: 1; }
 #pop .means input { text-align: left; }
+#pop .often { cursor: default; }
+#pop .often input { width: 54px; text-align: center; background: none; border: 0; border-bottom: 1px solid var(--faint); outline: 0; padding: 2px; font: inherit; color: inherit; }
+#pop .numbers input { flex: 1; width: 210px; text-align: left; }
+#pop .often input:focus { border-color: var(--me); }
 #pop input[type="color"] { width: 25px; height: 25px; padding: 0; border: 0; background: none; border-radius: 50%; cursor: pointer; }
 #pop input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 #pop input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }

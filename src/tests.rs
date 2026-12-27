@@ -638,7 +638,7 @@ fn the_page_and_the_program_agree() {
     };
     let n = |v: f64| (v * 100.0).round() / 100.0;
     let (mut cases, mut paused) = (vec![], 0);
-    for case in 0..72 {
+    for case in 0..90 {
         let mut b = Board::default();
         for k in 0..9 {
             let mut i = Item::new(&format!("i{k}"), if k == 8 { Kind::Section } else { Kind::Box });

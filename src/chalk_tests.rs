@@ -849,7 +849,8 @@ fn state_icons_and_what_looks_mean() {
     assert_eq!(words(&b), ["Works today", "Later", "free", "Hurts"]);
     b.items.get_mut("shop").unwrap().color = "ink".into();
     assert_eq!(words(&b), ["Works today", "Later", "Hurts"]);
-    assert_eq!(b.solids().count(), 3);
+    // The cat is there, without its icon.
+    assert_eq!(b.solids().count(), 4);
     assert_eq!(crate::rich::bare("a :cloud: b :nothing: c"), "a  b :nothing: c");
 }
 
@@ -1407,11 +1408,87 @@ fn language_md_says_all_that_there_is() {
     // And all that every agent is told in the text of the tool.
     let rules = crate::tools::RULES;
     let bracket = rules.split_once("details, also of known items: ").unwrap().1.split_once('\n').unwrap().0;
-    for w in bracket.split([',', ' ']).filter(|w| w.len() > 2 && !["colour", "Backend", "right", "page", "the"].contains(w)) {
+    for w in bracket.split([',', ' ']).filter(|w| w.len() > 2 && !["colour", "Backend", "right", "page", "the", "same", "size", "(inside)"].contains(w)) {
         assert!(md.contains(&format!("`{w}")) || md.contains(&format!("{w}`")), "{w}");
     }
-    for said in ["] means ", "`---`", "[maybe]", "[heading]", "inside Checkout:", "remove A -> B", "=>", "[chart]", "**bold**", "[link](", "icon cart", "|---|---:|"] {
+    for said in ["] means ", "`---`", "[maybe]", "[heading]", "inside Checkout:", "remove A -> B", "=>", "[chart]", "**bold**", "[link](", "icon cart", "|---|---:|", "[same as Step]", "[x6]"] {
         assert!(md.contains(said), "{said}");
     }
     assert!(!md.contains(['\u{2013}', '\u{2014}']));
+}
+
+// How often something is there
+
+#[test]
+fn a_box_says_how_often_it_is_there() {
+    let h = hub("times");
+    let r = draw(&h, "Attention [x6] -> Norm [\u{d7}12, pill] -> Store [db, 3 times]\nEncoder [2x]:\n  Block\n! Slow [x4]\nSmall one [200x90]\nPrice: 3x more");
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    let b = h.state().board.clone();
+    assert_eq!(["Attention", "Norm", "Store", "Encoder", "Block", "Slow", "Small one"].map(|t| item(&b, t).times), [6, 12, 3, 2, 0, 4, 0]);
+    assert_eq!((item(&b, "Small one").w, item(&b, "Price\n3x more").times), (200.0, 0));
+    // What `look` says can be sent back, and changes nothing.
+    let said = text(&b);
+    assert!(said.contains("Attention [x6] -> Norm [x12, pill] -> Store [x3, db]") && said.contains("Encoder [x2]:"), "{said}");
+    draw(&h, &said);
+    assert_eq!(h.state().board, b);
+    draw(&h, "Attention [x1]");
+    assert_eq!(item(&h.state().board, "Attention").times, 0);
+    assert!(told(&h).contains("says that it is there once") || !item(&h.state().board, "Attention").fields().contains_key("times"));
+    // In a file it is one number, and only where somebody said so.
+    let file = h.state().saved("p").text();
+    assert_eq!((file.matches("\"times\"").count(), file.contains("\"times\": 12")), (4, true), "{file}");
+    let mut i = item(&b, "Norm").clone();
+    for bad in [json!(0.5), json!("often"), json!(-2), json!(10_000)] {
+        assert!(i.set("times", &bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_box_with_a_second_line_is_found_by_all_its_words() {
+    // In one call and in two, and in every way in which agents write it.
+    for (n, how) in ["inside Two:", "inside Two: tokens x 768:", "inside \"Two: tokens x 768\":", "Two:", "Two: tokens x 768:", "inside Two: Tokens x 768 [db]:"].into_iter().enumerate() {
+        for apart in [false, true] {
+            let h = hub(&format!("lines-{n}-{apart}"));
+            let (first, then) = ("One -> Three\nTwo: tokens x 768", format!("{how}\n  Deep"));
+            let r = if apart { draw(&h, first); draw(&h, &then) } else { draw(&h, &format!("{first}\n{then}")) };
+            assert_eq!(r.problems, vec![], "{how}");
+            let b = h.state().board.clone();
+            let mut all: Vec<&str> = b.solids().map(|i| i.text.as_str()).collect();
+            all.sort();
+            assert_eq!(all.iter().map(|t| t.to_lowercase()).collect::<Vec<_>>(), ["deep", "one", "three", "two\ntokens x 768"], "{how}, apart: {apart}");
+            assert_eq!(item(&b, "Deep").inside.as_deref(), Some("two"), "{how}, apart: {apart}");
+        }
+    }
+    // The line comes with the way in, if there was none. Another line is another thing.
+    let b = board("lines-new", "Two\ninside Two: tokens x 768:\n  Deep");
+    assert_eq!((b.items["two"].text.as_str(), b.solids().count()), ("Two\ntokens x 768", 2));
+    let b = board("lines-section", "Phase 1: plan\nPhase 1: build:\n  Walls");
+    assert_eq!((home(&b, "Walls"), b.solids().count()), ("Phase 1: build".into(), 3));
+}
+
+#[test]
+fn what_agents_wrote_in_blind_runs_is_understood() {
+    // An icon that is not there costs only the icon.
+    let h = hub("blind-icon");
+    let r = draw(&h, "Trip [cost 3200 EUR]:\n  Flights [x4, cost 145 EUR, icon plane]\n  Train [x4, cost 25 EUR, icon train]\nTrain -> Flights");
+    assert!(r.problems.len() == 1 && r.problems[0].1.contains("there is no icon \"train\"") && r.problems[0].1.ends_with("The rest of the line is drawn."), "{:?}", r.problems);
+    let b = h.state().board.clone();
+    assert_eq!((item(&b, "Flights").icon.as_str(), item(&b, "Train").times, b.arrows().count()), ("send", 4, 1));
+    // A place that others have the same inside as is a box, whatever its line looks like.
+    for head in ["Hamburg [memory 24 GB]", "Hamburg [memory 24 GB]:", "inside Hamburg [memory 24 GB]:"] {
+        let b = board("blind-same", &format!("{head}\n  Balancer -> Web 1, Web 2\n  Web 1 [memory 4 GB]\n  Web 2 [memory 4 GB]\n  Web 1, Web 2 -> Database\nVienna [same as Hamburg]"));
+        assert_eq!((item(&b, "Hamburg").kind, item(&b, "Vienna").same.as_deref(), item(&b, "Database").inside.as_deref()), (Kind::Box, Some("hamburg"), Some("hamburg")), "{head}");
+        assert_eq!((b.arrows().count(), b.solids().count()), (4, 6), "{head}");
+    }
+    // Whoever shares it can stand before it, also deeper, in a chain, and in a section.
+    let b = board("blind-later", "Part:\n  Two [same as Step, x4] -> End\nStep\ninside Step:\n  Read\n  Deeper [same as Other]\nOther\ninside Other:\n  Far");
+    assert_eq!((item(&b, "Two").same.as_deref(), item(&b, "Two").times, item(&b, "Part").kind, item(&b, "Deeper").same.as_deref()), (Some("step"), 4, Kind::Section, Some("other")));
+    assert_eq!((item(&b, "Deeper").inside.as_deref(), b.solids().count(), b.arrows().count()), (Some("step"), 8, 1));
+    // Without anybody who shares it, it is a section as before, also with numbers.
+    let b = board("blind-section", "Hamburg [memory 24 GB]\n  Web 1 [memory 4 GB]");
+    assert_eq!((item(&b, "Hamburg").kind, item(&b, "Hamburg").facts.len()), (Kind::Section, 1));
+    // A name with a comma that nobody else has is one name.
+    let b = board("blind-comma", "A -> Red, green and blue");
+    assert_eq!(b.solids().count(), 2);
 }

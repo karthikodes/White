@@ -23,7 +23,7 @@ pub struct Page {
     pub files: PathBuf,
 }
 
-pub use outline::called;
+pub use outline::{called, name_of};
 /// Words without the signs that make them bold or a link.
 pub fn words(text: &str) -> String {
     outline::plain(&outline::line(text))

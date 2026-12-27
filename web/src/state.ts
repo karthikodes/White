@@ -1,5 +1,6 @@
 // What the page knows, and its live connection. A person's changes show at once and are sent;
 // for a field with an unanswered change of ours, news from others about that field is ignored.
+import { sums, type Sum } from "./facts.ts";
 import { blank, isOpen, outer, type Fields, type Item, type Point, type Rect } from "./look.ts";
 import { live, onNewKey, pageId, whyNot } from "./key.ts";
 import { BAND, SIDE, unfold, type Shape } from "./unfold.ts";
@@ -150,7 +151,7 @@ export const hooks = {
 const list = (f: Fields): Item => assign(blank(f.id!, f.kind!), f);
 function assign(item: Item, f: Fields): Item {
   for (const [k, v] of Object.entries(f)) {
-    (item as unknown as Record<string, unknown>)[k] = v === null && ["text", "by", "edited_by", "src", "from_row", "to_row", "goal", "with", "icon"].includes(k) ? "" : v;
+    (item as unknown as Record<string, unknown>)[k] = v === null && ["text", "by", "edited_by", "src", "from_row", "to_row", "goal", "with", "icon"].includes(k) ? "" : v ?? (k === "times" ? 0 : null);
   }
   return item;
 }
@@ -239,10 +240,42 @@ export function refold(): void {
       inner.set(b, { all: n.all + 1, open: n.open + Number(isOpen(i)) });
     }
   }
+  // One that shares an inside says how much is there, too.
+  for (const i of all.values()) if (i.same && sourceOf(i.id) !== i.id) inner.set(i.id, inner.get(sourceOf(i.id)) ?? { all: 0, open: 0 });
   for (const id of selection) if (!items.has(id)) selection.delete(id);
   touched();
 }
 export const isDeep = () => deep;
+
+// One inside for several boxes, as in src/inside.rs
+
+/** Where the inside of a box really is: in itself, or in the one it shares it with. */
+export function sourceOf(id: string): string {
+  let at = id;
+  for (let k = 0; k < 100; k++) {
+    const next = all.get(at)?.same;
+    if (!next || next === id || !all.has(next)) break;
+    at = next;
+  }
+  return at;
+}
+/** The boxes that have the inside of this one, too, oldest first. */
+export const sharersOf = (id: string): Item[] => (deep ? [...all.values()].filter((i) => i.same === id).sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : 1)) : []);
+/** Before a box goes: if others share its inside, that moves to the oldest of them which stays. */
+function handOver(id: string): void {
+  const given = new Set<string>();
+  for (;;) {
+    const going = new Set([id, ...within([id]).map((i) => i.id)]);
+    const from = [...going].find((b) => !given.has(b) && sharersOf(b).some((s) => !going.has(s.id)));
+    if (!from) return;
+    const stay = sharersOf(from).filter((s) => !going.has(s.id)), heir = all.get(from)!.same ?? stay[0]!.id;
+    for (const s of stay) s.same = s.id === heir ? null : heir;
+    for (const i of all.values()) if (i.inside === from) i.inside = heir;
+    // Whoever is in there stays in there.
+    if (here.inside === from) here.inside = heir;
+    given.add(from);
+  }
+}
 
 /** Everything in these boxes, at any depth. */
 export function within(ids: Iterable<string>): Item[] {
@@ -322,15 +355,16 @@ function apply(op: Op, skip?: (id: string, field: string) => boolean): void {
     // The answer to an addition of ours may come after more was written into it.
     if (there) assign(there, newer(op.add.id!, op.add));
     else all.set(op.add.id!, list(op.add));
-    deep ||= !!op.add.inside;
+    deep ||= !!op.add.inside || !!op.add.same;
     if (!deep) level(all.get(op.add.id!)!);
   } else if ("set" in op) {
     const item = all.get(op.set);
     if (!item) return;
     if (op.to.done && !item.done) hooks.done(op.set);
     assign(item, newer(op.set, op.to));
-    deep ||= !!op.to.inside;
+    deep ||= !!op.to.inside || !!op.to.same;
   } else {
+    if (deep) handOver(op.remove);
     const gone = new Set([op.remove, ...within([op.remove]).map((i) => i.id)]);
     for (const i of [...all.values()].filter((i) => gone.has(i.id) || gone.has(i.from ?? "") || gone.has(i.to ?? ""))) {
       all.delete(i.id);
@@ -441,7 +475,7 @@ function hear(m: Record<string, any>): void {
       items.clear();
       all.clear();
       for (const f of m.items) all.set(f.id, list(f));
-      deep = [...all.values()].some((i) => i.inside);
+      deep = [...all.values()].some((i) => i.inside || i.same);
       // Arrows last, when it is known where their ends are.
       if (!deep) for (const arrows of [false, true]) for (const i of all.values()) if ((i.kind === "arrow") === arrows) level(i);
       // Changes made while the connection was away.
@@ -629,6 +663,27 @@ export function boundsOf(i: Item): Rect | null {
 /** With the names of sections, which stand above them. */
 export const boundsOfAll = (list: Iterable<Item> = items.values()) =>
   around([...list].filter((i) => i.kind !== "legend").map((i) => (i.kind === "section" ? outer(i) : boundsOf(i))).filter((r): r is Rect => r !== null));
+
+/** The section something is in, the smallest one, or else its box. The same rule as in the program. */
+function homeOf(i: Item, sections: Item[]): string | null {
+  const [x, y] = [i.x + i.w / 2, i.y + i.h / 2];
+  let best: Item | null = null;
+  for (const s of sections) {
+    if (s.id === i.id || s.inside !== i.inside) continue;
+    const holds = i.kind === "section" ? s.w * s.h > i.w * i.h && i.x >= s.x - 1 && i.y >= s.y - 1 && right(i) <= right(s) + 1 && bottom(i) <= bottom(s) + 1 : has(s, x, y);
+    if (holds && (!best || s.w * s.h < best.w * best.h || s.w * s.h === best.w * best.h && s.id < best.id)) best = s;
+  }
+  return best?.id ?? i.inside;
+}
+let summed: { of: number; is: Map<string, Sum[]> } | null = null;
+/** What the numbers in boxes and sections come to. Worked out once for each state of the board, also while something is being moved. */
+export function allSums(): Map<string, Sum[]> {
+  if (summed?.of !== version) {
+    const sections = [...all.values()].filter((i) => i.kind === "section");
+    summed = { of: version, is: sums(all, (i) => homeOf(i, sections), sourceOf) };
+  }
+  return summed.is;
+}
 
 /** What a section carries when it moves. The same rule as in the program. */
 export function contents(s: Item): Item[] {

@@ -82,7 +82,7 @@ fn level(out: &mut Vec<Slide>, p: &Page, tree: &Tree, page: usize, at: Option<&s
             }
         }
     }
-    for i in outline::along(&board, &outline::reading(board.solids().collect())).into_iter().filter(|i| board.inner.contains_key(&i.id)) {
+    for i in outline::along(&board, &outline::reading(board.solids().collect())).into_iter().filter(|i| board.inner.contains_key(&i.id) && !board.shares.contains_key(&i.id)) {
         if out[here.unwrap_or(0)].depth < super::DEEP && seen.insert(i.id.clone()) {
             level(out, p, tree, page, Some(&i.id), &outline::called(i), &way, here, seen);
         }
@@ -208,7 +208,7 @@ fn some(board: &Board, part: &Part) -> Board {
     }
     let arrows: Vec<String> = board.arrows().filter(|a| (a.from.is_some() || a.to.is_some()) && [&a.from, &a.to].into_iter().flatten().all(|e| own.contains(e))).map(|a| a.id.clone()).collect();
     own.extend(arrows);
-    Board { items: board.items.iter().filter(|(id, _)| own.contains(*id)).map(|(k, v)| (k.clone(), v.clone())).collect(), inner: board.inner.clone(), ..Default::default() }
+    Board { items: board.items.iter().filter(|(id, _)| own.contains(*id)).map(|(k, v)| (k.clone(), v.clone())).collect(), inner: board.inner.clone(), shares: board.shares.clone(), sums: board.sums.clone(), ..Default::default() }
 }
 /// Where there is nothing but charts, they fill the slide, row by row as they stand on the board. They can have any size, and on
 /// a slide there is no board around them.
@@ -378,6 +378,8 @@ impl<'a> Drawing<'a> {
         }
         for i in &solids {
             self.sign(i);
+            self.often(i);
+            self.total(i);
             self.door(i);
         }
         self.out
@@ -465,7 +467,7 @@ impl<'a> Drawing<'a> {
             None if i.kind == Kind::Note => own(i, &r, self.size(&r), &[], self.paint),
             None => shape,
         };
-        let click = self.goes.get(&i.id).map(|n| format!("<a:hlinkClick r:id=\"{}\" action=\"ppaction://hlinksldjump\"/>", self.links.to("slide", &format!("slide{n}.xml"), false))).unwrap_or_default();
+        let click = self.goes.get(self.slide.board.shares.get(&i.id).map_or(&i.id, |w| &w.0)).map(|n| format!("<a:hlinkClick r:id=\"{}\" action=\"ppaction://hlinksldjump\"/>", self.links.to("slide", &format!("slide{n}.xml"), false))).unwrap_or_default();
         let paint = if fill.is_empty() { "<a:noFill/>".to_string() } else { format!("<a:solidFill>{}</a:solidFill>", color_of(&fill)) };
         let body = if i.kind == Kind::Section { String::new() } else { self.words(i, &text, &second) };
         let _ = write!(self.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{name}\">{click}</p:cNvPr><p:cNvSpPr{}/><p:nvPr/></p:nvSpPr><p:spPr>{}{shape}{paint}{}</p:spPr>{body}</p:sp>", if i.kind == Kind::Text { " txBox=\"1\"" } else { "" }, self.at(&r, ""), self.line(&edge, width, dash, ""));
@@ -713,14 +715,32 @@ impl<'a> Drawing<'a> {
 
     /// A box with something inside says how much that is, as on the board. A click leads to its slide.
     fn door(&mut self, i: &Item) {
-        let (Some(n), Some(goes)) = (self.slide.board.inner.get(&i.id).map(|c| c.0), self.goes.get(&i.id).copied()) else { return };
+        let with = self.slide.board.shares.get(&i.id);
+        // The inside of another box is on the slide of that one.
+        let (Some(n), Some(goes)) = (self.slide.board.inner.get(&i.id).map(|c| c.0), self.goes.get(with.map_or(&i.id, |w| &w.0)).copied()) else { return };
         let r = i.rect();
-        let w = 27.0 + 7.5 * n.to_string().len() as f64;
+        let (says, w) = crate::draw::door_says(&r, n, with, self.slide.board.sums.get(&i.id), &self.paint);
+        let says = esc(&says);
         let x = if matches!(i.shape, Shape::Ellipse | Shape::Diamond) || r.w < w + 40.0 { r.x + (r.w - w) / 2.0 } else { r.right() - w - 14.0 };
         let link = self.links.to("slide", &format!("slide{goes}.xml"), false);
         self.next += 1;
-        let _ = write!(self.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{}\" name=\"{n} parts inside\"><a:hlinkClick r:id=\"{link}\" action=\"ppaction://hlinksldjump\"/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}{}<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>{}</p:spPr><p:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"ctr\"/><a:lstStyle/><a:p><a:pPr algn=\"ctr\"/><a:r><a:rPr lang=\"en\" sz=\"{}\"><a:solidFill>{}</a:solidFill><a:latin typeface=\"+mn-lt\"/></a:rPr><a:t>{n} \u{203A}</a:t></a:r></a:p></p:txBody></p:sp>",
+        let _ = write!(self.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{}\" name=\"{n} parts inside\"><a:hlinkClick r:id=\"{link}\" action=\"ppaction://hlinksldjump\"/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}{}<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>{}</p:spPr><p:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"ctr\"/><a:lstStyle/><a:p><a:pPr algn=\"ctr\"/><a:r><a:rPr lang=\"en\" sz=\"{}\"><a:solidFill>{}</a:solidFill><a:latin typeface=\"+mn-lt\"/></a:rPr><a:t>{says} \u{203A}</a:t></a:r></a:p></p:txBody></p:sp>",
             self.next, self.at(&Rect::new(x, r.bottom() - 8.0, w, 22.0), ""), round(0.5), self.line(&self.paint.line, 1.1, false, ""), self.letters(12.5), color_of(&self.paint.text));
+    }
+    /// What the numbers in a section come to.
+    fn total(&mut self, i: &Item) {
+        let Some(s) = self.slide.board.sums.get(&i.id).filter(|_| i.kind == Kind::Section) else { return };
+        let (r, words) = crate::draw::total_at(i, self.slide.board.walls.contains(&i.id), s, &self.paint);
+        self.next += 1;
+        let _ = write!(self.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{}\" name=\"Sum\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}{}<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>{}</p:spPr><p:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"ctr\"/><a:lstStyle/><a:p><a:pPr algn=\"ctr\"/><a:r><a:rPr lang=\"en\" sz=\"{}\"><a:solidFill>{}</a:solidFill><a:latin typeface=\"+mn-lt\"/></a:rPr><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>",
+            self.next, self.at(&r, ""), round(0.5), self.line(&self.paint.line, 1.1, false, ""), self.letters(12.5), color_of(&self.paint.text), esc(&words));
+    }
+    /// How often it is there, on the corner at the right.
+    fn often(&mut self, i: &Item) {
+        let Some((r, words)) = crate::draw::times_at(i, false) else { return };
+        self.next += 1;
+        let _ = write!(self.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{}\" name=\"There {} times\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}{}<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>{}</p:spPr><p:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"ctr\"/><a:lstStyle/><a:p><a:pPr algn=\"ctr\"/><a:r><a:rPr lang=\"en\" sz=\"{}\"><a:solidFill>{}</a:solidFill><a:latin typeface=\"+mn-lt\"/></a:rPr><a:t>{words}</a:t></a:r></a:p></p:txBody></p:sp>",
+            self.next, i.times, self.at(&r, ""), round(0.5), self.line(&self.paint.line, 1.1, false, ""), self.letters(13.0), color_of(&self.paint.text));
     }
     /// What a thing means, in a small circle at its corner.
     fn sign(&mut self, i: &Item) {

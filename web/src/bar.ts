@@ -1,4 +1,5 @@
 // The bar at what is selected: its own buttons, with words.
+import { readFacts } from "./facts.ts";
 import { COLORS, ICONS, ICON_WORDS, LOOK, MEANINGS, SHAPES, STATES, nameOf, type Font, type Item, type Kind, type Meaning, type Shape, type Size, type State, type Style } from "./look.ts";
 import { $, CMD, close, h, html, icon, narrow, pop, row, type Child, type Side } from "./dom.ts";
 import { LINES, SHAPE_ICONS } from "./icons.ts";
@@ -10,7 +11,7 @@ import { hasNumbers, isChart } from "./chart.ts";
 import { buttons, kindPop, numbersOpen, openNumbers } from "./numbers.ts";
 import { swatch } from "./dock.ts";
 import { listed, mark, restyle, startEditing } from "./edit.ts";
-import { boxUp, duplicate, isBusy, join, removeChosen, restack, takeOutOf, toggleDone, tool } from "./input.ts";
+import { boxUp, duplicate, isBusy, join, ownInside, removeChosen, restack, shareInside, takeOutOf, toggleDone, tool } from "./input.ts";
 import { enter, toggle } from "./levels.ts";
 import { openFile, pagesOf, showAll } from "./files.ts";
 import { copyLines, tidying } from "./more.ts";
@@ -20,7 +21,7 @@ import { openExport } from "./takeout.ts";
 import { shownRect } from "./motion.ts";
 import { meansNow, sayMeans } from "./legend.ts";
 import { badgeOf, chipInks, faceOf, inLine, paint, tone, wash } from "./paint.ts";
-import { all, app, around, boundsOf, inner, items, on, opened, selection, toScreen } from "./state.ts";
+import { all, app, around, boundsOf, hooks, inner, items, on, opened, selection, toScreen } from "./state.ts";
 
 const bar = $("#bar");
 const bullet = (m: Meaning) => {
@@ -210,7 +211,44 @@ function meaningPop(by: HTMLElement, side: Side): void {
     ...STATES.map((s) => h("button", { class: "row", "aria-pressed": state === s, on: far(s) }, chip(s), LOOK.states[s])),
     ...(state ? [h("button", { class: "row", on: far(null) }, h("i", { class: "chip" }), "No state")] : [])),
   h("hr"), h("button", { class: "row", on: () => iconPop(by, side) }, icon(ICONS[icon_ || "star"]!, 24), icon_ ? "Another icon" : "Give it an icon"),
+  often(), ...(chosen().length === 1 && ["box", "note", "text", "section"].includes(chosen()[0]!.kind) ? [numbers(chosen()[0]!)] : []),
   ], side);
+}
+/** Numbers about something, as one writes them: size 4 GB, cost 1,200. */
+function numbers(i: Item): HTMLElement {
+  let said = Object.entries(i.facts ?? {}).map(([n, v]) => `${n} ${v}`).join(", ");
+  const n = h("input", { type: "text", value: said, placeholder: "size 4 GB, cost 1,200", "aria-label": "Numbers about it" }) as HTMLInputElement;
+  const take = (): boolean => {
+    if (n.value.trim() === said) return true;
+    const facts = readFacts(n.value);
+    n.setAttribute("aria-invalid", String(!facts));
+    if (!facts) return hooks.note("Write a name and a number each, such as: size 4 GB, cost 1,200"), false;
+    said = n.value.trim();
+    restyle([i.id], { facts: Object.keys(facts).length ? facts : null });
+    return true;
+  };
+  n.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") e.preventDefault(), take() && close();
+  });
+  n.addEventListener("change", take);
+  return h("label", { class: "row often numbers" }, h("span", { class: "bullet" }, "#"), n);
+}
+/** How often something is there, in a row, such as six layers that are all alike. */
+function often(): HTMLElement {
+  const now = common(chosen(), "times") ?? 0, n = h("input", { type: "number", min: "1", max: "9999", value: String(now || 1), "aria-label": "How often it is there" }) as HTMLInputElement;
+  // Taken once: the field speaks up again when it goes, and by then somebody else may have said another number.
+  let said = now || 1;
+  const take = () => {
+    const times = Math.round(Number(n.value));
+    if (times < 1 || times > 9999 || times === said) return;
+    said = times;
+    restyle(selection, { times: times > 1 ? times : 0 });
+  };
+  n.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") e.preventDefault(), take(), close();
+  });
+  n.addEventListener("change", take);
+  return h("label", { class: "row often" }, h("span", { class: "bullet" }, "\u00d7"), "There", n, "times");
 }
 /** The small icons, with a field to find one by a word. */
 function iconPop(by: HTMLElement, side: Side): void {
@@ -250,6 +288,7 @@ function morePop(by: HTMLElement, side: Side): void {
     ...(one && one.kind !== "pen" && one.kind !== "image" ? [row(one.kind === "arrow" ? "Write on it" : "Write", () => startEditing(one.id), inner.has(one.id) ? "F2" : "Enter")] : []),
     // Every box can have a board of its own.
     ...(one && !inner.has(one.id) && ["box", "note", "text", "image"].includes(one.kind) ? [row("Go inside", () => enter(one))] : []),
+    ...(one && inner.has(one.id) ? [one.same ? row("Give it an inside of its own", () => ownInside(one)) : row("Another box with this inside", () => shareInside(one))] : []),
     row("Export this", () => void openExport("chosen")), ...(chosen().some((i) => i.kind !== "arrow") ? [row("Put in a box", boxUp)] : []), ...(chosen()[0]?.inside ? [row(`Take out of ${nameOf(all.get(chosen()[0]!.inside!)!).slice(0, 24) || "the box"}`, takeOutOf)] : []),
     row("Copy as text", () => void copyLines([...selection]), `${CMD}C`), row("To the front", () => restack(true), "]"), row("To the back", () => restack(false), "["),
     ...(one && ["box", "note", "text"].includes(one.kind) ? [row("Save this style", () => saveStyle(by, one, side))] : []),

@@ -48,6 +48,7 @@ test("a newer White has written the file: everybody hears it, a copy lies beside
   assert.match(await c.tool("look"), NOT);
   assert.deepEqual([readFileSync(c.file, "utf8"), words(c.copy), readFileSync(join(c.at, "shop (not saved).files/cat.png"), "utf8")], [theirs, ["Bread", "Customer", "Oven", "Shelf"], "cat"]);
   const bar = p.locator("#unsaved");
+  await bar.waitFor();
   assert.match(await bar.innerText(), /not being saved\. A newer White/);
   // On in a new board, with everybody.
   await bar.getByRole("button", { name: "Save as a new board" }).click();

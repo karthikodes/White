@@ -94,11 +94,13 @@ fn in_order(edits: &mut [Edit], after: &Board) {
     let is_arrow = |e: &Edit| e.after.as_ref().or(e.before.as_ref()).is_some_and(|f| f.get("kind") == Some(&json!("arrow")));
     let tree = after.tree();
     edits.sort_by_cached_key(|e| match (&e.before, &e.after) {
-        (None, Some(_)) if !is_arrow(e) => (0, tree.depth(&e.id)),
-        (Some(_), Some(_)) => (1, 0),
-        (_, None) if is_arrow(e) => (2, 0),
-        (_, None) => (3, 0),
-        _ => (4, 0),
+        // A box that gets an inside of its own has it before anything goes in, and one that shares another's comes when that is there.
+        (Some(_), Some(f)) if f.get("same").is_some_and(Value::is_null) => (0, 0),
+        (None, Some(f)) if !is_arrow(e) => (1, tree.depth(&e.id) + if f.contains_key("same") { 1000 } else { 0 }),
+        (Some(_), Some(f)) => (2, usize::from(f.contains_key("same"))),
+        (_, None) if is_arrow(e) => (3, 0),
+        (_, None) => (4, 0),
+        _ => (5, 0),
     });
 }
 
@@ -320,15 +322,22 @@ impl State {
                 if self.board.get(id).is_none() {
                     return vec![];
                 }
+                // If others share its inside, that moves to one of them first.
+                let mut all: Vec<Edit> = self.board.hand_over(id).into_iter().map(|(id, b, a)| Edit { id, before: Some(b), after: Some(a) }).collect();
                 // The other way round when it comes back: the box, what is in it, and then the arrows.
                 let gone = change::remove(&mut self.board, id);
-                gone.into_iter().map(|i| Edit { id: i.id.clone(), before: Some(i.fields()), after: None }).collect()
+                all.extend(gone.into_iter().map(|i| Edit { id: i.id.clone(), before: Some(i.fields()), after: None }));
+                all
             }
             (None, Some(fields)) => {
                 if self.board.get(id).is_some() {
                     return vec![];
                 }
                 let Ok(mut item) = Item::from_fields(fields) else { return vec![] };
+                self.real_box(&mut item);
+                if item.same.as_ref().is_some_and(|s| self.board.no_share(id, s).is_some()) {
+                    item.same = None;
+                }
                 // Its box has gone meanwhile. Better on the page than lost.
                 if item.inside.as_ref().is_some_and(|b| !self.board.takes(b, id)) {
                     item.inside = None;
@@ -349,6 +358,12 @@ impl State {
                     }
                     let _ = item.set(field, v);
                 }
+                if item.inside != now.inside {
+                    self.real_box(&mut item);
+                }
+                if item.same != now.same && item.same.as_ref().is_some_and(|s| self.board.no_share(id, s).is_some()) {
+                    item.same = now.same.clone();
+                }
                 if [&item.from, &item.to].into_iter().flatten().any(|e| self.board.get(e).is_none()) {
                     return vec![];
                 }
@@ -365,6 +380,13 @@ impl State {
                 self.board.items.insert(id.clone(), item);
                 vec![Edit { id: id.clone(), before: Some(before), after: Some(after) }]
             }
+        }
+    }
+
+    /// What goes into a box that shares its inside goes to where that inside is.
+    fn real_box(&self, item: &mut Item) {
+        if let Some(b) = item.inside.as_deref() {
+            item.inside = Some(self.board.source(b).to_string());
         }
     }
 

@@ -79,17 +79,18 @@ fn tidy_names(raw: &Fields, notes: &mut Vec<String>, who: &str) -> Fields {
             "height" => "h",
             "section" | "parent" | "in" | "group" => "inside",
             "source" => "from",
+            "same_as" | "same_inside" | "shares" => "same",
             "target" => "to",
             "text_size" | "font_size" => "size",
             "meanings" | "role" => "meaning",
             other => other,
         };
-        if v.is_null() && !matches!(field, "meaning" | "done" | "maybe" | "text" | "level") {
+        if v.is_null() && !matches!(field, "meaning" | "done" | "maybe" | "text" | "level" | "same" | "facts") {
             continue;
         }
         const KNOWN: &[&str] = &[
             "id", "kind", "shape", "x", "y", "w", "h", "from", "to", "start", "end", "text", "color", "style", "size",
-            "font", "align", "cols", "goal", "with", "from_row", "to_row", "state", "icon", "meaning", "done", "maybe", "points", "heads", "place", "inside", "level", "rule",
+            "font", "align", "cols", "goal", "with", "from_row", "to_row", "state", "icon", "times", "facts", "meaning", "done", "maybe", "points", "heads", "place", "inside", "same", "level", "rule",
         ];
         if !KNOWN.contains(&field) {
             notes.push(format!("{who}: ignored `{key}`, there is no such field."));
@@ -193,7 +194,7 @@ pub fn find_on(board: &Board, name: &str) -> Result<String, String> {
     let fits = |id: &&String| {
         // The boxes around it, the nearest first, are searched for the names before it.
         let mut around = board.around(id);
-        same(id, &last) && way.iter().rev().all(|w| around.any(|b| same(b, w)))
+        same(id, &last) && way.iter().rev().all(|w| around.any(|b| same(b, w) || board.sharers(b).iter().any(|s| same(&s.id, w))))
     };
     let mut there: Vec<&String> = names.keys().filter(|id| board.items[*id].is_solid()).filter(fits).collect();
     there.sort();
@@ -394,8 +395,14 @@ struct Names {
     tree: Tree,
     /// How new things lie on each other, in the order of the call.
     z: HashMap<String, i64>,
+    /// Boxes that have the inside of another one, and which.
+    same: HashMap<String, String>,
 }
 impl Names {
+    /// Where the inside of a box really is.
+    fn real(&self, id: String) -> String {
+        self.same.get(&id).cloned().unwrap_or(id)
+    }
     fn find(&self, name: &str) -> Result<String, String> {
         find(&self.words, name)
     }
@@ -444,7 +451,7 @@ fn work_out(board: &Board, input: &Fields, ctx: &Context) -> Result<(Board, Repo
     }
 
     // Names first, so places and arrows may point at anything in the same call.
-    let mut names = Names { words: board.items.iter().map(|(k, i)| (k.clone(), i.text.clone())).collect(), tree: board.tree(), z: HashMap::new() };
+    let mut names = Names { words: board.items.iter().map(|(k, i)| (k.clone(), i.text.clone())).collect(), tree: board.tree(), z: HashMap::new(), same: board.items.values().filter(|i| i.same.is_some()).map(|i| (i.id.clone(), board.source(&i.id).to_string())).collect() };
     let mut raw: Vec<(String, String, Fields)> = vec![];
     let mut used: HashSet<String> = names.words.keys().cloned().collect();
     let top = board.top();
@@ -502,7 +509,17 @@ fn work_out(board: &Board, input: &Fields, ctx: &Context) -> Result<(Board, Repo
         raw.push((id, who, fields));
     }
 
-    let edits = edits.iter().filter_map(|v| found_edit(board, &names, v, &mut report.notes).map_err(|e| errors.push(e)).ok()).collect();
+    let mut edits: Vec<(String, Fields)> = edits.iter().filter_map(|v| found_edit(board, &names, v, &mut report.notes).map_err(|e| errors.push(e)).ok()).collect();
+    for (id, f) in raw.iter_mut().map(|(id, _, f)| (id, f)).chain(edits.iter_mut().map(|(id, f)| (id, f))) {
+        match find_shares(board, &names, f) {
+            Err(e) => errors.push(format!("\"{id}\": {e}")),
+            Ok(()) => match f.get("same") {
+                Some(Value::String(with)) => drop(names.same.insert(id.clone(), with.clone())),
+                Some(_) => drop(names.same.remove(id.as_str())),
+                None => {}
+            },
+        }
+    }
     let removes: Vec<String> = removes.iter().filter_map(|v| found_remove(board, &names, v).map_err(|e| errors.push(e)).ok()).collect();
     let mut after = board.clone();
     // Goes on after a mistake, so that all of them are said at once.
@@ -536,6 +553,12 @@ fn work_out(board: &Board, input: &Fields, ctx: &Context) -> Result<(Board, Repo
     if errors.is_empty() {
         late.into_iter().for_each(|m| errors.extend(go(&mut after, &mut names, m, ctx, &mut report).err().unwrap_or_default()));
     }
+    // Now that everything is where it goes: nothing may be inside itself, and nothing has two insides.
+    let wrong: Vec<String> = after.items.values().filter_map(|i| Some((i, after.no_share(&i.id, i.same.as_deref()?)?))).map(|(i, why)| {
+        let name = |id: &str| after.get(id).map_or(id.into(), |i| short(crate::chalk::called(i), 60));
+        format!("\"{}\" cannot have the same inside as \"{}\": {why}", name(&i.id), name(i.same.as_deref().unwrap()))
+    }).collect();
+    errors.extend(wrong);
     if !errors.is_empty() {
         let mut said = HashSet::new();
         errors.retain(|e| said.insert(e.clone()));
@@ -546,6 +569,14 @@ fn work_out(board: &Board, input: &Fields, ctx: &Context) -> Result<(Board, Repo
     Ok((after, report))
 }
 
+/// `same` names a box, which may be new in this call, and what is meant is the one that really has the inside.
+fn find_shares(board: &Board, names: &Names, f: &mut Fields) -> Result<(), String> {
+    let Some(name) = f.get("same").and_then(Value::as_str) else { return Ok(()) };
+    let id = names.find(name).map_err(|e| format!("`same`: {e}"))?;
+    f.insert("same".into(), json!(board.source(&id)));
+    Ok(())
+}
+
 fn is_arrow(f: &Fields) -> bool {
     f.get("kind") == Some(&json!("arrow")) || !f.contains_key("kind") && (f.contains_key("from") || f.contains_key("to"))
 }
@@ -554,6 +585,7 @@ fn is_arrow(f: &Fields) -> bool {
 /// have been drawn to the box around one.
 fn bring_back(board: &mut Board, before: &Board, after: Board, level: &Level, mut ends: HashMap<String, [Option<String>; 2]>) {
     for id in before.items.keys().filter(|id| !after.items.contains_key(*id)) {
+        board.hand_over(id);
         remove(board, id);
     }
     for (id, mut item) in after.items {
@@ -598,9 +630,9 @@ fn place_new(board: &Board, names: &mut Names, raw: &[(String, String, Fields)],
     let mut homes: HashMap<&str, Result<Level, String>> = HashMap::new();
     for (id, who, f) in raw.iter().filter(|(_, _, f)| !is_arrow(f)) {
         let home = match f.get("level") {
-            Some(Value::String(b)) => names.find(b).map(Some).map_err(|e| format!("{who}: {e}")),
+            Some(Value::String(b)) => names.find(b).map(|b| Some(names.real(b))).map_err(|e| format!("{who}: {e}")),
             Some(_) => Ok(None),
-            None => read_place(f.get("place").unwrap_or(&Value::Null), f.get("inside"), &names.words).map(|p| p.inside).map_err(|e| format!("{who}: {e}")),
+            None => read_place(f.get("place").unwrap_or(&Value::Null), f.get("inside"), &names.words).map(|p| p.inside.map(|b| names.real(b))).map_err(|e| format!("{who}: {e}")),
         };
         homes.insert(id, home);
     }
@@ -653,7 +685,7 @@ fn moves(
     let mut out = vec![];
     for (id, mut f) in edits {
         let said = match f.shift_remove("level") {
-            Some(Value::String(b)) => Some(names.find(&b).map(Some)),
+            Some(Value::String(b)) => Some(names.find(&b).map(|b| Some(names.real(b)))),
             Some(_) => Some(Ok(None)),
             None => None,
         };
@@ -665,6 +697,7 @@ fn moves(
                 continue;
             }
         };
+        place.inside = place.inside.map(|b| names.real(b));
         let now = names.tree.home(&id).map(str::to_string);
         let section = |s: &String| board.get(s).is_some_and(|i| i.kind == Kind::Section);
         let to = said.or(match &place.inside {
@@ -755,7 +788,7 @@ fn split(
         } else {
             let level = names.tree.home(&id).map(str::to_string);
             // On the level, `inside` can only mean a section there.
-            if level.is_some() && f.get("inside").and_then(Value::as_str).and_then(|n| names.find(n).ok()) == level {
+            if level.is_some() && f.get("inside").and_then(Value::as_str).and_then(|n| names.find(n).ok()).map(|b| names.real(b)) == level {
                 f.shift_remove("inside");
             }
             level
@@ -888,6 +921,7 @@ fn on_level(board: &Board, names: &Names, level: Option<&str>, job: Job, ctx: &C
 
 /// Takes an item off the board, with what is in it and the arrows that hang on any of it. Returns all of it in an order in
 /// which it can go: arrows first, and a box after what is in it.
+/// If other boxes share its inside, that stays: see `Board::hand_over`, which has to be asked first.
 pub fn remove(board: &mut Board, id: &str) -> Vec<Item> {
     let mut all = vec![id.to_string()];
     all.extend(board.deep(id));
@@ -1103,7 +1137,7 @@ fn edit(
         }
     }
     let resized = fields.contains_key("w") || fields.contains_key("h");
-    let retyped = ["text", "size", "shape", "kind", "font"].iter().any(|f| fields.contains_key(*f));
+    let retyped = ["text", "size", "shape", "kind", "font", "facts"].iter().any(|f| fields.contains_key(*f));
     let shown = fields.contains_key("style") || fields.contains_key("goal");
     if fields.contains_key("goal") {
         with_goal(&mut item);
@@ -1181,15 +1215,16 @@ fn spot_for(desk: &mut Desk, id: &str, place: &Place, label: f64, line_up: Optio
         let (gx, gy) = if arrow { (96f64.max(up(label + 34.0, 24.0)), 72.0) } else if desk.board.get(id).is_some_and(|i| i.kind == Kind::Section) { (72.0, 48.0) } else { (24.0, 24.0) };
         // Middle to middle, or so that the arrow between the two runs straight.
         let (mut x, mut y) = (o.cx() - w / 2.0, o.cy() - h / 2.0);
-        if let Some((beside, within)) = line_up {
-            let (a, b, me) = (desk.bare(&beside), desk.bare(&within), desk.rect(id));
+        if let Some((beside, within)) = &line_up {
+            let (a, b, me) = (desk.bare(beside), desk.bare(within), desk.rect(id));
             (x, y) = (a.cx() - (b.cx() - me.x), a.cy() - (b.cy() - me.y));
         } else if desk.board.get(other).is_some_and(|o| o.kind == Kind::Text) {
             // Words start at the left, and so does what stands under them.
             x = o.x;
         }
-        if desk.board.get(id).is_some_and(|i| i.kind == Kind::Section) && desk.board.get(other).is_some_and(|o| matches!(o.kind, Kind::Section | Kind::Table)) {
-            // Sections begin where the one over them begins, and those beside each other at the same height.
+        let part = |i: &Item| i.kind == Kind::Section || i.kind == Kind::Table && !crate::chalk::called(i).is_empty();
+        if desk.board.get(id).is_some_and(|i| i.kind == Kind::Section || part(i) && line_up.is_none()) && desk.board.get(other).is_some_and(|o| matches!(o.kind, Kind::Section | Kind::Table)) {
+            // Sections and charts begin where the one over them begins, and those beside each other at the same height.
             if matches!(dir, Dir::Below | Dir::Above) { x = o.x } else { y = o.y }
         }
         let want = match dir {
