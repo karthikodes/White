@@ -162,7 +162,7 @@ on the second one says whose inside it has. "Give it an inside of its own" parts
 ## Numbers that add up
 
 Write numbers about a box into the field with the # under Meaning, such as `memory 4 GB, cost 1,200`. White adds up what is in a box or a section, counts
-what is there several times, and shows the sum next to the name. Give the section a number of its own, and that is the limit: `memory 27 of 24 GB, 3 over`.
+what is there several times, and shows the sum next to the name. Give the section a number of its own, and that is the limit: `memory 26 of 24 GB, 2 over`.
 
 - **Units:** ms and s, or MB and GB, are turned into each other. What makes no sum, such as a version, a speed or a percentage, gets none.
 - **For your AI:** `Load balancer [memory 1 GB]`, and `Berlin [memory 24 GB]:` for a section with a limit. It never has to add up anything itself.

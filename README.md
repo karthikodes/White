@@ -94,7 +94,7 @@ Give a box a number, such as *memory 4 GB* or *cost 1,200*, and say how often it
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/sums-night.png">
-<img src="docs/sums-day.png" width="100%" alt="Four boxes in a row: a load balancer, three shop servers, a database and a second one with the same inside. Together they need 27 of 24 GB, 3 too much.">
+<img src="docs/sums-day.png" width="100%" alt="Three boxes in a row: three shop servers, a database and a second one with the same inside. Together they need 26 of 24 GB, 2 too much.">
 </picture>
 
 ## What the AI writes
