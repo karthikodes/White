@@ -9,7 +9,7 @@ import { nameOf, outer, type Item, type Rect } from "./look.ts";
 import { goTo, stopTrip, takeView } from "./motion.ts";
 import { actions } from "./palette.ts";
 import { read } from "./table.ts";
-import { all, app, around, bottom, contents, has, here, inner, items, on, opened, select, tell, toWorld, view } from "./state.ts";
+import { all, app, around, bottom, contents, has, here, inner, items, on, opened, pieceOf, select, tell, toWorld, view } from "./state.ts";
 
 interface Stop {
   id: string;
@@ -61,7 +61,7 @@ const withArrows = (some: Item[]): Set<string> => {
   return ids;
 };
 function stops(): Stop[] {
-  const solid = [...items.values()].filter((i) => !["arrow", "legend"].includes(i.kind) && !(i.inside && opened.has(i.inside)));
+  const solid = [...items.values()].filter((i) => !["arrow", "legend"].includes(i.kind) && !(i.inside && opened.has(i.inside)) && !pieceOf(i.id));
   if (!solid.length) return [];
   const held = new Set(solid.filter((i) => i.kind === "section").flatMap(contents).map((i) => i.id)), groups: { name: string; some: Item[] }[] = [];
   let open = false;

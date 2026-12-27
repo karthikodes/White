@@ -1,7 +1,7 @@
 // Charts that the program draws with ECharts: funnels, flows, heat maps and all the others. Asked for while drawing. The page
 // gets a picture whose letters are outlines, so it is the same as in every picture of the board, and sharp at any size.
 import { api } from "./key.ts";
-import type { Item } from "./look.ts";
+import { hueOf, type Item } from "./look.ts";
 import { faceOf, paint } from "./paint.ts";
 import { need } from "./draw.ts";
 import { height } from "./rich.ts";
@@ -21,7 +21,7 @@ const all = new Map<string, Picture>();
 /** What each chart showed last, and what it waits for. */
 const last = new Map<string, Picture>(), wishes = new Map<string, { key: string; timer: number }>();
 
-const parts = (i: Item) => ({ look: paint.key, text: i.text, style: i.style, with: i.with, goal: i.goal, w: i.w, h: i.h, size: i.size, font: i.font, color: i.color });
+const parts = (i: Item) => ({ look: paint.key, text: i.text, style: i.style, with: i.with, goal: i.goal, w: i.w, h: i.h, size: i.size, font: i.font, color: hueOf(i) });
 async function load(id: string, key: string): Promise<void> {
   const made: Picture = { at: 0 };
   try {

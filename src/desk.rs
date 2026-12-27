@@ -2,7 +2,7 @@
 //! Knows which section holds what, finds free spots, grows sections and makes room, and never
 //! moves anything a person is holding.
 
-use crate::look::{outer, pad};
+use crate::look::{outer, pad, pad_above};
 use crate::model::{Board, Item, Kind, Rect};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -40,14 +40,22 @@ pub struct Desk<'a> {
     pub hints: Vec<(String, Dir, String)>,
 }
 
+/// The frame of a section around what is in it.
+pub fn around(all: &Rect, s: &Item) -> Rect {
+    let r = all.grow(pad(s));
+    let more = pad_above(s) - pad(s);
+    Rect::new(r.x, r.y - more, r.w, r.h + more)
+}
+
 impl<'a> Desk<'a> {
     pub fn new(board: &Board, held: &'a HashSet<String>, kept: HashSet<String>, sized: HashSet<String>) -> Self {
         let mut parent = HashMap::new();
+        let homes = board.homes();
         for item in board.items.values() {
             let inside = match (item.kind, item.start.or(item.end)) {
                 (Kind::Arrow, Some(p)) => board.section_at(&Rect::new(p[0], p[1], 0.0, 0.0), None),
                 (Kind::Arrow, None) => None,
-                _ => board.parent(&item.id),
+                _ => homes.get(&item.id).and_then(|p| board.get(p)),
             };
             if let Some(s) = inside {
                 parent.insert(item.id.clone(), s.id.clone());
@@ -88,9 +96,18 @@ impl<'a> Desk<'a> {
 
     /// True if a person's hand, or a move this agent does not know of, keeps any of it where it is.
     pub fn is_fixed(&self, id: &str) -> bool {
-        self.unit(id).iter().any(|i| self.held.contains(i) || self.kept.contains(i))
+        self.unit(id).iter().any(|i| self.held.contains(i) || self.kept.contains(i) || self.board.get(i).is_some_and(|i| i.exact))
     }
 
+    /// Moves something because somebody said so, also what stays put otherwise.
+    pub fn move_as_said(&mut self, id: &str, x: f64, y: f64) -> bool {
+        let unit = self.unit(id);
+        let exact: Vec<String> = unit.into_iter().filter(|i| self.board.get(i).is_some_and(|i| i.exact)).collect();
+        exact.iter().for_each(|i| self.board.items.get_mut(i).unwrap().exact = false);
+        let done = self.move_unit(id, x, y);
+        exact.iter().for_each(|i| self.board.items.get_mut(i).unwrap().exact = true);
+        done
+    }
     /// Moves an item, with its contents if it is a section. Refuses if any of it is fixed.
     pub fn move_unit(&mut self, id: &str, x: f64, y: f64) -> bool {
         let r = self.rect(id);
@@ -193,7 +210,7 @@ impl<'a> Desk<'a> {
     /// Next spot inside a section, in reading order. May lie outside its present edge: call `settle` after.
     pub fn spot_inside(&self, section: &str, w: f64, h: f64, skip: &HashSet<String>) -> (f64, f64) {
         let Some(s) = self.board.get(section) else { return (0.0, 0.0) };
-        let (left, top) = (s.x + pad(s), s.y + pad(s));
+        let (left, top) = (s.x + pad(s), s.y + pad_above(s));
         let inside: Vec<Rect> = self
             .parent
             .iter()
@@ -253,7 +270,7 @@ impl<'a> Desk<'a> {
             .filter_map(|(c, _)| self.board.get(c).filter(|i| i.is_solid()).map(outer))
             .collect();
         let (Some(all), Some(s)) = (Rect::around(&inside), self.board.items.get_mut(section)) else { return };
-        let need = all.grow(pad(s));
+        let need = around(&all, s);
         let r = s.rect().union(&need);
         (s.x, s.y, s.w, s.h) = (r.x, r.y, r.w, r.h);
     }
@@ -270,7 +287,7 @@ impl<'a> Desk<'a> {
         let inside: Vec<Rect> = first.filter_map(|c| self.board.get(&c).filter(|i| i.is_solid()).map(outer)).collect();
         let (Some(all), Some(s)) = (Rect::around(&inside), self.board.items.get_mut(section)) else { return };
         let title = crate::look::text_width(&s.text, crate::look::font_size(s.kind, s.size), crate::look::Role::Heading) + 12.0;
-        let r = all.grow(pad(s));
+        let r = around(&all, s);
         (s.x, s.y, s.w, s.h) = (r.x, r.y, r.w.max(crate::look::up(title.min(320.0), 24.0)), r.h);
     }
 

@@ -85,8 +85,9 @@ pub(super) fn chart(out: &mut String, item: &Item, r: &Rect, paint: &Paint) {
     let one = p.marks.iter().any(|m| m.ink == "one");
     let first = if item.color == "ink" || one { paint.text.clone() } else { paint.words(&item.color) };
     for row in &crate::plot::name_rows(item, &crate::table::read(&item.text).0) {
-        write_row(out, item, row, (r.x, r.y + row.y, r.w), false, Inks { first: &first, second: &paint.second, plate: true }, paint);
+        write_row(out, item, row, (r.x, r.y + row.y, r.w), false, Inks { first: &first, second: &paint.second, plate: true, strong: &first }, paint);
     }
+    super::snug::beside(out, item, &crate::plot::name_rows(item, &crate::table::read(&item.text).0), r, paint);
     let _ = write!(out, "<g transform=\"translate({} {})\">", n(r.x), n(r.y));
     if crate::echarts::is(item) {
         match &*crate::echarts::svg(item, paint) {

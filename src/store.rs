@@ -11,6 +11,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Says what the file is and not what the program is called, so a new name does not matter.
 pub const FORMAT: &str = "board 1";
+/// The same with what 0.5.0 and older programs do not know: they say that a newer version made it, and leave the file alone.
+const SECOND: &str = "board 2";
+const SINCE_SECOND: &[&str] = &["snug", "by_hand", "no", "hue", "tag", "lay", "exact", "fill", "line", "letters", "round", "opacity", "path", "sent"];
 /// What version 1 of this program wrote. The same format under another name.
 const FIRST: &str = "ai-whiteboard 1";
 
@@ -86,9 +89,12 @@ pub fn write(id: &str, title: &str, board: &Board, chat: &[Said]) -> String {
     );
     let id = if id.is_empty() { String::new() } else { format!("  \"id\": {},\n", json!(id)) };
     let form = if board.form.is_empty() { String::new() } else { format!("  \"framework\": {},\n", json!(board.form)) };
+    let snug = if board.snug { "  \"snug\": true,\n" } else { "" };
+    let palette = if board.palette.is_empty() { String::new() } else { format!("  \"palette\": {},\n", json!(board.palette)) };
+    let second = board.snug || !board.palette.is_empty() || board.items.values().any(|i| SINCE_SECOND.iter().any(|f| !i.get(f).is_null()));
     format!(
-        "{{\n  \"format\": {},\n{id}  \"title\": {},\n{form}  \"items\": {items},\n  \"chat\": {chat}\n}}\n",
-        json!(FORMAT),
+        "{{\n  \"format\": {},\n{id}  \"title\": {},\n{form}{snug}{palette}  \"items\": {items},\n  \"chat\": {chat}\n}}\n",
+        json!(if second { SECOND } else { FORMAT }),
         json!(title)
     )
 }
@@ -96,13 +102,15 @@ pub fn write(id: &str, title: &str, board: &Board, chat: &[Said]) -> String {
 pub fn read(text: &str) -> Result<Saved, String> {
     let v: Value = serde_json::from_str(text).map_err(|e| format!("it is not valid JSON ({e})"))?;
     match v.get("format").and_then(Value::as_str) {
-        Some(FORMAT | FIRST) => {}
+        Some(FORMAT | SECOND | FIRST) => {}
         Some(f) if f.starts_with("board ") || f.starts_with("ai-whiteboard ") => return Err(format!("it was made by a newer version ({f})")),
         _ => return Err("it is not a whiteboard file (no \"format\")".into()),
     }
     let id = v["id"].as_str().filter(|i| is_page_id(i)).unwrap_or("");
     let mut saved = Saved { id: id.into(), title: v["title"].as_str().unwrap_or("").into(), ..Default::default() };
     saved.board.form = v["framework"].as_str().unwrap_or("").into();
+    saved.board.snug = v["snug"] == json!(true);
+    saved.board.palette = v["palette"].as_str().and_then(crate::palette::read).unwrap_or_default();
     for item in v["items"].as_array().ok_or("it has no \"items\" list")? {
         let item = Item::from_fields(item.as_object().ok_or("an item is not an object")?)?;
         let id = item.id.clone();
@@ -165,6 +173,8 @@ pub struct Keeper {
     pub rescue: crate::rescue::Rescue,
     /// Files that were in this place a moment ago.
     late: Vec<Late>,
+    /// What came into the file and out of it again while this program saved, and is not among the earlier versions yet.
+    pub older: Vec<String>,
 }
 
 pub enum Saving {
@@ -180,11 +190,12 @@ impl Keeper {
         // The real file is written, and a link to it stays one. One that leads nowhere is not followed: in somebody else's repository it
         // could lead anywhere.
         let path = &if path.is_symlink() { crate::home::real(path) } else { path.into() };
+        crate::swap::is_there(path);
         if path.is_symlink() && !path.exists() {
             return Err(format!("{} is a link to a file that is not there.", path.display()));
         }
         let before = stamp(path);
-        let new = |known: Option<String>| Keeper { path: path.into(), known, stamp: before, seen: before, same: String::new(), aside: None, boards: None, rescue: Default::default(), late: vec![] };
+        let new = |known: Option<String>| Keeper { path: path.into(), known, stamp: before, seen: before, same: String::new(), aside: None, boards: None, rescue: Default::default(), late: vec![], older: vec![] };
         match std::fs::read_to_string(path) {
             Ok(text) if text.trim().is_empty() => Ok((new(Some(text)), Saved::default())),
             Ok(text) => {
@@ -198,6 +209,7 @@ impl Keeper {
 
     /// What is in the file now, if that is not what this program knows. Cheap when nothing happened.
     pub fn outside(&mut self) -> io::Result<Option<String>> {
+        self.keep_older();
         let now = stamp(&self.path);
         self.seen = now;
         if now == self.stamp {
@@ -213,13 +225,19 @@ impl Keeper {
             Err(e) => Err(e),
         }
     }
+    /// What cannot be kept now is tried again at the next look.
+    fn keep_older(&mut self) {
+        if let Some(aside) = &self.aside {
+            self.older.retain(|words| crate::home::keep_version(aside, words, "outside").is_err());
+        }
+    }
     /// Whether somebody wrote it less than a second ago.
     pub fn is_fresh(&self) -> bool {
         stamp(&self.path).is_some_and(|s| s.0.elapsed().is_ok_and(|e| e < std::time::Duration::from_secs(1)))
     }
     /// True if there was a file and somebody removed or moved it.
     pub fn is_gone(&self) -> bool {
-        self.known.is_some() && !self.path.exists()
+        self.known.is_some() && !crate::swap::is_there(&self.path) && !self.path.exists()
     }
 
     pub fn save(&mut self, text: &str) -> io::Result<Saving> {
@@ -244,6 +262,9 @@ impl Keeper {
                 }
                 Ok(there) => return Ok(Saving::Outside(there)),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    if swap::is_there(&self.path) {
+                        continue;
+                    }
                     if let Some(new) = self.other_name() {
                         self.path = new;
                         continue;
@@ -265,9 +286,8 @@ impl Keeper {
                 }
                 Put::Other { there, stamp, older } => {
                     self.seen = stamp;
-                    if let (Some(aside), Some(older)) = (&self.aside, older) {
-                        let _ = crate::home::keep_version(aside, &older, "outside");
-                    }
+                    self.older.extend(older);
+                    self.keep_older();
                     return Ok(Saving::Outside(there));
                 }
                 // It went in this moment. Perhaps it has another name now.

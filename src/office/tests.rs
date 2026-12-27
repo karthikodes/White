@@ -498,3 +498,20 @@ fn a_document_says_how_often_something_is_there() {
     let text = String::from_utf8(make("md", &[p], "T").unwrap()).unwrap();
     assert!(text.contains("Orders \u{d7}6"), "{text}");
 }
+
+/// What stands at the right of a name, in a disc or in a heading goes along into documents.
+#[test]
+fn documents_leave_nothing_out() {
+    let h = crate::compact_tests::fresh("compact-office");
+    crate::chalk_tests::scribble(&h, "# Ovens: which one [cost 40 euro]\nClay oven [2.4 GB, only in summer, 2022]:\n  Price [9,400 euro]\n  Ready [tomorrow, maybe later]\n  - A note\n  ! It is loud\nHeat [compare]:\n  | Oak | 35.20 | 37.40 |\n  | Pine | 31.05 | 30.45 |\nFire -> Floor: with care\n");
+    let b = h.state().board.clone();
+    let page = || super::Page { title: "Ovens".into(), board: b.painted().into_owned(), from: None, files: h.files() };
+    for kind in ["md", "docx", "pptx"] {
+        let made = super::make(kind, &[page()], "Ovens").unwrap();
+        let all = if kind == "md" { String::from_utf8(made).unwrap() } else { whole(&made).into_values().collect::<Vec<_>>().join("\n") };
+        for words in ["9,400 euro", "tomorrow", "maybe later", "2.4 GB", "only in summer", "2022", "It is loud", "with care", "40 euro"] {
+            assert!(all.contains(words), "{kind}: {words}");
+        }
+        assert!(kind != "pptx" || all.contains(">-2.20<") && !all.contains("graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\""));
+    }
+}

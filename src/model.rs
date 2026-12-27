@@ -17,19 +17,19 @@ macro_rules! words {
     };
 }
 
-words!(Kind { Box = "box", Text = "text", Note = "note", Section = "section", Arrow = "arrow", Pen = "pen", Image = "image", Table = "table", Legend = "legend" });
-words!(Shape { Rounded = "rounded", Rectangle = "rectangle", Ellipse = "ellipse", Diamond = "diamond", Pill = "pill", Cylinder = "cylinder" });
+words!(Kind { Box = "box", Text = "text", Note = "note", Section = "section", Arrow = "arrow", Pen = "pen", Image = "image", Table = "table", Legend = "legend", Drawing = "drawing" });
+words!(Shape { Rounded = "rounded", Rectangle = "rectangle", Ellipse = "ellipse", Diamond = "diamond", Pill = "pill", Cylinder = "cylinder", Frame = "frame" });
 words!(Style {
     Fill = "fill", Outline = "outline", Dashed = "dashed", Bare = "bare",
     // How a table is shown as a chart.
-    Bars = "bars", Columns = "columns", Stacked = "stacked", Line = "line", Share = "share", Ring = "ring", Dots = "dots", Waterfall = "waterfall", Number = "number", Chart = "chart",
+    Bars = "bars", Columns = "columns", Stacked = "stacked", Line = "line", Share = "share", Ring = "ring", Dots = "dots", Waterfall = "waterfall", Number = "number", Compare = "compare", Chart = "chart",
     // These are drawn by ECharts.
     Funnel = "funnel", Sankey = "sankey", Heatmap = "heatmap", Radar = "radar", Treemap = "treemap", Sunburst = "sunburst", Candles = "candles", Boxplot = "boxplot", Gauge = "gauge", Custom = "custom",
 });
 words!(Heads { End = "end", Both = "both", None = "none" });
 words!(Size { S = "s", M = "m", L = "l", Xl = "xl" });
 words!(Font { Plain = "plain", Hand = "hand", Code = "code" });
-words!(Align { Left = "left", Center = "center" });
+words!(Align { Left = "left", Center = "center", Right = "right" });
 words!(Status { Works = "works", Partly = "partly", Suggested = "suggested", Later = "later" });
 words!(Meaning { Idea = "idea", Step = "step", System = "system", Pain = "pain", Decision = "decision", Question = "question", Task = "task" });
 
@@ -40,13 +40,14 @@ pub const MAX_TABLE: usize = 40_000;
 
 /// Fields that say where an item is, and fields that hold its words.
 /// These are the ones a person protects by holding the item.
-pub const PLACE: &[&str] = &["x", "y", "w", "h", "from", "to", "start", "end", "points", "cols", "from_row", "to_row", "inside"];
+pub const LAYS: &[&str] = &["list", "row", "column", "grid"];
+pub const PLACE: &[&str] = &["x", "y", "w", "h", "from", "to", "start", "end", "points", "cols", "from_row", "to_row", "inside", "path"];
 pub const WORDS: &[&str] = &["text"];
 
 /// More than that is a number to write in words.
 pub const MOST_TIMES: u64 = 9999;
 const FIELDS: &[&str] = &[
-    "kind", "shape", "inside", "same", "x", "y", "w", "h", "cols", "goal", "with", "from", "to", "from_row", "to_row", "start", "end", "heads", "src", "text", "color", "style", "size", "font", "align", "state", "icon", "times", "facts", "meaning",
+    "kind", "shape", "inside", "same", "exact", "fill", "line", "letters", "round", "opacity", "path", "sent", "snug", "by_hand", "no", "hue", "tag", "lay", "x", "y", "w", "h", "cols", "goal", "with", "from", "to", "from_row", "to_row", "start", "end", "heads", "src", "text", "color", "style", "size", "font", "align", "state", "icon", "times", "facts", "meaning",
     "done", "maybe", "points", "z", "by", "edited_by",
 ];
 
@@ -96,6 +97,36 @@ pub struct Item {
     /// For an arrow at a row of a table: the words of its first cell.
     pub from_row: String,
     pub to_row: String,
+    /// Its place and size are as somebody said: nothing moves it or makes it larger, and it may lie on other things. See FREE.md.
+    pub exact: bool,
+    /// The colour inside, or `none`. Empty: as `color` and the look have it. A colour by name follows the look, `#rrggbb` stays as it is.
+    pub fill: String,
+    /// The edge, or the stroke of a path: `none`, or colour, width, dashes and `round`, as in `#5B9DFF 3 12 10`.
+    pub line: String,
+    /// Size of the letters in pixels, and their weight: `35 700`. Empty: by `size`.
+    pub letters: String,
+    /// The corner in pixels.
+    pub round: Option<f64>,
+    /// From 0 to 1.
+    pub opacity: f64,
+    /// Straight and curved lines from the corner of the item: `M0 0L10 0C...Z`. A pen stroke has either this or `points`.
+    pub path: String,
+    /// For a piece of a drawing: what an agent last sent for it, as a short sum, and where that was. So the same line sent again is known,
+    /// whatever somebody has done to the piece since.
+    pub sent: String,
+    /// Laid out and drawn the compact way: words at the left, a number at the right, the name of a section in its frame. See COMPACT.md.
+    pub snug: bool,
+    /// A person has put it where it is, so the compact way lets it stand there.
+    pub by_hand: bool,
+    /// Its number among steps, `3`, or `3/5` in a list, where a line leads from one to the next. White works it out.
+    pub no: String,
+    /// The colour White gives it on a compact board as long as nobody has said one: steps have one each, and so have the parts of a plan.
+    /// Only for the eyes: `look` does not tell it, and it is worked out anew when something is drawn.
+    pub hue: String,
+    /// A word or a number at the right: `new`, `14 km`.
+    pub tag: String,
+    /// How a section lays out what is in it: `list`, `row`, `column` or `grid`. Empty: as fits.
+    pub lay: String,
     /// Which ends of an arrow have a head.
     pub heads: Heads,
     /// The name of a file in the folder next to the board: of a picture, of a page as in "plan.pdf#3", or behind a box.
@@ -204,6 +235,12 @@ pub fn read_color(v: &Value) -> Result<String, String> {
     Err(format!("`color` must be one of {} or a hex colour like #3366cc, not {v}", look.colors.join(", ")))
 }
 
+impl From<bool> for Align {
+    fn from(centre: bool) -> Self {
+        if centre { Align::Center } else { Align::Left }
+    }
+}
+
 impl Item {
     pub fn new(id: &str, kind: Kind) -> Self {
         let (w, h) = match kind {
@@ -245,7 +282,21 @@ impl Item {
             with: String::new(),
             from_row: String::new(),
             to_row: String::new(),
-            heads: Heads::End,
+            exact: false,
+            fill: String::new(),
+            line: String::new(),
+            letters: String::new(),
+            round: None,
+            opacity: 1.0,
+            path: String::new(),
+            sent: String::new(),
+            snug: false,
+            by_hand: false,
+            no: String::new(),
+            hue: String::new(),
+            tag: String::new(),
+            lay: String::new(),
+            heads: if kind == Kind::Pen { Heads::None } else { Heads::End },
             src: String::new(),
             z: 0,
             by: String::new(),
@@ -262,6 +313,20 @@ impl Item {
         !matches!(self.kind, Kind::Arrow | Kind::Legend)
     }
 
+    /// Exact things may be as thin as a line.
+    fn least(&self) -> f64 {
+        if self.exact || self.kind == Kind::Drawing { 0.0 } else { 8.0 }
+    }
+
+    /// Painted plainly: what it says itself and nothing of the look. Everything that White places itself keeps the depth of the look.
+    pub fn is_plain(&self) -> bool {
+        !self.path.is_empty() || self.exact && !(self.fill.is_empty() && self.line.is_empty())
+    }
+    /// Letters as large as somebody said, in lines that do not break, and with no sign in them that means something.
+    pub fn is_literal(&self) -> bool {
+        self.exact && self.kind == Kind::Text && !self.letters.is_empty()
+    }
+
     /// Still waiting for somebody: marked `done: false`, or a kind of thing that stays open until done.
     pub fn is_open(&self) -> bool {
         // What is only suggested waits for a Keep or a Drop, not for its answer.
@@ -275,21 +340,36 @@ impl Item {
     }
 
     /// Which fields this kind of item has.
-    fn uses(&self, field: &str) -> bool {
+    pub fn uses(&self, field: &str) -> bool {
         match field {
             "shape" => self.kind == Kind::Box,
             "inside" => self.from.is_none() || self.to.is_none(),
             "same" => crate::inside::can_hold(self.kind),
             "x" | "y" | "w" | "h" => self.is_solid(),
+            // The place in its own numbers where a drawing begins.
+            "start" if self.kind == Kind::Drawing => true,
             "from" | "to" | "from_row" | "to_row" | "start" | "end" => self.kind == Kind::Arrow,
+            "exact" => self.is_solid() && self.kind != Kind::Drawing,
+            "letters" => matches!(self.kind, Kind::Box | Kind::Note | Kind::Text),
+            "fill" => matches!(self.kind, Kind::Box | Kind::Note | Kind::Section | Kind::Pen),
+            "line" => matches!(self.kind, Kind::Box | Kind::Note | Kind::Section | Kind::Pen | Kind::Text),
+            "round" => self.kind == Kind::Box,
+            "opacity" => matches!(self.kind, Kind::Box | Kind::Note | Kind::Text | Kind::Pen | Kind::Image),
+            "path" => self.kind == Kind::Pen,
+            "snug" => !matches!(self.kind, Kind::Legend | Kind::Drawing | Kind::Pen),
+            "by_hand" => self.is_solid(),
+            "hue" => matches!(self.kind, Kind::Box | Kind::Note | Kind::Section | Kind::Arrow),
+            "no" => matches!(self.kind, Kind::Box | Kind::Note) || matches!(self.kind, Kind::Table | Kind::Text) && self.snug,
+            "tag" => matches!(self.kind, Kind::Box | Kind::Note | Kind::Section),
+            "lay" => self.kind == Kind::Section,
             "cols" | "goal" | "with" => self.kind == Kind::Table,
-            "points" => self.kind == Kind::Pen,
+            "points" => self.kind == Kind::Pen && self.path.is_empty(),
             "facts" => matches!(self.kind, Kind::Box | Kind::Note | Kind::Text | Kind::Section),
             "times" => self.is_solid() && self.kind != Kind::Pen,
-            "heads" => self.kind == Kind::Arrow && self.heads != Heads::End,
+            "heads" => self.kind == Kind::Arrow && self.heads != Heads::End || self.kind == Kind::Pen && self.heads != Heads::None,
             "src" => matches!(self.kind, Kind::Image | Kind::Box),
             "font" => self.font != Font::Plain,
-            "color" | "style" | "size" => self.kind != Kind::Legend,
+            "color" | "style" | "size" => !matches!(self.kind, Kind::Legend | Kind::Drawing),
             _ => true,
         }
     }
@@ -330,6 +410,20 @@ impl Item {
             "with" => word(&self.with),
             "from_row" => word(&self.from_row),
             "to_row" => word(&self.to_row),
+            "exact" => if self.exact { json!(true) } else { Value::Null },
+            "fill" => word(&self.fill),
+            "line" => word(&self.line),
+            "letters" => word(&self.letters),
+            "round" => self.round.map_or(Value::Null, number),
+            "opacity" => if self.opacity >= 1.0 { Value::Null } else { json!((self.opacity * 100.0).round() / 100.0) },
+            "path" => word(&self.path),
+            "sent" => word(&self.sent),
+            "snug" => if self.snug { json!(true) } else { Value::Null },
+            "by_hand" => if self.by_hand { json!(true) } else { Value::Null },
+            "no" => word(&self.no),
+            "hue" => word(&self.hue),
+            "tag" => word(&self.tag),
+            "lay" => word(&self.lay),
             "heads" => json!(self.heads.word()),
             "src" => word(&self.src),
             "z" => json!(self.z),
@@ -350,8 +444,8 @@ impl Item {
             "shape" => self.shape = read_word(field, v, Shape::read, Shape::ALL)?,
             "x" => self.x = read_number(field, v)?,
             "y" => self.y = read_number(field, v)?,
-            "w" => self.w = read_number(field, v)?.max(8.0),
-            "h" => self.h = read_number(field, v)?.max(8.0),
+            "w" => self.w = read_number(field, v)?.max(self.least()),
+            "h" => self.h = read_number(field, v)?.max(self.least()),
             "text" => {
                 let text = match v {
                     Value::Null => String::new(),
@@ -445,6 +539,20 @@ impl Item {
             "with" => self.with = crate::echarts::read_with(v)?,
             "from_row" => self.from_row = v.as_str().unwrap_or("").into(),
             "to_row" => self.to_row = v.as_str().unwrap_or("").into(),
+            "exact" => self.exact = v == true || v == "true",
+            "fill" => self.fill = crate::free::read_fill(v)?,
+            "line" => self.line = crate::free::read_pen(v)?,
+            "letters" => self.letters = crate::free::read_letters(v)?,
+            "round" => self.round = if v.is_null() { None } else { Some(read_number(field, v)?.clamp(0.0, 10_000.0)) },
+            "opacity" => self.opacity = if v.is_null() { 1.0 } else { read_number(field, v)?.clamp(0.0, 1.0) },
+            "path" => self.path = crate::free::read_path(v)?,
+            "sent" => self.sent = v.as_str().filter(|s| s.len() < 60 && s.chars().all(|c| c.is_ascii_hexdigit() || " -.".contains(c))).unwrap_or("").into(),
+            "snug" => self.snug = v == true || v == "true",
+            "by_hand" => self.by_hand = v == true || v == "true",
+            "no" => self.no = v.as_str().filter(|s| s.len() < 12 && s.chars().all(|c| c.is_ascii_digit() || c == '/')).unwrap_or("").into(),
+            "hue" => self.hue = v.as_str().filter(|c| crate::look::look().colors.iter().any(|k| k == c)).unwrap_or("").into(),
+            "tag" => self.tag = v.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(280).collect(),
+            "lay" => self.lay = match v.as_str().unwrap_or("") { "" => String::new(), w if LAYS.contains(&w) => w.into(), w => return Err(format!("`lay` must be one of {}, not \"{w}\"", LAYS.join(", "))) },
             "heads" => self.heads = read_word(field, v, Heads::read, Heads::ALL)?,
             "src" => {
                 let name = v.as_str().unwrap_or("");
@@ -482,6 +590,10 @@ impl Item {
         check_id(id)?;
         let kind = read_word("kind", fields.get("kind").unwrap_or(&Value::Null), Kind::read, Kind::ALL)?;
         let mut item = Item::new(id, kind);
+        // How small it may be depends on this one.
+        if let Some(v) = fields.get("exact") {
+            item.set("exact", v)?;
+        }
         for (field, v) in fields {
             if field != "id" {
                 item.set(field, v).map_err(|e| format!("item \"{id}\": {e}"))?;
@@ -522,10 +634,16 @@ pub struct Board {
     pub items: BTreeMap<String, Item>,
     /// The framework this board follows, by the name of its file. Empty for none.
     pub form: String,
+    /// New things are laid out the compact way.
+    pub snug: bool,
+    /// The palette of the whole board: a name, `#rrggbb`, or empty for the look of whoever sees it.
+    pub palette: String,
     /// Boxes that are open in this view of a board. Only `unfold` makes such boards, and nothing of it is kept.
     pub walls: std::collections::BTreeSet<String>,
     /// The closed boxes in it that hold something: how much, and how much of that is open. Also from `unfold`, and not kept.
     pub inner: BTreeMap<String, (usize, usize)>,
+    /// Pieces of drawings, with the drawing each belongs to. From `unfold`, where they lie among everything else.
+    pub pieces: BTreeMap<String, String>,
     /// The boxes in it that have the inside of another one, with its id and its name. From `unfold` as well.
     pub shares: BTreeMap<String, (String, String)>,
     /// What the numbers in its boxes and sections come to. Also from `unfold`.
@@ -533,6 +651,15 @@ pub struct Board {
 }
 
 impl Board {
+    /// With the colours one sees, where nobody has said one.
+    pub fn painted(&self) -> std::borrow::Cow<'_, Board> {
+        if !self.items.values().any(|i| !i.hue.is_empty() && i.color == "ink") {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut out = self.clone();
+        out.items.values_mut().filter(|i| !i.hue.is_empty() && i.color == "ink").for_each(|i| i.color = i.hue.clone());
+        std::borrow::Cow::Owned(out)
+    }
     pub fn get(&self, id: &str) -> Option<&Item> {
         self.items.get(id)
     }
@@ -605,9 +732,18 @@ impl Board {
     }
 
     pub fn section_at(&self, rect: &Rect, of: Option<&Item>) -> Option<&Item> {
-        self.items
-            .values()
-            .filter(|s| s.kind == Kind::Section && of.is_none_or(|i| i.id != s.id && i.inside == s.inside))
+        self.smallest(self.items.values(), rect, of)
+    }
+    /// The section of each thing that is in one, for whoever needs all of them.
+    pub fn homes(&self) -> std::collections::HashMap<String, String> {
+        let sections: Vec<&Item> = self.items.values().filter(|s| s.kind == Kind::Section).collect();
+        if sections.is_empty() {
+            return Default::default();
+        }
+        self.items.values().filter_map(|i| Some((i.id.clone(), self.smallest(sections.iter().copied(), &i.rect(), Some(i))?.id.clone()))).collect()
+    }
+    fn smallest<'a>(&'a self, all: impl Iterator<Item = &'a Item>, rect: &Rect, of: Option<&Item>) -> Option<&'a Item> {
+        all.filter(|s| s.kind == Kind::Section && of.is_none_or(|i| i.id != s.id && i.inside == s.inside))
             .filter(|s| match of {
                 Some(i) if i.kind == Kind::Section => s.w * s.h > i.w * i.h && s.rect().grow(1.0).contains(rect),
                 _ => s.rect().has(rect.cx(), rect.cy()),
@@ -640,7 +776,8 @@ impl Board {
         if let Some(i) = self.items.get_mut(id) {
             i.x += dx;
             i.y += dy;
-            for p in [&mut i.start, &mut i.end].into_iter().flatten() {
+            // That of a drawing says where its pieces begin, counted from its own 0,0, and that goes along.
+            for p in [&mut i.start, &mut i.end].into_iter().flatten().filter(|_| i.kind != Kind::Drawing) {
                 p[0] += dx;
                 p[1] += dy;
             }

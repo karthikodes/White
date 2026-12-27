@@ -204,7 +204,7 @@ pub fn mermaid(board: &Board, from: Option<&str>) -> String {
             (Kind::Box, _) => ("(", ")"),
             _ => ("[", "]"),
         };
-        let text = if i.kind == Kind::Table { crate::table::read(&i.text).0 } else { outline::words_of(&Item { text: crate::facts::shown(i).into(), ..(*i).clone() }) };
+        let text = if i.kind == Kind::Table { crate::table::read(&i.text).0 } else if i.snug { outline::words_of(i) } else { outline::words_of(&Item { text: crate::facts::shown(i).into(), ..(*i).clone() }) };
         let text = match board.source(&i.id) {
             real if real != i.id => format!("{text}\n(same as {})", board.get(real).map_or(String::new(), outline::name_of)),
             _ => text,

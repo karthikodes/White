@@ -151,12 +151,14 @@ fn plain(kind: Kind) -> bool {
 
 fn paragraphs(item: &Item, first: Role) -> Vec<Paragraph> {
     let size = size_as(item, first);
-    let mut named = item.kind == Kind::Box;
+    let large = item.snug && item.kind == Kind::Text && matches!(item.size, crate::model::Size::L | crate::model::Size::Xl);
+    let caption = item.snug && item.shape == crate::model::Shape::Frame;
+    let mut named = item.kind == Kind::Box || large;
     crate::facts::shown(item)
         .split('\n')
         .enumerate()
         .map(|(n, t)| {
-            if plain(item.kind) {
+            if plain(item.kind) || item.is_literal() {
                 return Paragraph { letters: t.chars().map(|c| (c, 0)).collect(), marks: vec![Mark::default()], lead: None, level: 0.0, size, role: first };
             }
             let spaces = t.len() - t.trim_start_matches(' ').len();
@@ -167,13 +169,17 @@ fn paragraphs(item: &Item, first: Role) -> Vec<Paragraph> {
             };
             // A box is a name in bold with short lines under it, unless it starts with a list.
             named &= n > 0 || lead.is_none();
-            let under = item.kind == Kind::Box && (n > 0 || !named);
+            let under = (item.kind == Kind::Box || large) && (n > 0 || !named);
+            // `Check: a person who looks` in a note: the word that is explained stands out.
+            let bold = n == 0 && item.snug && item.kind == Kind::Note && !rest.contains("**");
+            let named_note = rest.split_once(": ").filter(|(w, _)| bold && w.split(' ').count() <= 4 && w.chars().count() <= 32 && !w.contains(['`', '[', '=', '~', '"'])).map(|(w, t)| format!("**{w}** {t}"));
+            let rest = named_note.as_deref().unwrap_or(rest);
             let (letters, mut marks) = inline(rest);
             // A finished task is crossed out. In a table a tick means yes.
             if matches!(&lead, Some((Lead::Check(true), _))) && item.id != crate::table::CELL {
                 marks.iter_mut().for_each(|m| m.strike = true);
             }
-            Paragraph { letters, marks, lead: lead.map(|l| l.0), level, size: if under && named { look().under[item.size.word()] } else { size }, role: if !under { first } else if named { Role::Under } else { Role::Words } }
+            Paragraph { letters, marks, lead: lead.map(|l| l.0), level, size: if caption { 14.0 } else if under && named && large { 15.5 } else if under && named { look().under[item.size.word()] * if item.letters.is_empty() { 1.0 } else { size / look().sizes["box"][item.size.word()] } } else { size }, role: if caption { Role::Under } else if !under { first } else if named { Role::Under } else { Role::Words } }
         })
         .collect()
 }
@@ -209,7 +215,7 @@ pub fn rows_as(item: &Item, room: f64, first: Role) -> Vec<Row> {
     let all = paragraphs(item, first);
     for (n, p) in all.iter().enumerate() {
         let indent = if p.lead.is_some() { (LEAD * (p.level + 1.0) * p.size * 100.0).round() / 100.0 } else { 0.0 };
-        let (sum, max) = (sums(item, p), room - indent + 0.01);
+        let (sum, max) = (sums(item, p), if item.is_literal() { f64::INFINITY } else { room - indent + 0.01 });
         let wide = |a: usize, b: usize| sum[b] - sum[a];
         let mut lines: Vec<(usize, usize)> = vec![];
         let mut line: Option<(usize, usize)> = None;

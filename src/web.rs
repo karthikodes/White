@@ -9,7 +9,7 @@ use crate::house::{House, Start};
 use crate::hub::{Draw, Drawn, Hub, Mood, Out, Who};
 use crate::model::{Fields, Rect, is_file_name};
 use crate::name::NAME;
-use crate::paint::paint;
+use crate::paint::of;
 use crate::tools::{self, Hands, Tools};
 use axum::Router;
 use axum::body::Body;
@@ -258,7 +258,7 @@ async fn picture_of(State(house): State<Arc<House>>, axum::extract::Path(page): 
         let w = all.w.max(all.h * 1.6).clamp(720.0, 1700.0);
         let place = |from: f64, long: f64, room: f64| if long > room { from } else { from + (long - room) / 2.0 };
         let area = crate::model::Rect::new(place(all.x, all.w, w), place(all.y, all.h, w / 1.6), w, w / 1.6);
-        draw::png(&draw::svg_on(&board, Some(area), paint(q.get("look").map_or("", String::as_str)), false, &files, draw::Ground::Whole), 2.0, 640.0).ok()
+        draw::png(&draw::svg_on(&board, Some(area), of(&board, q.get("look").map_or("", String::as_str)), false, &files, draw::Ground::Whole), 2.0, 640.0).ok()
     });
     match made.await {
         Ok(Some(png)) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], png).into_response(),
@@ -596,6 +596,8 @@ fn hear(house: &Arc<House>, hub: &Arc<Hub>, conn: u64, v: &Value) {
             hub.view(conn, Rect::new(n("x"), n("y"), n("w"), n("h")), v["inside"].as_str().map(str::to_string));
         }
         "name" => hub.rename(conn, &tidy_name(v["name"].as_str().unwrap_or(""))),
+        "wrote" => hub.person_wrote(conn, word("id"), word("gesture")),
+        "palette" => hub.set_palette(conn, v["palette"].as_str().unwrap_or("")),
         "title" => {
             let title: String = v["title"].as_str().unwrap_or("").trim().chars().take(80).collect();
             if !title.is_empty() {
@@ -630,13 +632,13 @@ fn shown(hub: &Hub, q: &HashMap<String, String>) -> crate::model::Board {
 
 async fn export_svg(Page(hub): Page, Query(q): Query<HashMap<String, String>>) -> Response {
     let board = shown(&hub, &q);
-    let p = draw::svg(&board, None, paint(q.get("look").map_or("", String::as_str)), true, &hub.files());
+    let p = draw::svg(&board, None, of(&board, q.get("look").map_or("", String::as_str)), true, &hub.files());
     download(&hub, "image/svg+xml", "svg", p.svg.into_bytes())
 }
 
 async fn export_png(Page(hub): Page, Query(q): Query<HashMap<String, String>>) -> Response {
     let board = shown(&hub, &q);
-    let look = paint(q.get("look").map_or("", String::as_str));
+    let look = of(&board, q.get("look").map_or("", String::as_str));
     let files = hub.files();
     match tokio::task::spawn_blocking(move || draw::png(&draw::svg(&board, None, look, false, &files), 2.0, 8000.0)).await {
         Ok(Ok(png)) => download(&hub, "image/png", "png", png),
@@ -648,7 +650,7 @@ async fn export_png(Page(hub): Page, Query(q): Query<HashMap<String, String>>) -
 fn whole(hub: &Hub, ask: &Value) -> crate::office::Page {
     let (title, board) = {
         let s = hub.state();
-        (s.title.clone(), s.board.kept())
+        (s.title.clone(), s.board.kept().painted().into_owned())
     };
     let mut p = crate::office::Page { from: ask["inside"].as_str().filter(|b| board.get(b).is_some()).map(str::to_string), title, board, files: hub.files() };
     if let Some(from) = p.from.as_deref().and_then(|f| p.board.get(f)) {
@@ -720,7 +722,12 @@ async fn export(State(house): State<Arc<House>>, Page(hub): Page, axum::Json(mut
         let board = h.state().board.clone();
         let inside = ask["inside"].as_str().filter(|b| board.get(b).is_some());
         let open = ask["open"].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), v == &json!(true))).collect()).unwrap_or_default();
-        crate::unfold::unfold(&board, &board.tree(), inside, ask["level"].as_u64().unwrap_or(1) as usize, &open).board
+        let mut seen = crate::unfold::unfold(&board, &board.tree(), inside, ask["level"].as_u64().unwrap_or(1) as usize, &open).board;
+        // On paper nobody sees whose inside it is, so it says that itself.
+        if let Some(i) = inside.and_then(|b| board.get(b)).filter(|_| ask["ids"].is_null()) {
+            crate::compact::head(&mut seen, i);
+        }
+        seen
     };
     let name = title(&hub);
     let board = seen(&hub);
@@ -748,7 +755,10 @@ async fn export(State(house): State<Arc<House>>, Page(hub): Page, axum::Json(mut
             (_, true) => draw::Ground::Smooth,
             _ => draw::Ground::Whole,
         };
-        let look = if kind == "pdf" || ask["paper"] == json!(true) { crate::paint::paper() } else { paint(ask["look"].as_str().unwrap_or("")) };
+        // Paper is white, unless somebody has chosen the colours of this board.
+        let own = pages[0].1.snug && (kind == "pdf" || ask["paper"] == json!(true));
+        let behind = if own && kind == "pdf" && !pages[0].1.palette.is_empty() { draw::Ground::Plain } else { behind };
+        let look = if own { of(&pages[0].1, "day") } else if kind == "pdf" || ask["paper"] == json!(true) { crate::paint::paper() } else { of(&pages[0].1, ask["look"].as_str().unwrap_or("")) };
         let all: Vec<draw::Picture> = pages.iter().map(|(_, b, files)| draw::svg_on(b, None, look, kind == "svg", files, behind)).collect();
         let one = all.first().ok_or("There is nothing on it yet.")?;
         let size = (one.area.w, one.area.h);
@@ -819,11 +829,14 @@ where
         rest.extend_from_slice(&chunk[..got]);
         // Whole lines only, except at the end.
         let whole = if got == 0 { rest.len() } else { rest.iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1) };
-        if whole > 0 {
+        if whole > 0 || got == 0 {
             let lines = String::from_utf8_lossy(&rest[..whole]).into_owned();
             rest.drain(..whole);
             let made = reader.made();
-            let numbered = reader.number(&lines);
+            let mut numbered = reader.number(&lines);
+            if got == 0 {
+                numbered.extend(reader.end());
+            }
             let d = tokio::task::block_in_place(|| hub.draw(&who, &mut reader, numbered, Draw { more: Some(who.key.clone()), ..Default::default() }));
             // What is wrong is said at once: the rest may take a while.
             let said: String = tools::remarks(&d).iter().map(|l| format!("{l}\n")).collect();
@@ -837,14 +850,13 @@ where
             break;
         }
     }
-    let open = reader.end().and_then(|(n, l)| Some(format!("Line {n}: {}", l.err()?)));
     let mut missing = tokio::task::block_in_place(|| tools::undrawn(&hub, &all));
     // The same look at what this made worse as an agent with tools gets.
     if all.step != 0 {
         let after = hub.state().board.clone();
         missing.extend(tokio::task::block_in_place(|| crate::check::worse(&before, &after, false)));
     }
-    let _ = write.write_all(open.iter().chain(&missing).map(|l| format!("{l}\n")).collect::<String>().as_bytes()).await;
+    let _ = write.write_all(missing.iter().map(|l| format!("{l}\n")).collect::<String>().as_bytes()).await;
     // Whoever reads the file next finds it there.
     let form = tokio::task::block_in_place(|| {
         let form = crate::frame::left(&hub, &who).map(|l| format!("{l}\n")).unwrap_or_default();

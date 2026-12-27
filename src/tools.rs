@@ -21,29 +21,32 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const GUIDE: &str = "\
-A whiteboard shared live with a person. Put a whole idea in one draw call: they can undo it as one step. In a box stand a few words, a name and never a \
-sentence, with at most one short line under it. \
-Keep what they arranged. After drawing, say one line and wait, until they are finished. You stay on one page until you name another.";
+A whiteboard shared live with a person. Put a whole idea in one draw call: they can undo it as one step. A box holds a name, never a \
+sentence, and at most one short line under it. \
+Keep what they arranged. Once drawn you are done: answer in your own chat. Only to talk at the board, say and wait. You stay on a page until you name another.";
 
 /// All an agent needs to know of the language. Every agent reads this on every turn, so each word has to earn its place.
 pub const RULES: &str = "one thing per line. Words are names: new ones make an item, known ones mean it.
 API -> Orders: label  also A -> B -> C, <-> both ways, -- plain, ..> dashed
-Backend:  a section, indent what is in it
-Prices:  a table, if rows are indented: | Apples | 3 |. Head first, later only changed rows
-Sales [chart]:  such rows for numbers: over time, compared, parts
-inside Orders:  the inside of a box, indented, for detail, about nine on a level. From elsewhere: Orders / Cache
-! pain  ? question  = decision  * idea  [ ] task  [x] done task  - note
+Offer A:  a section, indent what is in it. Each offer can have its own Price
+Prices:  a table, if rows are indented: | Apples | 3 |. Head first, later changed rows
+Sales [chart]:  such rows for numbers, [compare] two of one unit
+Steps [list]:  numbered
+inside Orders:  the inside of a box, indented, for detail, nine on a level. From elsewhere: Orders / Cache
+! pain  ? question  = decision  * idea  [ ] task  [x] done task  - note  + good
 API: one short line under its name
-Orders [db, icon cart]  details, also of known items: diamond pill db, a colour, \
+Orders [db, icon cart]  details, also of known items: diamond pill db frame, a colour, \
 dashed, works partly later pick hurts done, in Backend, on the page, right of X
-Layer [x6, memory 4 GB, time 3 ms]  six of them, with numbers. White adds up each box and section, so never do it yourself. \
+Layer [x6, memory 4 GB]  six. White adds up each box and section, never you. \
 A limit: Backend [memory 9 GB]
+Depot [14 km, new, since 2022]  any few words
 Step two [same as Step]  shares its inside
 * Gift card [maybe]  your own ideas, also when asked: pale until kept
+drawing Logo:   indented SVG
 Costs [heading]  begins a part  [green] means paid
-Old words => New words  remove X  remove A -> B
-# board title  // for the person
-Quote words with an arrow, colon or bracket. Places and colours only if needed: White lays it out.";
+Old => New words  remove X  remove A -> B
+# Title: a line below [cost $4, palette sunset]
+Quote words with an arrow, colon or bracket. Places and colours only if needed: White does both.";
 
 /// MCP over HTTP, for agents that are given an address and a key instead of a program to start.
 #[derive(Clone)]
@@ -74,7 +77,7 @@ pub fn list() -> Vec<Tool> {
         Tool::new(name, about, schema(s)).with_annotations(ToolAnnotations::new().read_only(reads).destructive(false))
     };
     let names = json!({ "type": "array", "items": { "type": "string" } });
-    let page = json!({ "type": "string", "description": "go to this page of the project and stay there" });
+    let page = json!({ "type": "string", "description": "go to this page" });
     let mut all = vec![
         tool(
             "look",
@@ -92,7 +95,7 @@ pub fn list() -> Vec<Tool> {
         tool("draw", format!("Draw on or change the board with {LANGUAGE}, {RULES}"), json!({ "lines": { "type": "string" }, "page": { "type": "string" }, "new": { "type": "boolean", "description": "make that page" } }), &["lines"], false),
         tool(
             "arrange",
-            "Tidy the board, some items, or the inside of one section or box.".into(),
+            "Tidy the board, some items, or one section or box.".into(),
             json!({
                 "items": names,
                 "as": { "type": "string", "enum": ["flow", "tree", "grid", "columns"] },
@@ -110,14 +113,14 @@ pub fn list() -> Vec<Tool> {
         ),
         tool(
             "wait",
-            "Listen until the person writes, answers or changes something. If nothing is new, call it again until they are finished.".into(),
+            "Only for a talk at the board, not after drawing: hear what the person writes or changes.".into(),
             json!({ "seconds": { "type": "integer" } }),
             &[],
             true,
         ),
         tool(
             "picture",
-            "The board as an image, to check how it looks.".into(),
+            "The board as an image, to see how it looks.".into(),
             json!({ "of": { "type": "string", "description": "an item, section or box" }, "level": { "type": "integer" } }),
             &[],
             true,
@@ -244,7 +247,7 @@ impl Hands {
         let inside = {
             let s = self.hub.state();
             match word(["in", "inside"]).map(|w| change::find_on(&s.board, w)).transpose() {
-                Ok(Some(id)) if s.board.items[&id].kind != Kind::Section && !crate::inside::can_hold(s.board.items[&id].kind) => {
+                Ok(Some(id)) if s.board.items[&id].kind != Kind::Section && (!crate::inside::can_hold(s.board.items[&id].kind) || s.board.is_piece(&id)) => {
                     return Err(format!("\"{id}\" has nothing inside."));
                 }
                 // One that shares an inside has none of its own.
@@ -416,7 +419,7 @@ impl Hands {
             .collect();
         self.hub.agent(who, Mood::Working, "Writing");
         self.hub.agent_says(who, &words.chars().take(2000).collect::<String>(), choices);
-        text(self.with_news(who, vec!["Said. Call wait to hear the answer.".into()]))
+        text(self.with_news(who, vec!["Said. If it was a question, wait hears the answer.".into()]))
     }
 
     async fn picture(&self, who: &Who, args: &Fields) -> CallToolResult {
@@ -455,7 +458,7 @@ impl Hands {
         let board = crate::unfold::unfold(&board, &tree, inside.as_deref(), level, &Default::default()).board;
         let area = rect.or(area.and_then(|id| Some(board.get(&id)?.rect().grow(50.0))));
         // As the person sees it.
-        let look = crate::paint::paint(&self.hub.look.lock().unwrap_or_else(|e| e.into_inner()));
+        let look = crate::paint::of(&board, &self.hub.look.lock().unwrap_or_else(|e| e.into_inner()));
         let files = self.hub.files();
         let drawn = tokio::task::spawn_blocking(move || {
             let p = draw::svg(&board, area, look, false, &files);
@@ -634,7 +637,7 @@ async fn wait(house: &Arc<House>, who: &Who, mut hub: Arc<Hub>, args: &Fields, g
         Heard::Nothing | Heard::Moved => {
             hub.stop_waiting(who);
             if out.is_empty() {
-                out.push("Nothing new. Call wait again to keep listening.".into());
+                out.push("Nothing new. Call wait again only if you two are still talking here.".into());
             }
         }
         Heard::Replaced => out.push("A newer wait took over.".into()),

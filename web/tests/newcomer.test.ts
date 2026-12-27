@@ -340,7 +340,7 @@ test("a look is one click, stays after a reload, and is in the pictures, but no 
     return board();
   };
   await p.click("#look");
-  assert.equal(await p.locator("#pop button").count(), 5);
+  assert.equal(await p.locator("#pop .ways button").count(), 5);
   assert.deepEqual([await press("night"), await press("day"), await press("notebook")], ["#262B33", "#F3F0F9", "#F8EFDF"]);
   // Paper has no night.
   assert.equal(await p.locator('[data-v="night"]').count(), 0);

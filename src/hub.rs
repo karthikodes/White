@@ -27,9 +27,18 @@ pub static RUN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 });
 
 /// Stands for the title of the board where an edit needs an id. No item can have it.
+/// What the board itself says, for a page: its title, its palette, and the looks that go with it.
+fn board_says(s: &State) -> Value {
+    let looks = match (s.board.palette.as_str(), s.board.snug) {
+        ("", false) => json!({}),
+        ("", true) => json!({ "day": crate::palette::value("day"), "night": crate::palette::value("night") }),
+        (p, _) => json!({ "all": crate::palette::value(p) }),
+    };
+    json!({ "t": "title", "title": s.title, "snug": s.board.snug, "palette": s.board.palette, "looks": looks })
+}
 pub const TITLE: &str = "#";
-fn titled(title: &str) -> Fields {
-    Fields::from_iter([("title".to_string(), json!(title))])
+fn titled(title: &str, board: &Board) -> Fields {
+    Fields::from_iter([("title".to_string(), json!(title)), ("palette".to_string(), json!(board.palette)), ("snug".to_string(), json!(board.snug))])
 }
 
 impl Said {
@@ -309,13 +318,19 @@ impl State {
     fn apply(&mut self, edit: &Edit, guard: bool) -> Vec<Edit> {
         let id = &edit.id;
         if id == TITLE {
-            let title = |f: &Option<Fields>| f.as_ref()?.get("title")?.as_str().map(str::to_string);
-            let (Some(from), Some(to)) = (title(&edit.before), title(&edit.after)) else { return vec![] };
-            if guard && from != self.title {
-                return vec![];
+            // The title, the palette and the way of laying out: what the board itself says.
+            let (Some(from), Some(to)) = (&edit.before, &edit.after) else { return vec![] };
+            let was = titled(&self.title, &self.board);
+            for (k, v) in to.iter().filter(|(k, v)| from.get(*k) != Some(v) && (!guard || from.get(*k) == was.get(*k))) {
+                match (k.as_str(), v) {
+                    ("title", Value::String(t)) => self.title = t.clone(),
+                    ("palette", Value::String(p)) => self.board.palette = p.clone(),
+                    ("snug", v) => self.board.snug = v == true,
+                    _ => {}
+                }
             }
-            let was = std::mem::replace(&mut self.title, to.clone());
-            return vec![Edit { id: TITLE.into(), before: Some(titled(&was)), after: Some(titled(&to)) }];
+            let is = titled(&self.title, &self.board);
+            return if is == was { vec![] } else { vec![Edit { id: TITLE.into(), before: Some(was), after: Some(is) }] };
         }
         match (&edit.before, &edit.after) {
             (_, None) => {
@@ -379,6 +394,30 @@ impl State {
                 }
                 self.board.items.insert(id.clone(), item);
                 vec![Edit { id: id.clone(), before: Some(before), after: Some(after) }]
+            }
+        }
+    }
+
+    /// A drawing is as large as its pieces. One that has lost the last one goes.
+    fn enclose_drawings(&mut self, edits: &mut Vec<Edit>) {
+        if !self.board.has_drawings() {
+            return;
+        }
+        let home = |f: &Option<Fields>| f.as_ref().and_then(|f| f.get("inside")).and_then(Value::as_str).map(str::to_string);
+        let mut all: Vec<String> = edits.iter().flat_map(|e| [home(&e.before), home(&e.after), self.board.get(&e.id).and_then(|i| i.inside.clone())]).flatten().collect();
+        all.sort();
+        all.dedup();
+        for id in all {
+            let Some(old) = self.board.get(&id).filter(|d| d.kind == Kind::Drawing) else { continue };
+            let mut new = old.clone();
+            if !crate::free::enclose(&mut new, self.board.items.values().filter(|i| i.inside.as_ref() == Some(&id))) {
+                edits.extend(self.apply(&Edit { id, before: Some(Map::new()), after: None }, false));
+                continue;
+            }
+            let (before, after) = self.board.items[&id].difference(&new);
+            if !after.is_empty() {
+                self.board.items.insert(id.clone(), new);
+                edits.push(Edit { id, before: Some(before), after: Some(after) });
             }
         }
     }
@@ -722,7 +761,7 @@ impl Hub {
             self.dirty.notify_one();
         }
         if !other.title.is_empty() && other.title != s.title {
-            edits.push(Edit { id: TITLE.into(), before: Some(titled(&s.title)), after: Some(titled(&other.title)) });
+            edits.push(Edit { id: TITLE.into(), before: Some(titled(&s.title, &s.board)), after: Some(titled(&other.title, &s.board)) });
         }
         for (id, old) in &s.board.items {
             match other.board.items.get(id) {
@@ -936,7 +975,8 @@ impl Hub {
     }
 
     /// The one place where a change becomes a step, and everybody hears of it.
-    fn record(&self, s: &mut State, who: &Who, label: &str, edits: Vec<Edit>, gesture: Option<String>, origin: Option<(u64, u64)>) -> Option<u64> {
+    fn record(&self, s: &mut State, who: &Who, label: &str, mut edits: Vec<Edit>, gesture: Option<String>, origin: Option<(u64, u64)>) -> Option<u64> {
+        s.enclose_drawings(&mut edits);
         let mut message = Map::new();
         message.insert("t".into(), json!("change"));
         message.insert("who".into(), json!(who.name));
@@ -988,7 +1028,7 @@ impl Hub {
         message.insert("step".into(), json!(id));
         self.tell(None, Value::Object(message));
         if edits_title {
-            self.tell(None, json!({ "t": "title", "title": s.title }));
+            self.tell(None, board_says(s));
         }
         if !who.agent {
             s.last_person_change = Some(Instant::now());
@@ -1034,7 +1074,48 @@ impl Hub {
             };
             edits.extend(s.apply(&edit, false));
         }
+        // What was tidied says itself that nobody has put it there.
+        let tidied: HashSet<&str> = ops.iter().filter(|op| op["to"].get("by_hand").is_some()).filter_map(|op| op["set"].as_str()).collect();
+        self.after_hand(&mut s, &mut edits, &tidied);
         self.record(&mut s, &who, "", edits, gesture, Some((conn, n)));
+    }
+    /// On a compact board what a person moves stays where it is put, and steps and lists get their numbers anew. A board whose things
+    /// were tidied the compact way is a compact one from then on.
+    fn after_hand(&self, s: &mut State, edits: &mut Vec<Edit>, tidied: &HashSet<&str>) {
+        let said = |e: &Edit, k: &str| e.after.as_ref().is_some_and(|f| f.contains_key(k));
+        if !s.board.snug && edits.iter().any(|e| e.before.is_some() && e.after.as_ref().is_some_and(|f| f.get("snug") == Some(&json!(true)))) {
+            let now = titled(&s.title, &s.board);
+            let mut to = now.clone();
+            to.insert("snug".into(), json!(true));
+            edits.extend(s.apply(&Edit { id: TITLE.into(), before: Some(now), after: Some(to) }, false));
+        }
+        if !s.board.snug {
+            return;
+        }
+        let moved: Vec<String> = edits.iter().filter(|e| e.id != TITLE && !tidied.contains(e.id.as_str())).filter(|e| said(e, "x") || said(e, "y") || (said(e, "w") || said(e, "h")) && !["text", "tag", "facts", "shape", "size", "kind", "font", "letters", "lay"].iter().any(|k| said(e, k))).map(|e| e.id.clone()).collect();
+        for id in moved {
+            if s.board.get(&id).is_some_and(|i| i.snug && !i.by_hand && i.is_solid()) {
+                edits.extend(s.apply(&Edit { id, before: Some(Map::new()), after: Some(Fields::from_iter([("by_hand".to_string(), json!(true))])) }, false));
+            }
+        }
+        // A part that becomes a list has lines in it.
+        for id in edits.iter().filter(|e| e.before.is_some() && said(e, "lay")).map(|e| e.id.clone()).collect::<Vec<_>>() {
+            let mut to = s.board.clone();
+            crate::compact::as_list(&mut to, &id);
+            for (id, i) in to.items.iter().filter(|(id, i)| s.board.get(id).is_some_and(|o| o.style != i.style)).map(|(id, i)| (id.clone(), i.style)).collect::<Vec<_>>() {
+                edits.extend(s.apply(&Edit { id, before: Some(Map::new()), after: Some(Fields::from_iter([("style".to_string(), json!(i.word()))])) }, false));
+            }
+        }
+        // A drag alone changes no order but that of a list.
+        let order = edits.iter().any(|e| e.after.is_none() || e.before.is_none() || ["from", "to", "inside", "lay", "style", "kind", "text", "tag", "facts"].iter().any(|k| said(e, k)));
+        if !order && !s.board.items.values().any(|i| i.lay == "list") {
+            return;
+        }
+        let tree = s.board.tree();
+        let new: Vec<(String, String)> = s.board.levels().iter().flat_map(|l| crate::compact::numbers(&s.board.level(&tree, l.as_deref()))).collect();
+        for (id, no) in new {
+            edits.extend(s.apply(&Edit { id, before: Some(Map::new()), after: Some(Fields::from_iter([("no".to_string(), json!(no))])) }, false));
+        }
     }
 
     /// A change worked out for an agent on a copy of the board. `work` gets the board as it is now.
@@ -1077,9 +1158,11 @@ impl Hub {
                 || s.board.parent(id).is_some_and(|p| !mine.contains(&p.id) || strange(&p.id))
         };
         let work = reader.take(&s.board, lines, &changed);
+        let palette = work.palette.clone();
         let mut drawn = Drawn { problems: work.problems, notes: work.notes, ..Default::default() };
         let ctx = Context {
             agent: &who.name,
+            by_person: false,
             person: &person,
             held: &held,
             untold: &untold,
@@ -1104,9 +1187,20 @@ impl Hub {
         };
         report.added.retain(|id| !ctx.again.contains(id));
         // Big drawings are laid out by the program itself, and small mistakes in them are not worth the time.
+        let mut after = after;
+        if let Some(p) = palette {
+            after.palette = p;
+        }
+        for (id, i) in after.items.iter().filter(|(id, i)| crate::compact::hidden(i) && s.board.get(id).is_none_or(|o| !crate::compact::hidden(o))) {
+            let _ = id;
+            drawn.notes.push((0, format!("the heading \"{}\" has nothing below it yet, so it is not shown until something is", change::short(&i.text, 60))));
+        }
+        // A first line that has become the title of the board names a page that has no name yet.
+        let named = after.items.values().find(|i| i.inside.is_none() && crate::snug::is_title(i)).filter(|i| work.title.is_none() && s.title.starts_with("New ") && s.board.get(&i.id).is_none_or(|o| !crate::snug::is_title(o)));
+        let title = work.title.or_else(|| Some(crate::office::words(named?.text.split('\n').next()?)));
         let before = (who.agent && how.more.is_none() && !work.input.is_empty() && after.items.len() < 1500).then(|| s.board.clone());
         let doing = work.doing.unwrap_or_default();
-        let (report, step) = self.put_in_place(&mut s, who, &doing, work.title, how.more, after, report, &held, &untold);
+        let (report, step) = self.put_in_place(&mut s, who, &doing, title, how.more, after, report, &held, &untold);
         let kind = |id: &String| s.board.get(id).map(|i| i.kind);
         let (arrows, items) = report.added.iter().filter(|i| kind(i) != Some(Kind::Legend)).partition::<Vec<&String>, _>(|i| kind(i) == Some(Kind::Arrow));
         (drawn.items, drawn.arrows) = (items.len(), arrows.len());
@@ -1126,8 +1220,10 @@ impl Hub {
     ) -> (Report, u64) {
         let person = s.person();
         let mut edits = vec![];
-        if let Some(t) = title.map(|t| change::short(&t, 80)).filter(|t| !t.is_empty() && *t != s.title) {
-            edits.push(Edit { id: TITLE.into(), before: Some(titled(&s.title)), after: Some(titled(&t)) });
+        let to = titled(&title.map(|t| change::short(&t, 80)).filter(|t| !t.is_empty()).unwrap_or(s.title.clone()), &after);
+        let from = titled(&s.title, &s.board);
+        if from != to {
+            edits.push(Edit { id: TITLE.into(), before: Some(from), after: Some(to) });
         }
         for id in report.added.iter().filter(|id| s.board.get(id).is_none()) {
             edits.push(Edit { id: id.clone(), before: None, after: Some(after.items[id].fields()) });
@@ -1236,7 +1332,7 @@ impl Hub {
             "t": "change", "who": who.name, "agent": false, "ops": wire(&done), "turned": { "step": id, "undone": undo },
         }));
         if done.iter().any(|e| e.id == TITLE) {
-            self.tell(None, json!({ "t": "title", "title": s.title }));
+            self.tell(None, board_says(s));
         }
         self.dirty.notify_one();
         self.wake();
@@ -1298,6 +1394,7 @@ impl Hub {
             "board": self.id,
             "run": *RUN,
             "title": s.title,
+            "about": board_says(&s),
             "look": self.shared.get().and_then(|s| s.look()),
             "file": self.file().display().to_string(),
             "items": s.board.in_order().iter().map(|i| i.fields()).collect::<Vec<_>>(),
@@ -1354,9 +1451,30 @@ impl Hub {
     pub fn set_title(&self, conn: u64, title: &str) {
         let mut s = self.state();
         let Some(who) = s.pages.get(&conn).and_then(|p| p.who.clone()) else { return };
-        let edit = Edit { id: TITLE.into(), before: Some(titled(&s.title)), after: Some(titled(title)) };
+        self.title_is(&mut s, &who, title);
+    }
+    pub fn call_it(&self, who: &Who, title: &str) {
+        self.title_is(&mut self.state(), who, title);
+    }
+    fn title_is(&self, s: &mut State, who: &Who, title: &str) {
+        let edit = Edit { id: TITLE.into(), before: Some(titled(&s.title, &s.board)), after: Some(titled(title, &s.board)) };
         if s.title != title {
             let done = s.apply(&edit, false);
+            self.record(s, who, "", done, None, None);
+        }
+    }
+
+    /// The palette of the whole board, for everybody who sees it. One undo step.
+    pub fn set_palette(&self, conn: u64, palette: &str) {
+        let mut s = self.state();
+        let Some(who) = s.pages.get(&conn).and_then(|p| p.who.clone()) else { return };
+        let Some(palette) = (if palette.is_empty() { Some(String::new()) } else { crate::palette::read(palette) }) else { return };
+        if s.board.palette != palette {
+            let now = titled(&s.title, &s.board);
+            let mut to = now.clone();
+            to.insert("palette".into(), json!(palette));
+            let done = s.apply(&Edit { id: TITLE.into(), before: Some(now), after: Some(to) }, false);
+            // Dragging over a wheel of colours is one step.
             self.record(&mut s, &who, "", done, None, None);
         }
     }
@@ -1372,10 +1490,11 @@ impl Hub {
         let Some(who) = who else { return };
         let styles = crate::styles::Styles::of_page(self);
         let _at_hand = styles.at_hand();
-        let Some(pasted) = crate::paste::read(text) else {
+        let Some(pasted) = crate::paste::read(text, self.state().board.snug) else {
             return self.tell(Some(conn), json!({ "t": "answer", "n": n, "words": true }));
         };
         let mut reader = Reader::apart();
+        reader.snug = self.state().board.snug;
         reader.base = level.clone();
         let drawn = self.draw(&who, &mut reader, pasted.lines, Draw { more: None, at, down: pasted.down, level });
         self.tell(Some(conn), json!({ "t": "answer", "n": n, "made": drawn.report.added, "problems": drawn.problems.len() }));
@@ -1427,15 +1546,31 @@ impl Hub {
         }
     }
 
+    /// Somebody has written into something on a compact board, and it may be larger or smaller now: the rest makes room, in the same step.
+    pub fn person_wrote(&self, conn: u64, id: &str, gesture: &str) {
+        let mut s = self.state();
+        let Some(who) = s.pages.get(&conn).and_then(|p| p.who.clone()) else { return };
+        if !s.board.snug || s.board.get(id).is_none_or(|i| !i.snug || i.by_hand) || s.board.is_piece(id) {
+            return;
+        }
+        let level = s.board.tree().home(id).map(str::to_string);
+        let mut after = s.board.clone();
+        crate::compact::settle(&s.board, &mut after, &HashSet::new(), &[], &HashSet::new(), &HashSet::from([level]));
+        let edited: Vec<String> = after.items.iter().filter(|(id, i)| s.board.get(id) != Some(i)).map(|(id, _)| id.clone()).collect();
+        if !edited.is_empty() {
+            self.put_in_place(&mut s, &who, "", None, Some(gesture.into()), after, Report { edited, ..Default::default() }, &HashSet::new(), &HashMap::new());
+        }
+    }
+
     /// Where things would go if they were tidied. Nothing moves before the person says so.
     pub fn person_tidy(&self, conn: u64, n: u64, ids: &[String], how: &str) {
         let forms = crate::frame::rows(self, "");
         let s = self.state();
         let input = Fields::from_iter([("items".to_string(), json!(ids)), ("as".to_string(), json!(how))]);
-        let ctx = Context { level: s.level_of(conn), forms: &forms, ..Default::default() };
+        let ctx = Context { level: s.level_of(conn), forms: &forms, by_person: true, ..Default::default() };
         let answer = match change::tidy(&s.board, &input, &ctx) {
             Ok((after, _)) => {
-                let moved = after.items.iter().filter(|(id, i)| s.board.get(id).is_some_and(|o| o.rect() != i.rect() || o.start != i.start || o.end != i.end));
+                let moved = after.items.iter().filter(|(id, i)| s.board.get(id).is_some_and(|o| o != *i));
                 let places: Map<String, Value> = moved.map(|(id, i)| (id.clone(), Value::Object(s.board.items[id].difference(i).1))).collect();
                 json!({ "t": "answer", "n": n, "places": places })
             }

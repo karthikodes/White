@@ -8,6 +8,7 @@ export const SHAPE_ICONS: Record<Shape, string> = {
   pill: `<rect x="2" y="5.5" width="16" height="9" rx="4.5"/>`,
   ellipse: `<ellipse cx="10" cy="10" rx="8" ry="5.8"/>`,
   diamond: `<path d="M10 2.6 17.8 10 10 17.4 2.2 10z"/>`,
+  frame: `<rect x="3" y="3.2" width="14" height="9.4" rx="2.4"/><path d="M6 16.4h8"/>`,
   cylinder: `<path d="M4 5.6c0-1.6 2.7-2.6 6-2.6s6 1 6 2.6v8.8c0 1.6-2.7 2.6-6 2.6s-6-1-6-2.6zM4 5.6c0 1.6 2.7 2.6 6 2.6s6-1 6-2.6"/>`,
 };
 export const LINES = {
@@ -29,6 +30,7 @@ export const LINES = {
   column: `<rect x="2.8" y="3.5" width="14.4" height="13" rx="2"/><path d="M7.8 3.5h4.4v13H7.8z" fill="currentColor"/>`,
   left: "M3 5h14M3 10h8M3 15h11",
   centre: "M3 5h14M6 10h8M4.5 15h11",
+  right: "M3 5h14M9 10h8M6 15h11",
   list: `<path d="M8 5h9M8 10h9M8 15h9"/><g fill="currentColor" stroke="none"><circle cx="4" cy="5" r="1.4"/><circle cx="4" cy="10" r="1.4"/><circle cx="4" cy="15" r="1.4"/></g>`,
   tasks: "M9.5 5.5H17M9.5 14.5H17M2.8 5.4l1.5 1.5 2.7-3M3 12.4h4v4H3z",
   link: "M8.4 11.6a3.2 3.2 0 0 0 4.6 0l2.6-2.6a3.2 3.2 0 0 0-4.6-4.6l-1 1M11.6 8.4a3.2 3.2 0 0 0-4.6 0L4.4 11a3.2 3.2 0 0 0 4.6 4.6l1-1",

@@ -7,6 +7,7 @@ mod excel;
 mod markdown;
 mod outline;
 mod slides;
+mod snug;
 #[cfg(test)]
 mod tests;
 mod word;
@@ -215,6 +216,6 @@ fn picture(files: &std::path::Path, item: &crate::model::Item) -> Option<(Vec<u8
     }
     let mut alone = Board::default();
     alone.items.insert(item.id.clone(), crate::model::Item { inside: None, ..item.clone() });
-    let made = crate::draw::svg_on(&alone, Some(item.rect()), crate::paint::paper(), false, files, crate::draw::Ground::Nothing);
+    let made = crate::draw::svg_on(&alone, Some(item.rect()), if item.snug { crate::palette::paint("day") } else { crate::paint::paper() }, false, files, crate::draw::Ground::Nothing);
     Some((crate::draw::png(&made, 3.0, 4000.0).ok()?, "png"))
 }

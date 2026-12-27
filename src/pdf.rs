@@ -11,6 +11,19 @@ use std::fmt::Write;
 const POINT: f32 = 0.75;
 const LARGEST: f32 = 14_400.0;
 
+/// One colour for a paint, and how much one sees of it. The middle stands for a fade: on a document nobody misses it.
+fn flat(paint: &usvg::Paint) -> (usvg::Color, f32) {
+    let stops = match paint {
+        usvg::Paint::Color(c) => return (*c, 1.0),
+        usvg::Paint::LinearGradient(g) => g.stops(),
+        usvg::Paint::RadialGradient(g) => g.stops(),
+        usvg::Paint::Pattern(_) => return (usvg::Color::black(), 1.0),
+    };
+    let (Some(a), Some(b)) = (stops.first(), stops.last()) else { return (usvg::Color::black(), 1.0) };
+    let mid = |x: u8, y: u8| ((x as u16 + y as u16) / 2) as u8;
+    let (p, q) = (a.color(), b.color());
+    (usvg::Color::new_rgb(mid(p.red, q.red), mid(p.green, q.green), mid(p.blue, q.blue)), (a.opacity().get() + b.opacity().get()) / 2.0)
+}
 /// One page for each picture.
 pub fn write(pages: &[Picture], title: &str) -> Result<Vec<u8>, String> {
     let mut file = File::default();
@@ -223,13 +236,7 @@ impl Page<'_> {
         }
     }
     fn ink(&mut self, paint: &usvg::Paint, line: bool) {
-        // The paper look has no fades. Should one come, its first colour stands for it.
-        let c = match paint {
-            usvg::Paint::Color(c) => *c,
-            usvg::Paint::LinearGradient(g) => g.stops().first().map_or(usvg::Color::black(), |s| s.color()),
-            usvg::Paint::RadialGradient(g) => g.stops().first().map_or(usvg::Color::black(), |s| s.color()),
-            usvg::Paint::Pattern(_) => usvg::Color::black(),
-        };
+        let c = flat(paint).0;
         let _ = write!(self.out, "{} {} ", [c.red, c.green, c.blue].map(|v| n(v as f32 / 255.0)).join(" "), if line { "RG" } else { "rg" });
     }
     fn veil(&mut self, much: f32) {
@@ -242,14 +249,14 @@ impl Page<'_> {
             return;
         }
         if let Some(f) = p.fill() {
-            self.veil(veil * f.opacity().get());
+            self.veil(veil * f.opacity().get() * flat(f.paint()).1);
             self.ink(f.paint(), false);
             self.shape(p.data(), at);
             self.out.push_str(if f.rule() == usvg::FillRule::EvenOdd { "f*\n" } else { "f\n" });
         }
         if let Some(s) = p.stroke() {
             let k = (at.sx * at.sy - at.kx * at.ky).abs().sqrt();
-            self.veil(veil * s.opacity().get());
+            self.veil(veil * s.opacity().get() * flat(s.paint()).1);
             self.ink(s.paint(), true);
             let dash: Vec<String> = s.dasharray().unwrap_or_default().iter().map(|d| n(d * k)).collect();
             let cap = match s.linecap() { usvg::LineCap::Butt => 0, usvg::LineCap::Round => 1, usvg::LineCap::Square => 2 };

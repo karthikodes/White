@@ -1,13 +1,15 @@
 // Writing in place: a text field laid exactly over the item, with the same letters and line breaks.
-import { LINE, fontSize, heightFor, insets, role, title, up, type Item, type Size } from "./look.ts";
+import { hueOf, LINE, fontSize, heightFor, role, sidesOf, sizeAs, title, up, type Item, type Size } from "./look.ts";
 import { leadOf, natural as naturalWidth, safe } from "./rich.ts";
 import { drawnWays, labelBox } from "./draw.ts";
-import { bodyOf, faceOf, inWords, paint } from "./paint.ts";
+import { bodyOf, faceOf, inWords, own, paint } from "./paint.ts";
 import { branch, quick } from "./more.ts";
 import { isChart } from "./chart.ts";
 import { refit } from "./plot.ts";
+import { PAD as SNUG_PAD, band, headingSize, isRow, isTitle, placeOf } from "./snug.ts";
+import { isLiteral, letters as lettersOf, refit as rehang } from "./free.ts";
 import { renamed, step, withWords, wordsOf } from "./cells.ts";
-import { PAD, at as cell, grid, part, read, widened } from "./table.ts";
+import { DIFFERENCE, at as cell, grid, padding, part, read, widened } from "./table.ts";
 import { app, commit, hold, items, newId, on, select, selection, send, tell, preview, stands, hooks, opened, view, type Op } from "./state.ts";
 
 const field = document.querySelector<HTMLTextAreaElement>("#words")!;
@@ -16,14 +18,18 @@ let before = "";
 let timer = 0;
 
 /** Size that fits the words. A text item also follows its widest line until somebody sets a width. */
-export function fitted(i: Item, wasNatural: boolean): { w?: number; h?: number; cols?: number[] } {
+export function fitted(i: Item, wasNatural: boolean): { x?: number; y?: number; w?: number; h?: number; cols?: number[] } {
+  // What is exact keeps the size somebody gave it, and lines of letters of a given size stay where they hang.
+  if (isLiteral(i)) return rehang(items.get(i.id) ?? i, i);
+  if (i.exact && i.kind !== "table") return {};
   if (i.kind === "text") {
     const limit = (460 * fontSize(i.kind, i.size)) / 15.5;
     const w = wasNatural ? Math.ceil(Math.min(naturalWidth(i), limit) + 3) : i.w;
     const h = heightFor({ ...i, w });
+    if (i.snug) return { w: isTitle(i) ? Math.max(i.w, w) : w, h };
     return { w, h: i.size === "l" || i.size === "xl" ? up(h, 12) : h };
   }
-  if (i.kind === "box" || i.kind === "note") return { h: Math.max(i.h, up(heightFor(i), 24)) };
+  if (i.kind === "box" || i.kind === "note") return { h: Math.max(i.h, i.snug ? heightFor(i) : up(heightFor(i), 24)) };
   if (isChart(i)) return refit(items.get(i.id) ?? i, { ...i });
   if (i.kind === "table") {
     // Always told, also when it grew a moment ago on this screen only.
@@ -46,7 +52,7 @@ let rest: string[] | null = null;
 
 export function startEditing(id: string, how: { gesture?: string; from?: string; over?: string[]; words?: string } = {}): void {
   const i = items.get(id);
-  if (!i || i.kind === "pen" || i.kind === "image") return;
+  if (!i || i.kind === "pen" || i.kind === "image" || i.kind === "drawing") return;
   if (stands.has(id)) return hooks.note("This arrow stands for one further inside. Open the box to change it.");
   if (app.editing) stopEditing();
   // The numbers of a chart are written beside it. Only its name stands on it.
@@ -87,8 +93,8 @@ function lay(): void {
   const i = items.get(app.editing ?? "");
   if (!i) return;
   // The letters of the look, a little larger or smaller than those lines are broken with.
-  const which = i.kind !== "table" ? role(i) : cell.row < 0 ? "heading" : part(i, cell.row, cell.column, read(i.text).rows[cell.row]?.[cell.column] ?? "");
-  const [f, scale] = faceOf(i.kind === "arrow" ? "plain" : i.font, which, false), line = (i.kind === "table" && cell.row < 0 ? fontSize("text", i.size === "s" ? "m" : i.size === "m" ? "l" : "xl") : fontSize(i.kind, i.size)) * LINE, size = (line / LINE) * scale;
+  const which = i.snug && (i.kind === "section" || (i.kind === "table" && cell.row < 0)) ? "name" : i.kind !== "table" ? role(i) : cell.row < 0 ? "heading" : part(i, cell.row, cell.column, read(i.text).rows[cell.row]?.[cell.column] ?? "");
+  const [f, scale] = faceOf(i.kind === "arrow" ? "plain" : i.font, which, false), line = (i.kind === "table" && cell.row < 0 ? (i.snug ? headingSize(i) : fontSize("text", i.size === "s" ? "m" : i.size === "m" ? "l" : "xl")) : i.snug ? sizeAs(i, which) : lettersOf(i)?.[0] ?? fontSize(i.kind, i.size)) * LINE, size = (line / LINE) * scale;
   const letters = { fontSize: `${size}px`, fontWeight: f.weight, fontFamily: f.family, lineHeight: `${line}px` };
   let x = 0, y = 0, w = 0, h = 0, color = paint.text, align = "left";
   if (i.kind === "arrow") {
@@ -101,30 +107,37 @@ function lay(): void {
     y = r.label[1] - h / 2 + 3;
     align = "center";
   } else if (i.kind === "table") {
-    const g = grid(i), [r, k] = [cell.row, cell.column], name = r < 0;
+    const g = grid(i), PAD = padding(i), more = cell.row >= 0 && g.wise?.bars[cell.column] ? DIFFERENCE : 0, [r, k] = [cell.row, cell.column], name = r < 0;
     x = i.x + (name ? 0 : g.xs[k]! + PAD[0]);
-    w = name ? i.w : g.xs[k + 1]! - g.xs[k]! - 2 * PAD[0] + 1;
+    w = name ? i.w : g.xs[k + 1]! - g.xs[k]! - 2 * PAD[0] - more + 1;
     y = i.y + (name ? (g.ys[0] ? 0 : -line - 8) : g.ys[r]! + PAD[1]);
     Object.assign(field.style, { width: `${w}px`, height: "0", ...letters });
     h = Math.max(line, field.scrollHeight) + 2;
     if (!name) align = g.sides[r]![k]!;
     color = which === "head" ? paint.head : which === "hurts" ? paint.coral : paint.text;
   } else {
-    const [side, above, below] = insets(i);
-    x = i.x + side;
-    w = i.w - 2 * side + 1;
+    const sides = sidesOf(i), [left, , above, below] = sides, at = placeOf(i, i, 0, sides);
+    x = i.x + left;
+    w = at.room + 1;
     // With its signs a line is wider than without them.
     const wide = Math.max(0, ...field.value.split("\n").map((l) => [...l].reduce((sum, c) => sum + f.wide(c) * size, 0)));
     if (i.kind === "text" && natural) w = Math.max(w, Math.min(wide, (460 * size) / 15.5) + size, 60);
-    if (i.kind === "section") [x, w] = [i.x + 4, Math.max(60, i.w - 8, Math.min(wide + size, 400))];
+    if (i.kind === "section") [x, w] = i.snug ? [i.x + SNUG_PAD + 4, i.w - 2 * SNUG_PAD - 8] : [i.x + 4, Math.max(60, i.w - 8, Math.min(wide + size, 400))];
     Object.assign(field.style, { width: `${w}px`, height: "0", ...letters });
     const total = Math.max(line, field.scrollHeight);
     h = total + 2;
-    y = i.kind === "section" ? (i.text.trim() ? title({ ...i, text: field.value || i.text }).y : i.y - line - 8) : i.y + above + Math.max(0, (i.h - above - below - total) / 2);
-    align = i.align ?? (i.kind === "box" ? "center" : "left");
+    y = i.kind === "section" && i.snug ? i.y + (band({ ...i, text: "x" }) + 3 - line) / 2 : i.snug && !i.exact ? placeOf(i, i, total, sides).y : i.kind === "section" ? (i.text.trim() ? title({ ...i, text: field.value || i.text }).y : i.y - line - 8) : i.y + above + Math.max(0, (i.h - above - below - total) / 2);
+    align = i.align ?? (i.kind === "box" && !isRow(i) ? "center" : "left");
     // The name of a box one looks into stands at its top left.
     if (opened.has(i.id)) [x, y, w, align] = [i.x + 26, i.y + 27 - line / 2, i.w - 52, "left"];
-    color = opened.has(i.id) ? paint.text : i.kind === "box" || i.kind === "note" ? bodyOf(i).text : i.kind === "section" && i.color === "ink" ? paint.text : inWords(i.color);
+    color = opened.has(i.id) ? paint.text : i.kind === "box" || i.kind === "note" ? bodyOf(i).text : i.kind === "section" && hueOf(i) === "ink" ? paint.text : inWords(hueOf(i));
+  }
+  if (isLiteral(i)) {
+    // Its lines do not break, and hang where they hung.
+    const more = Math.max(w, ...field.value.split("\n").map((l) => [...l].reduce((sum, c) => sum + f.wide(c) * size, 0))) + size;
+    x = align === "center" ? i.x + i.w / 2 - more / 2 : align === "right" ? i.x + i.w - more : i.x;
+    w = more;
+    color = own(hueOf(i), true);
   }
   Object.assign(field.style, {
     transform: `translate(${(x - view.x) * view.zoom}px, ${(y - view.y) * view.zoom}px) scale(${view.zoom})`,
@@ -177,6 +190,8 @@ export function stopEditing(): void {
     else commit([{ remove: id }], gesture);
     select([grown]);
   } else if (i?.kind === "text" && !i.text.trim()) commit([{ remove: id }], before === "" ? gesture : undefined);
+  // On a compact board the others make room for it, as part of the same step.
+  if (i && app.snug && i.snug && !i.by_hand && i.text !== before && items.has(id)) send({ t: "wrote", id, gesture });
   document.querySelector<HTMLCanvasElement>("#board")!.focus({ preventScroll: true });
   tell("paint", "select");
 }
@@ -311,9 +326,13 @@ export function restyle(ids: Iterable<string>, to: Partial<Item>): void {
     const i = items.get(id);
     if (!i) continue;
     const next = { ...i, ...to };
-    const size = "size" in to || "shape" in to || "kind" in to || "font" in to || "facts" in to ? fitted(next, isNatural(i)) : {};
+    const size = "size" in to || "shape" in to || "kind" in to || "font" in to || "facts" in to || "tag" in to || "letters" in to ? fitted(next, isNatural(i)) : {};
     ops.push({ set: id, to: { ...to, ...size } });
   }
-  commit(ops);
+  // What makes a thing larger or orders a part is followed by the others on a compact board, as part of the same step.
+  const more = app.snug && ops.length === 1 && ["lay", "tag", "facts", "shape", "size", "kind"].some((k) => k in to), i = more ? items.get((ops[0] as { set: string }).set) : null;
+  const step = i?.snug && !i.by_hand ? newId("w") : undefined;
+  commit(ops, step);
+  if (step) send({ t: "wrote", id: i!.id, gesture: step });
   if (app.editing) lay();
 }

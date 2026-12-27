@@ -23,6 +23,8 @@ pub struct Report {
     pub notes: Vec<String>,
     /// Items that stepped aside to make room.
     pub pushed: Vec<String>,
+    /// Where an agent wants new things beside others.
+    pub hints: Vec<(String, Dir, String)>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -85,12 +87,13 @@ fn tidy_names(raw: &Fields, notes: &mut Vec<String>, who: &str) -> Fields {
             "meanings" | "role" => "meaning",
             other => other,
         };
-        if v.is_null() && !matches!(field, "meaning" | "done" | "maybe" | "text" | "level" | "same" | "facts") {
+        if v.is_null() && !matches!(field, "meaning" | "done" | "maybe" | "text" | "level" | "same" | "facts" | "exact" | "fill" | "line" | "letters" | "round" | "opacity" | "align" | "tag" | "lay") {
             continue;
         }
         const KNOWN: &[&str] = &[
             "id", "kind", "shape", "x", "y", "w", "h", "from", "to", "start", "end", "text", "color", "style", "size",
             "font", "align", "cols", "goal", "with", "from_row", "to_row", "state", "icon", "times", "facts", "meaning", "done", "maybe", "points", "heads", "place", "inside", "same", "level", "rule",
+            "exact", "fill", "line", "letters", "round", "opacity", "path", "sent", "tag", "lay", "src", "z",
         ];
         if !KNOWN.contains(&field) {
             notes.push(format!("{who}: ignored `{key}`, there is no such field."));
@@ -128,6 +131,12 @@ fn tidy_names(raw: &Fields, notes: &mut Vec<String>, who: &str) -> Fields {
             other => other,
         };
         out.insert("shape".into(), json!(known));
+    }
+    if let (Some(t), Some(kind)) = (out.get("tag").and_then(Value::as_str), out.get("kind").and_then(Value::as_str).and_then(Kind::read)) {
+        if let Some(text) = with_tags(kind, out.get("size").and_then(Value::as_str) == Some("xl"), out.get("text").and_then(Value::as_str).unwrap_or(""), t) {
+            out.insert("text".into(), json!(text));
+            out.shift_remove("tag");
+        }
     }
     out
 }
@@ -193,8 +202,9 @@ pub fn find_on(board: &Board, name: &str) -> Result<String, String> {
     let last = way.pop().unwrap_or_default();
     let fits = |id: &&String| {
         // The boxes around it, the nearest first, are searched for the names before it.
-        let mut around = board.around(id);
-        same(id, &last) && way.iter().rev().all(|w| around.any(|b| same(b, w) || board.sharers(b).iter().any(|s| same(&s.id, w))))
+        let mut around = board.around(id).flat_map(|b| [b].into_iter().chain(board.parent(b).map(|p| p.id.as_str())));
+        let mut sections = std::iter::successors(board.parent(id), |p| board.parent(&p.id)).map(|p| p.id.as_str()).collect::<Vec<_>>().into_iter().chain(std::iter::from_fn(|| around.next()));
+        same(id, &last) && way.iter().rev().all(|w| sections.any(|b| same(b, w) || board.sharers(b).iter().any(|s| same(&s.id, w))))
     };
     let mut there: Vec<&String> = names.keys().filter(|id| board.items[*id].is_solid()).filter(fits).collect();
     there.sort();
@@ -304,6 +314,8 @@ pub struct Context<'a> {
     pub level: Level,
     /// The person wants an AI to draw its ideas right away, so its word that something is only one does not count.
     pub firm: bool,
+    /// Somebody pressed Tidy. That makes an old board a compact one.
+    pub by_person: bool,
     /// Rows of forms this board may follow.
     pub forms: &'a [crate::page::Rows],
 }
@@ -314,7 +326,7 @@ pub static NOTHING_HELD: std::sync::LazyLock<HashSet<String>> = std::sync::LazyL
 
 impl Default for Context<'_> {
     fn default() -> Self {
-        Context { firm: false, agent: "", person: "the person", held: &NOTHING_HELD, untold: &NOTHING_UNTOLD, view: None, again: HashSet::new(), down: false, at: None, level: None, forms: &[] }
+        Context { by_person: false, firm: false, agent: "", person: "the person", held: &NOTHING_HELD, untold: &NOTHING_UNTOLD, view: None, again: HashSet::new(), down: false, at: None, level: None, forms: &[] }
     }
 }
 
@@ -363,8 +375,16 @@ pub fn change(board: &Board, input: &Fields, ctx: &Context) -> Result<(Board, Re
     } else {
         input
     };
-    let done = work_out(board, input, ctx).map(|(mut after, report)| {
+    let done = work_out(board, input, ctx).map(|(mut after, mut report)| {
         after.suggest_along(board);
+        // Something pasted at a place stays there, laid out by itself.
+        if let (true, Some(at)) = (after.snug, ctx.at) {
+            crate::compact::settle_at(board, &mut after, at);
+        } else if after.snug {
+            let stay: HashSet<String> = ctx.held.iter().cloned().chain(ctx.untold.iter().filter(|(_, u)| u.any_of(&["x", "y", "start", "end"])).map(|(id, _)| id.clone())).collect();
+            crate::compact::settle(board, &mut after, &stay, &report.hints, &ctx.again, &HashSet::new());
+            report.pushed.clear();
+        }
         (after, report)
     });
     done.map_err(|mut errors| {
@@ -397,6 +417,8 @@ struct Names {
     z: HashMap<String, i64>,
     /// Boxes that have the inside of another one, and which.
     same: HashMap<String, String>,
+    /// Drawings, where nothing makes room for anything.
+    drawings: HashSet<String>,
 }
 impl Names {
     /// Where the inside of a box really is.
@@ -451,7 +473,7 @@ fn work_out(board: &Board, input: &Fields, ctx: &Context) -> Result<(Board, Repo
     }
 
     // Names first, so places and arrows may point at anything in the same call.
-    let mut names = Names { words: board.items.iter().map(|(k, i)| (k.clone(), i.text.clone())).collect(), tree: board.tree(), z: HashMap::new(), same: board.items.values().filter(|i| i.same.is_some()).map(|i| (i.id.clone(), board.source(&i.id).to_string())).collect() };
+    let mut names = Names { words: board.items.iter().map(|(k, i)| (k.clone(), i.text.clone())).collect(), tree: board.tree(), z: HashMap::new(), same: board.items.values().filter(|i| i.same.is_some()).map(|i| (i.id.clone(), board.source(&i.id).to_string())).collect(), drawings: board.items.values().filter(|i| i.kind == Kind::Drawing).map(|i| i.id.clone()).collect() };
     let mut raw: Vec<(String, String, Fields)> = vec![];
     let mut used: HashSet<String> = names.words.keys().cloned().collect();
     let top = board.top();
@@ -506,6 +528,9 @@ fn work_out(board: &Board, input: &Fields, ctx: &Context) -> Result<(Board, Repo
         // Arrows are not found by their words: "HTTPS" on an arrow must not shadow an item.
         names.words.insert(id.clone(), if fields.contains_key("from") { String::new() } else { text });
         names.z.insert(id.clone(), top + 1 + n as i64);
+        if fields.get("kind") == Some(&json!("drawing")) {
+            names.drawings.insert(id.clone());
+        }
         raw.push((id, who, fields));
     }
 
@@ -546,6 +571,7 @@ fn work_out(board: &Board, input: &Fields, ctx: &Context) -> Result<(Board, Repo
                 report.refused.extend(more.refused);
                 report.notes.extend(more.notes);
                 report.pushed.extend(more.pushed);
+                report.hints.extend(more.hints);
             }
             Err(e) => errors.extend(e),
         }
@@ -657,7 +683,7 @@ fn place_new(board: &Board, names: &mut Names, raw: &[(String, String, Fields)],
             }
         };
         match level {
-            Ok(Some(b)) if !can_hold(kind(&b)) => errors.push(format!("{who}: \"{b}\" cannot have anything inside")),
+            Ok(Some(b)) if !can_hold(kind(&b)) || board.is_piece(&b) => errors.push(format!("{who}: \"{b}\" cannot have anything inside")),
             Ok(level) => names.tree.put(id, level),
             Err(e) => {
                 errors.push(e);
@@ -805,7 +831,7 @@ fn may_go(board: &Board, names: &Names, id: &str, to: &Level, ctx: &Context) -> 
         if b == id || names.tree.is_within(b, id) {
             return Err("it cannot be inside itself".into());
         }
-        if board.get(b).is_some_and(|b| !can_hold(b.kind)) {
+        if board.get(b).is_some_and(|b| !can_hold(b.kind)) || board.is_piece(b) {
             return Err(format!("\"{b}\" cannot have anything inside"));
         }
     }
@@ -831,7 +857,7 @@ fn on_level(board: &Board, names: &Names, level: Option<&str>, job: Job, ctx: &C
     for (id, who, fields) in job.add {
         match new_item(&id, &fields, names, level) {
             Ok(mut new) => {
-                new.item.z = board.get(&id).filter(|_| ctx.again.contains(&id)).map_or(names.z[&id], |i| i.z);
+                new.item.z = fields.get("z").and_then(Value::as_i64).filter(|_| board.snug || names.drawings.contains(level.unwrap_or(""))).unwrap_or_else(|| board.get(&id).filter(|_| ctx.again.contains(&id)).map_or(names.z[&id], |i| i.z));
                 new.item.by = ctx.agent.into();
                 if new.item.kind == Kind::Arrow { arrows.push(new.item) } else { fresh.push(new) }
             }
@@ -887,12 +913,20 @@ fn on_level(board: &Board, names: &Names, level: Option<&str>, job: Job, ctx: &C
         return Err(errors);
     }
 
+    // In a drawing everything lies where it says, on whatever is there.
+    if names.drawings.contains(level.unwrap_or("")) {
+        report.added = fresh.iter().map(|n| n.item.id.clone()).chain(arrows.iter().map(|a| a.id.clone())).collect();
+        for i in fresh.into_iter().map(|n| Item { exact: true, ..n.item }).chain(arrows) {
+            desk.board.items.insert(i.id.clone(), i);
+        }
+        return Ok((desk.board, report));
+    }
     // Somebody who says where a thing goes gets it there, and then the page is not made anew.
     let part = |i: &Item| matches!(i.kind, Kind::Section | Kind::Table);
     let placed = |n: &New| n.spot.is_some() || !n.place.around.is_empty() || n.place.between.is_some() || n.place.next_to.as_ref().is_some_and(|x| {
         n.place.inside.is_some() || !part(&n.item) || !fresh.iter().map(|f| &f.item).chain(desk.board.get(&x.1)).any(|i| i.id == x.1 && part(i))
     });
-    let page = before.as_ref().filter(|b| !ctx.agent.is_empty() && !moves && !fresh.iter().any(placed) && is_page(b)).cloned();
+    let page = before.as_ref().filter(|b| !ctx.agent.is_empty() && !b.board.snug && !moves && !fresh.iter().any(placed) && is_page(b)).cloned();
     // What something has left gets smaller, unless a person has made it as large as it is.
     let left: Vec<String> = report.removed.iter().filter_map(|i| Some(board.parent(i)?.id.clone())).filter(|s| desk.board.get(s).is_some() && !desk.is_fixed(s)).collect();
     for s in left {
@@ -905,7 +939,13 @@ fn on_level(board: &Board, names: &Names, level: Option<&str>, job: Job, ctx: &C
         });
         if ours { follow_arrows(&mut desk, &s, &plain, true) } else { desk.shrink_wrap(&s) }
     }
+    // Where somebody said the place itself, it stays there.
+    let said: Vec<String> = fresh.iter().filter(|n| n.spot.is_some() && ctx.at.is_none() && n.item.is_solid()).map(|n| n.item.id.clone()).collect();
+    report.hints = fresh.iter().filter_map(|n| { let (way, other) = n.place.next_to.clone()?; Some((n.item.id.clone(), way, other)) }).collect();
     put(&mut desk, fresh, arrows, &mut report, ctx);
+    if desk.board.snug {
+        said.iter().for_each(|id| if let Some(i) = desk.board.items.get_mut(id) { i.by_hand = true });
+    }
     // A page that nobody has touched stays one, and keeps its corner.
     if let Some(before) = page {
         as_page(&mut desk);
@@ -979,6 +1019,8 @@ fn new_item(id: &str, fields: &Fields, names: &Names, level: Option<&str>) -> Re
         None => Kind::Box,
     };
     let mut item = Item::new(id, kind);
+    // How small it may be depends on this one.
+    item.exact = fields.get("exact") == Some(&json!(true));
     let mut wrong = vec![];
     for (field, v) in fields {
         if matches!(field.as_str(), "id" | "kind" | "place" | "inside" | "level" | "from" | "to" | "rule") {
@@ -1010,10 +1052,14 @@ fn new_item(id: &str, fields: &Fields, names: &Names, level: Option<&str>) -> Re
         }
         return Ok(New { item, place: Place::default(), spot: None, sized: true, rule: false });
     }
-    if matches!(kind, Kind::Box | Kind::Note | Kind::Text | Kind::Table) && !has("text") {
+    if matches!(kind, Kind::Box | Kind::Note | Kind::Text | Kind::Table) && !has("text") && !item.is_plain() {
         return Err("needs `text`, the words to show".into());
     }
     if kind == Kind::Pen {
+        if !item.path.is_empty() {
+            let spot = Some((item.x, item.y));
+            return Ok(New { item, place: Place::default(), spot, sized: true, rule: false });
+        }
         if item.points.len() < 4 {
             return Err("a pen stroke needs `points`: [x1, y1, x2, y2, ...]".into());
         }
@@ -1030,6 +1076,10 @@ fn new_item(id: &str, fields: &Fields, names: &Names, level: Option<&str>) -> Re
         if !has("h") {
             item.h = 90.0;
         }
+    } else if item.exact && has("w") && has("h") || kind == Kind::Drawing {
+        // As large as it says, whatever its words need.
+    } else if item.is_literal() {
+        crate::free::refit(&mut item);
     } else {
         let h = item.h;
         fit(&mut item, has("w"));
@@ -1136,8 +1186,16 @@ fn edit(
             }
         }
     }
+    if item.exact && item.kind != Kind::Section {
+        if !fields.contains_key("w") && ["text", "letters", "font", "align"].iter().any(|f| fields.contains_key(*f)) && !desk.held.contains(id) {
+            crate::free::refit(&mut item);
+        }
+        desk.board.items.insert(id.into(), item);
+        report.edited.push(id.into());
+        return Ok(());
+    }
     let resized = fields.contains_key("w") || fields.contains_key("h");
-    let retyped = ["text", "size", "shape", "kind", "font", "facts"].iter().any(|f| fields.contains_key(*f));
+    let retyped = ["text", "size", "shape", "kind", "font", "facts", "letters"].iter().any(|f| fields.contains_key(*f));
     let shown = fields.contains_key("style") || fields.contains_key("goal");
     if fields.contains_key("goal") {
         with_goal(&mut item);
@@ -1174,7 +1232,7 @@ fn edit(
     let to = place_wanted.unwrap_or(moved);
     let mut moved = true;
     if to != (before.x, before.y) {
-        moved = desk.move_unit(id, to.0, to.1);
+        moved = desk.move_as_said(id, to.0, to.1);
         if moved {
             let r = desk.rect(id);
             let home = match &place.inside {
@@ -1287,7 +1345,25 @@ fn even(desk: &Desk, fresh: &mut [New], arrows: &[Item]) {
 }
 
 /// Finds a place for every new item and puts it there.
+/// A new section around things that say where they are is as large as it takes to hold them, if nobody gave it a size.
+fn hold_them(fresh: &mut [New]) {
+    let sections: Vec<String> = fresh.iter().filter(|n| n.item.kind == Kind::Section && !n.sized).map(|n| n.item.id.clone()).collect();
+    // Those further in come later in the text, and their size counts for the ones around them.
+    for s in sections.iter().rev() {
+        let inside: Vec<Rect> = fresh.iter().filter(|n| n.place.inside.as_ref() == Some(s)).filter_map(|n| n.spot.map(|p| crate::look::outer(&Item { x: p.0, y: p.1, ..n.item.clone() }))).collect();
+        let Some(all) = Rect::around(&inside) else { continue };
+        let n = fresh.iter_mut().find(|n| n.item.id == *s).unwrap();
+        let mut r = crate::desk::around(&all, &n.item);
+        if let Some((x, y)) = n.spot {
+            r = r.union(&Rect::new(x, y, 0.0, 0.0));
+        }
+        (n.item.x, n.item.y, n.item.w, n.item.h) = (r.x, r.y, r.w, r.h);
+        (n.spot, n.sized) = (Some((r.x, r.y)), true);
+    }
+}
+
 fn put(desk: &mut Desk, mut fresh: Vec<New>, arrows: Vec<Item>, report: &mut Report, ctx: &Context) {
+    hold_them(&mut fresh);
     even(desk, &mut fresh, &arrows);
     // Where the parts of a page stand to each other is for the page to work out, all of them together. A table with a name is one too.
     let part = |i: &Item| i.kind == Kind::Section || i.kind == Kind::Table && !crate::chalk::called(i).is_empty();
@@ -1399,7 +1475,7 @@ fn put(desk: &mut Desk, mut fresh: Vec<New>, arrows: Vec<Item>, report: &mut Rep
             let line_up = other.as_ref().and_then(|o| joined(desk, o, &id));
             let gap = line_up.as_ref().map_or(0.0, |(a, b)| label(a, b));
             if let Some((x, y)) = spot_for(desk, &id, &place, gap, line_up) {
-                desk.move_unit(&id, x, y);
+                desk.move_as_said(&id, x, y);
             }
             settle_in(desk, &id, &place);
             continue;
@@ -1437,7 +1513,7 @@ fn put(desk: &mut Desk, mut fresh: Vec<New>, arrows: Vec<Item>, report: &mut Rep
         let spot = match n.spot {
             Some(want) => {
                 let r = Rect::new(want.0, want.1, n.item.w, n.item.h);
-                let level = desk.board.section_at(&r, desk.board.get(&id)).map(|s| s.id.clone());
+                let level = n.place.inside.clone().or_else(|| desk.board.section_at(&r, desk.board.get(&id)).map(|s| s.id.clone()));
                 let mut skip = HashSet::from([id.clone()]);
                 if n.item.kind == Kind::Section {
                     // A section may be drawn around things that are already there.
@@ -1453,7 +1529,7 @@ fn put(desk: &mut Desk, mut fresh: Vec<New>, arrows: Vec<Item>, report: &mut Rep
                 if let Some(s) = &level {
                     desk.parent.insert(id.clone(), s.clone());
                 }
-                if skip.len() > 1 { want } else { desk.free_spot(n.item.w, n.item.h, want, Dir::Any, level.as_deref(), &skip) }
+                if skip.len() > 1 || n.item.exact { want } else { desk.free_spot(n.item.w, n.item.h, want, Dir::Any, level.as_deref(), &skip) }
             }
             None => {
                 let between = n.place.between.clone().filter(|_| squeeze.contains(&id));
@@ -1487,8 +1563,22 @@ fn put(desk: &mut Desk, mut fresh: Vec<New>, arrows: Vec<Item>, report: &mut Rep
             desk.settle(&id);
         } else if n.spot.is_none() {
             settle_in(desk, &id, &n.place);
-        } else {
+        } else if !n.item.exact {
             desk.settle(&id);
+        }
+        // Its spot was taken: what is in it goes along.
+        if let (Some(want), Kind::Section) = (n.spot, n.item.kind) {
+            let r = desk.bare(&id);
+            let (dx, dy) = (r.x - want.0, r.y - want.1);
+            let mut around = HashSet::from([id.clone()]);
+            for _ in 0..if dx == 0.0 && dy == 0.0 { 0 } else { waiting.len() } {
+                let more: Vec<String> = waiting.iter().filter(|w| w.place.inside.as_ref().is_some_and(|i| around.contains(i)) && !around.contains(&w.item.id)).map(|w| w.item.id.clone()).collect();
+                if more.is_empty() { break }
+                around.extend(more);
+            }
+            for w in waiting.iter_mut().filter(|w| w.item.id != id && around.contains(&w.item.id)) {
+                w.spot = w.spot.map(|p| (p.0 + dx, p.1 + dy));
+            }
         }
         if let Some(want) = n.spot {
             let r = desk.bare(&id);
@@ -1695,7 +1785,13 @@ fn lay_out(desk: &mut Desk, roots: Vec<String>, new: &HashSet<String>, old: Opti
     let rects: Vec<Rect> =
         units.iter().map(|u| Rect::around(&u.iter().map(|i| desk.rect(i)).collect::<Vec<_>>()).unwrap()).collect();
     let mut units: Vec<(Vec<String>, Rect)> = units.into_iter().zip(rects).collect();
-    let places = crate::page::page(desk, &mut units, own, ctx.down);
+    // The compact way lays all of it out afterwards. Here things only have to stand apart.
+    let places = if desk.board.snug && ctx.at.is_none() {
+        let mut y = 0.0;
+        units.iter().map(|u| { let at = (0.0, y); y += u.1.h + 60.0; at }).collect()
+    } else {
+        crate::page::page(desk, &mut units, own, ctx.down)
+    };
     let rects: Vec<Rect> = units.iter().map(|u| u.1).collect();
     let sizes: Vec<(f64, f64)> = rects.iter().map(|r| (r.w, r.h)).collect();
     let all: Vec<Rect> = places.iter().zip(&sizes).map(|(p, s)| Rect::new(p.0, p.1, s.0, s.1)).collect();
@@ -1720,7 +1816,8 @@ fn lay_out(desk: &mut Desk, roots: Vec<String>, new: &HashSet<String>, old: Opti
         for id in unit {
             let r = desk.rect(id);
             let to = if unit[0] == *id { round((r.x + dx, r.y + dy)) } else { (r.x + dx, r.y + dy) };
-            desk.move_unit(id, to.0, to.1);
+            // Also what is exact: nobody has said yet where it goes.
+            desk.move_as_said(id, to.0, to.1);
         }
     }
     // Lines across, above what they go over.
@@ -1766,6 +1863,45 @@ pub fn tidy(board: &Board, input: &Fields, ctx: &Context) -> Result<(Board, Repo
     }
     if !errors.is_empty() {
         return Err(errors);
+    }
+    let mut again = HashSet::new();
+    // The compact way. An old board becomes compact when all of it is tidied, one that is compact stays so, also in a part.
+    if board.snug || ctx.by_person && ids.is_empty() && matches!(mode, Mode::Flow) && down.is_none() {
+        let mut after = board.clone();
+        after.snug = true;
+        let part: HashSet<String> = ids.iter().flat_map(|i| board.contents(i).into_iter().chain([i.clone()])).collect();
+        let tree = board.tree();
+        let levels: HashSet<Level> = if ids.is_empty() { HashSet::from([ctx.level.clone()]) } else { ids.iter().map(|i| tree.home(i).map(str::to_string)).collect() };
+        let here = |id: &str| ids.is_empty() && levels.contains(&tree.home(id).map(str::to_string)) || part.contains(id);
+        if !board.snug {
+            again = board.items.keys().filter(|i| here(i)).cloned().collect();
+        }
+        // One part is laid out inside as it is said, and several things as the part they fill. For everything else White finds the places.
+        let homes = board.homes();
+        let target: Option<String> = match &ids[..] {
+            [one] => Some(one.clone()).filter(|i| board.items[i].kind == Kind::Section),
+            [one, ..] => homes.get(one).filter(|h| homes.iter().filter(|(k, p)| p == h && board.items[*k].is_solid()).all(|(k, _)| ids.contains(k)) && ids.iter().all(|i| homes.get(i) == Some(h))).cloned(),
+            [] => None,
+        };
+        let told = !matches!(mode, Mode::Flow) || down.is_some();
+        // What somebody has in hand, or has put somewhere since this agent last looked, stays.
+        let stay: HashSet<String> = ctx.held.iter().cloned().chain(ctx.untold.iter().filter(|(_, u)| u.any_of(&["x", "y"])).map(|(id, _)| id.clone())).collect();
+        for (id, i) in after.items.iter_mut().filter(|(id, _)| here(id)) {
+            i.by_hand &= stay.contains(id);
+        }
+        if let Some(i) = target.as_ref().and_then(|t| after.items.get_mut(t)) {
+            i.lay = match mode { Mode::Grid => "grid", Mode::Columns => "column", _ if down == Some(false) => "row", _ if down == Some(true) => "column", _ => i.lay.as_str() }.into();
+        }
+        crate::compact::settle(board, &mut after, &stay, &[], &again, &levels);
+        let edited = after.items.iter().filter(|(id, i)| board.get(id) != Some(i)).map(|(id, _)| id.clone()).collect();
+        let mut left: Vec<&String> = stay.iter().filter(|i| here(i) && board.get(i).is_some_and(|i| i.is_solid()) && board.parent(i).is_none_or(|p| !stay.contains(&p.id))).collect();
+        left.sort();
+        let mut refused: Vec<String> = left.iter().map(|i| format!("\"{i}\" stayed where it is: {}.", ctx.untold.get(*i).map_or(format!("{} is holding it", ctx.person), |u| format!("{} since you last looked", u.did)))).collect();
+        if told && target.is_none() {
+            let asked = down.map_or(word(&["as", "mode", "layout", "how"]), |d| format!("direction {}", if d { "down" } else { "right" }));
+            refused.push(format!("White chooses how {} stand, so that the board fits a screen: \"{asked}\" was not followed. It works for the inside of one section: name only that section in `items`.", if ids.is_empty() { "the parts of a board" } else { "these" }));
+        }
+        return Ok((after, Report { edited, refused, ..Default::default() }));
     }
     let how = How { mode, down, columns };
     if !board.has_levels() {
@@ -1876,3 +2012,21 @@ fn tidy_level(board: &Board, ids: Vec<String>, how: &How, ctx: &Context) -> Resu
     Ok((desk.board, report))
 }
 
+
+/// The words of something that has no place of its own for the short ones about it, with those in them. `None` where they have one.
+pub fn with_tags(kind: Kind, title: bool, text: &str, tags: &str) -> Option<String> {
+    if tags.is_empty() || matches!(kind, Kind::Box | Kind::Note | Kind::Section) {
+        return None;
+    }
+    let (first, rest) = text.split_at(text.find('\n').unwrap_or(text.len()));
+    if first.is_empty() || kind == Kind::Arrow {
+        return Some(if text.is_empty() { tags.to_string() } else { format!("{text}, {tags}") });
+    }
+    if title {
+        return Some(if rest.is_empty() { format!("{first}\n{tags}") } else { format!("{text}, {tags}") });
+    }
+    Some(match first.strip_suffix(')') {
+        Some(open) if open.contains(" (") => format!("{open}, {tags}){rest}"),
+        _ => format!("{first} ({tags}){rest}"),
+    })
+}

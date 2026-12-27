@@ -410,5 +410,5 @@ pub fn xml(item: &Item, dress: &Dress) -> Option<String> {
 }
 /// Whether Office has a chart for it. One large number is drawn, and what ECharts draws is a picture.
 pub fn real(item: &Item) -> bool {
-    is(item) && !crate::echarts::is(item) && read(item).kind != Style::Number && data(item).is_some()
+    is(item) && !crate::echarts::is(item) && !matches!(read(item).kind, Style::Number | Style::Compare) && data(item).is_some()
 }

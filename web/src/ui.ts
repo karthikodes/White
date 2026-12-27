@@ -76,7 +76,9 @@ export function dress(to: Partial<typeof wish> = {}, told = false): void {
   if ((to.look || to.light) && !told) void post("/setup", { look: worn() }).catch(() => {});
   if (to.look) keep("look", to.look);
   if (to.light) keep("theme", to.light);
-  setPaint(LOOKS[wish.look === "notebook" ? "notebook" : isNight() ? "night" : "day"]);
+  // A palette is that of the board. Otherwise it is the look of whoever sees it, and compact boards have the deeper one.
+  const usual = wish.look === "notebook" ? "notebook" : isNight() ? "night" : "day", deep = app.looks.all ?? app.looks[usual] as Record<string, unknown> | undefined;
+  setPaint(deep ? { ...deep, key: app.palette ? ((deep as { dark: boolean }).dark ? "night" : "day") : usual } as unknown as typeof paint : LOOKS[usual]);
   const root = document.documentElement, p = paint, u = p.ui;
   root.classList.toggle("dark", p.dark);
   root.classList.toggle("drawn", p.drawn);
@@ -109,18 +111,35 @@ function grain(): string {
 }
 night.addEventListener("change", () => dress());
 /** What the program keeps. As long as it knows nothing, what this browser kept so far counts. */
+hooks.palette = () => dress();
 hooks.look = (look) => {
   if (!look) return void ((kept("look") || kept("theme")) && dress({ look: wish.look, light: wish.light }));
   if (look !== worn()) dress(look === "notebook" ? { look } : { look: "glass", light: look as "auto" }, true);
 };
 on("link", () => app.linked && send({ t: "look", look: paint.key }));
 
+/** A palette and the colours it is known by: the ground, and three that stand on it. All of it is in src/palette.rs. */
+const PALETTES: Record<string, string[]> = {
+  night: ["Night", "#0F1224", "#46CFE0", "#6EA8FF", "#B793FF"], day: ["Day", "#FBFAF8", "#0F97AB", "#3D74E8", "#E8851C"], sunset: ["Sunset", "#2A1030", "#FFC15E", "#FF8A6B", "#FF6FA5"],
+  forest: ["Forest", "#0D211B", "#E8B44C", "#A9D468", "#7FE0C4"], ocean: ["Ocean", "#07202E", "#FFA96B", "#5CC4F5", "#5FE0C0"], sand: ["Sand", "#F6EFE3", "#D9772B", "#3F7CAC", "#5B8C3A"],
+};
+/** For everybody on this board, as one step that can be undone. */
+const paletteOf = (palette: string) => send({ t: "palette", palette });
 function looks(): void {
   const choice = (label: string, list: [string, string][], now: () => string, act: (v: string) => void) =>
     h("div", { class: "ways", role: "group", "aria-label": label }, ...list.map(([v, name]) => h("button", { "data-v": v, "aria-pressed": now() === v, on: () => { act(v); looks(); } }, name)));
+  // One colour is enough for a palette of one's own.
+  const own = h("input", { type: "color", "aria-label": "A palette from a colour", value: app.palette.startsWith("#") ? app.palette : "#5b9dff" }) as HTMLInputElement;
+  own.addEventListener("change", () => (paletteOf(own.value), looks()));
   pop(narrow() ? $("#menu") : $("#look"), [
+    h("div", { class: "label" }, "This board"),
+    h("div", { class: "palettes", role: "group", "aria-label": "Palette of this board" },
+      h("button", { "aria-pressed": !app.palette, title: "As everybody has it", on: () => { paletteOf(""); looks(); } }, h("i", { class: "none" }), "None"),
+      ...Object.entries(PALETTES).map(([p, [name, ground, ...tones]]) => h("button", { "aria-pressed": app.palette === p, on: () => { paletteOf(p); looks(); } }, h("i", { style: `background:${ground}` }, ...tones.map((t) => h("b", { style: `background:${t}` }))), name)),
+      h("label", { class: app.palette.startsWith("#") ? "on" : "" }, h("i", { style: `background:${app.palette.startsWith("#") ? app.palette : "conic-gradient(#e8851c,#b98a00,#179a68,#3d74e8,#8a55e0,#e8851c)"}` }), "Yours", own)),
+    ...(app.palette ? [] : [h("div", { class: "label" }, "Every board, for you"),
     choice("Look", [["glass", "Glass"], ["notebook", "Notebook"]], () => wish.look, (look) => dress({ look })),
-    ...(wish.look === "glass" ? [choice("Light", [["auto", "Auto"], ["day", "Day"], ["night", "Night"]], () => wish.light, (light) => dress({ light: light as "auto" }))] : []),
+    ...(wish.look === "glass" ? [choice("Light", [["auto", "Auto"], ["day", "Day"], ["night", "Night"]], () => wish.light, (light) => dress({ light: light as "auto" }))] : [])]),
   ], "below", true);
 }
 $("#look").append(icon(LINES.look));
@@ -253,6 +272,8 @@ actions.push(
   { name: "Night", also: "theme dark colours", when: () => paint.key !== "night", run: () => dress({ look: "glass", light: "night" }) },
   { name: "Day", also: "theme light colours", when: () => paint.key !== "day", run: () => dress({ look: "glass", light: "day" }) },
   { name: "Notebook", also: "theme paper ink sketch", when: () => paint.key !== "notebook", run: () => dress({ look: "notebook" }) },
+  ...Object.entries(PALETTES).map(([p, [name]]) => ({ name: `Palette: ${name}`, also: "theme colours background board", when: () => app.palette !== p, run: () => paletteOf(p) })),
+  { name: "Palette: none", also: "theme colours board", when: () => !!app.palette, run: () => paletteOf("") },
   { name: `Set up ${NAME}`, also: "welcome questions settings look agent start", run: () => hooks.setUp() },
   { name: "Connect an agent", also: "mcp claude codex", run: connectHelp },
   { name: "Shortcuts", key: "?", also: "help keys", run: shortcuts },

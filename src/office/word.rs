@@ -271,7 +271,7 @@ impl Doc<'_> {
     fn drawing(&mut self, board: &Board, goes_on: bool, alt: &str) {
         // Not more white around it than it needs.
         let area = super::slides::bounds(board, &crate::route::routes(board)).grow(6.0);
-        let made = crate::draw::svg_on(board, Some(area), crate::paint::paper(), false, &self.page.files, crate::draw::Ground::Nothing);
+        let made = crate::draw::svg_on(board, Some(area), crate::paint::document(board), false, &self.page.files, crate::draw::Ground::Nothing);
         let (w, h) = (made.area.w, made.area.h);
         // Sharp in print, and still small enough for a mail.
         if let Ok(png) = crate::draw::png(&made, 2.5, 3600.0) {

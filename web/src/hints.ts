@@ -7,7 +7,7 @@ import { tool } from "./input.ts";
 import { pageId } from "./key.ts";
 import type { Rect } from "./look.ts";
 import { fetchAll } from "./pages.ts";
-import { app, here, hooks, inOrder, on, toScreen, touches, view } from "./state.ts";
+import { app, here, hooks, inOrder, on, pieceOf, toScreen, touches, view } from "./state.ts";
 import { walking } from "./walk.ts";
 
 type Name = "join" | "inside" | "ask";
@@ -29,7 +29,7 @@ function learned(n: Name): void {
 const rect = (e: Element): Rect => (({ x, y, width: w, height: h }) => ({ x, y, w, h }))(e.getBoundingClientRect());
 /** On the screen, and clear of the bars at its edges. */
 const free = (r: Rect): Rect | null => (r.x > 8 && r.y > 60 && r.x + r.w < innerWidth - 8 && r.y + r.h < innerHeight - 110 ? r : null);
-const things = () => inOrder().filter((i) => !["arrow", "pen", "legend"].includes(i.kind));
+const things = () => inOrder().filter((i) => !["arrow", "pen", "legend"].includes(i.kind) && !pieceOf(i.id));
 /** What each is about, on the screen, if it fits now. */
 const PLACES: Record<Name, () => Rect | null> = {
   join: () => {

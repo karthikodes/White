@@ -3,7 +3,7 @@
 // board itself. Mirrors `legends` in src/draw.rs.
 import { LOOK, STATES, outer, textWidth, type Item, type Point, type Rect } from "./look.ts";
 import { natural } from "./rich.ts";
-import { all, around, boundsOfAll, commit, items, on, touches } from "./state.ts";
+import { all, around, boundsOfAll, commit, items, on, pieceOf, touches } from "./state.ts";
 
 /** Known by its kind: a box may be called "Legend", too. */
 const kept = () => [...all.values()].find((i) => i.kind === "legend");
@@ -30,7 +30,7 @@ on("items", () => (made = null));
 export const legends = (): Legend[] => (made ??= legendsOf(items.values()));
 /** The same for the things of any level. */
 function legendsOf(list: Iterable<Item>): Legend[] {
-  const names = named(), every = [...list].filter((i) => i.kind !== "legend"), solids = every.filter((i) => i.kind !== "arrow");
+  const names = named(), every = [...list].filter((i) => i.kind !== "legend" && !pieceOf(i.id)), solids = every.filter((i) => i.kind !== "arrow");
   const heads = solids.filter((i) => i.kind === "text" && (i.size === "l" || i.size === "xl")).sort((a, b) => a.y - b.y || a.x - b.x);
   // A thing belongs to the lowest heading above it, and of several beside each other to the last one that begins before it.
   const headOf = (i: Item) => heads.filter((h) => h.y <= i.y && h.x <= i.x + i.w / 2).reduce<Item | null>((a, b) => (a && (Math.abs(a.y - b.y) < 30 ? a.x > b.x : a.y > b.y) ? a : b), null);

@@ -1,5 +1,5 @@
 // Mouse, touch, pen and keyboard on the board.
-import { blank, nameOf, onGrid, heightFor, type Item, type Font, type Kind, type Point, type Rect, type Shape, type Size } from "./look.ts";
+import { born, blank, nameOf, onGrid, heightFor, type Item, type Font, type Kind, type Point, type Rect, type Shape, type Size } from "./look.ts";
 import { decide } from "./maybe.ts";
 import { DOTS, HANDLES, canvas, choiceAt, corners, dotsOf, dotted, doorOf, drawnWays, labelBox, nameBox, overlay, plusAt, totalOf, wordsUnder } from "./draw.ts";
 import { fitted, follow, startEditing, stopEditing, tick } from "./edit.ts";
@@ -14,7 +14,8 @@ import { arrive, fit, goTo, hasArrived, overview, slideAll, stopTrip, takeView, 
 import { ALL, back, enter as goInside, hasLevels, levelItems, showThem, toLevel, toggle } from "./levels.ts";
 import { bring, fetchFrom, openFile, takeWords, titleIn } from "./files.ts";
 import { branch, forget, keepTidy, linesNow, pointAt, pointed, putBack, quick, tidying } from "./more.ts";
-import { allSums,
+import { isLiteral, letters, originOf, pointsOf } from "./free.ts";
+import { pieceOf, drawingNow, allSums,
   all, app, around, bottom, boundsOf, boxAt, commit, contents, has, here, hold, hooks, inner, inOrder, isDeep, items, newId, opened, preview, refold, right, select, selection, send, shiftAt, stands, tell, touched,
   toWorld, touches, view, within,
   type Op, sourceOf,
@@ -53,6 +54,8 @@ export function pick(t: Tool, shape?: Shape): void {
 const round = Math.round;
 const DEFAULT: Partial<Record<Kind, [number, number]>> = { box: [144, 72], note: [192, 120], section: [456, 312], text: [60, 20] };
 
+const usual = (kind: Kind): [number, number] => (born.snug && kind === "box" ? [168, 44] : born.snug && kind === "note" ? [216, 44] : DEFAULT[kind]!);
+
 // Finding things
 
 type Hit =
@@ -61,7 +64,8 @@ type Hit =
   | { at: "end"; id: string; which: 0 | 1 }
   /** Between two columns of the chosen table. */
   | { at: "border"; which: number }
-  | { at: "item"; id: string }
+  /** `piece` is what lies there of a drawing that is chosen as a whole. */
+  | { at: "item"; id: string; piece?: string }
   | { at: "inside"; id: string }
   /** The sign on a closed box that goes in. */
   | { at: "door"; id: string }
@@ -85,7 +89,17 @@ function frame(): { r: Rect; off: number } | null {
   return r && { r, off: (solids.length > 1 ? 12 : 4) / view.zoom };
 }
 
+/** So large in its drawing that it is the ground for the others. */
+const isGround = (i: Item): boolean => { const d = items.get(pieceOf(i.id) ?? ""); return !!d && i.w * i.h > d.w * d.h * 0.8; };
+/** What lies there. A drawing is one thing, until somebody has chosen a piece of it: then its pieces are. */
 export function hit(x: number, y: number, touch: boolean): Hit {
+  const h = hitOne(x, y, touch), d = h?.at === "item" ? pieceOf(h.id) : null;
+  if (!d || h?.at !== "item") return h;
+  if (drawingNow() !== d) return { at: "item", id: d, piece: h.id };
+  // The ground is not pulled away by accident: only a click takes it.
+  return isGround(items.get(h.id)!) && !selection.has(h.id) ? { at: "inside", id: h.id } : h;
+}
+function hitOne(x: number, y: number, touch: boolean): Hit {
   const reach = touch ? 20 : 9;
   if (!app.editing && tool.now === "select") {
     const offer = choiceAt(x, y, touch ? 9 : 2);
@@ -121,7 +135,8 @@ export function hit(x: number, y: number, touch: boolean): Hit {
   const order = inOrder(), now = performance.now(), more = (touch ? 10 : 3) / view.zoom;
   for (let k = order.length - 1; k >= 0; k--) {
     const i = order[k]!;
-    if (!hasArrived(i.id, now)) continue;
+    // Of a drawing only what is in it can be pointed at.
+    if (!hasArrived(i.id, now) || i.kind === "drawing") continue;
     const d = tool.now === "select" ? doorOf(i) : null;
     if (d && has({ x: d.x - more, y: d.y - more, w: d.w + 2 * more, h: d.h + 2 * more }, x, y)) return { at: "door", id: i.id };
     if (i.kind === "arrow") {
@@ -140,6 +155,11 @@ export function hit(x: number, y: number, touch: boolean): Hit {
       const edge = 8 / view.zoom;
       const border = x < i.x + edge || x > right(i) - edge || y < i.y + edge || y > bottom(i) - edge;
       return border || selection.has(i.id) ? { at: "item", id: i.id } : { at: "inside", id: i.id };
+    } else if (i.kind === "pen" && i.path) {
+      const far = (touch ? 16 : 8) / view.zoom;
+      if (!has({ x: i.x - far, y: i.y - far, w: i.w + 2 * far, h: i.h + 2 * far }, x, y)) continue;
+      const lines = pointsOf(i), crossed = (l: Point[]) => l.filter((p, n) => { const q = l[n ? n - 1 : l.length - 1]!; return p[1] > y !== q[1] > y && x < ((q[0] - p[0]) * (y - p[1])) / (q[1] - p[1]) + p[0]; }).length;
+      if ((i.fill && i.fill !== "none" && lines.some((l) => crossed(l) % 2)) || lines.some((l) => l.some((p, n) => n > 0 && toLine([x, y], l[n - 1]!, p) < far))) return { at: "item", id: i.id };
     } else if (i.kind === "pen") {
       const p = i.points;
       if (!has({ x: i.x - 8, y: i.y - 8, w: i.w + 16, h: i.h + 16 }, x, y)) continue;
@@ -159,7 +179,10 @@ function under(x: number, y: number, not: string | null): Item | null {
   const order = inOrder();
   for (let k = order.length - 1; k >= 0; k--) {
     const i = order[k]!;
-    if (i.id !== not && i.kind !== "arrow" && i.kind !== "pen" && has({ x: i.x - 10, y: i.y - 10, w: i.w + 20, h: i.h + 20 }, x, y)) return i;
+    if (i.id === not || i.kind === "arrow" || i.kind === "pen" || !has({ x: i.x - 10, y: i.y - 10, w: i.w + 20, h: i.h + 20 }, x, y)) continue;
+    // In a drawing a shape, and only the ground stands for all of it.
+    if ((pieceOf(i.id) && (i.kind === "text" || isGround(i))) || (i.kind === "drawing" && pieceOf(not ?? "") === i.id)) continue;
+    return i;
   }
   return null;
 }
@@ -184,7 +207,9 @@ function snap(r: Rect, skip: Set<string>, lines: { x: number[]; y: number[] }, f
   if (free) return [0, 0];
   const far = 6 / view.zoom;
   const seen = { x: view.x, y: view.y, w: innerWidth / view.zoom, h: innerHeight / view.zoom };
-  const others = inOrder().filter((i) => i.kind !== "arrow" && i.kind !== "pen" && !skip.has(i.id) && touches(i, seen));
+  // The pieces of a drawing line up with each other, and everything else with the drawing.
+  const home = [...skip].map(pieceOf)[0] ?? null;
+  const others = inOrder().filter((i) => i.kind !== "arrow" && i.kind !== "pen" && !skip.has(i.id) && pieceOf(i.id) === home && touches(i, seen));
   const best = { x: far, y: far, dx: 0, dy: 0 };
   for (const o of others) {
     for (const mine of lines.x) for (const its of [o.x, o.x + o.w / 2, right(o)]) {
@@ -198,8 +223,8 @@ function snap(r: Rect, skip: Set<string>, lines: { x: number[]; y: number[] }, f
   }
   // Where nothing is near to line up with, things stand on the dots or half way between.
   const [ex, ey] = [r.x + r.w * lines.x[0]!, r.y + r.h * lines.y[0]!];
-  if (best.x >= far) best.dx = onGrid(ex) - ex;
-  if (best.y >= far) best.dy = onGrid(ey) - ey;
+  if (best.x >= far) best.dx = home ? 0 : onGrid(ex) - ex;
+  if (best.y >= far) best.dy = home ? 0 : onGrid(ey) - ey;
   const to = { ...r, x: r.x + best.dx, y: r.y + best.dy };
   const same = (a: number, b: number) => Math.abs(a - b) < 0.6;
   for (const mine of lines.x) {
@@ -265,13 +290,15 @@ function pan(sx: number, sy: number): Gesture {
 }
 
 function marquee(x0: number, y0: number, add: boolean): Gesture {
-  const start = add ? new Set(selection) : new Set<string>();
+  const start = add ? new Set(selection) : new Set<string>(), home = drawingNow();
   if (!add) select([]);
   return {
     move(x, y) {
       const m = { x: Math.min(x, x0), y: Math.min(y, y0), w: Math.abs(x - x0), h: Math.abs(y - y0) };
       overlay.marquee = m;
       const inside = [...items.values()].filter((i) => {
+        // From within a drawing its pieces, and from outside only all of it.
+        if (pieceOf(i.id) !== home) return false;
         const b = boundsOf(i);
         if (!b) return false;
         // Sections and arrows only when the whole of them is in the frame.
@@ -312,6 +339,13 @@ function onItsOwn(list: Item[]): { list: Item[]; deep: Item[] } {
   }
   return { list: out.slice(0, list.length), deep: out.slice(list.length) };
 }
+/** A copy of a piece stays in its drawing, in the numbers of that. */
+function inDrawing(i: Item, dx: number, dy: number): Partial<Item> {
+  const home = pieceOf(i.id), d = items.get(home ?? "");
+  if (!d) return {};
+  const [ox, oy] = originOf(d), fine = (v: number) => Math.round(v * 10) / 10;
+  return { inside: home, x: fine(i.x + dx - ox), y: fine(i.y + dy - oy) };
+}
 function copies(list: Item[], dx: number, dy: number, deep = deepOf(list)): Item[] {
   const names = new Map(list.map((i) => [i.id, newId(i.id.replace(/_[a-z0-9]{6}$/, "").slice(0, 24) + "_")] as const));
   let z = Math.max(0, ...[...items.values()].map((i) => i.z));
@@ -333,7 +367,7 @@ function copies(list: Item[], dx: number, dy: number, deep = deepOf(list)): Item
       const [from, start] = link(i.from, i.start, way?.[0]);
       const [to, end] = link(i.to, i.end, way?.[way.length - 1]);
       if (i.kind === "arrow" && !((from || start) && (to || end))) return [];
-      return [{ ...structuredClone(i), id: names.get(i.id)!, from, to, start, end, x: round(i.x + dx), y: round(i.y + dy), z: ++z, edited_by: "", inside: null, same: name(i.same) }];
+      return [{ ...structuredClone(i), id: names.get(i.id)!, from, to, start, end, x: round(i.x + dx), y: round(i.y + dy), z: ++z, edited_by: "", inside: null, same: name(i.same), ...inDrawing(i, dx, dy) }];
     });
   // Those that share an inside come after the one that has it, and arrows after both their ends.
   const all_ = [...outer.filter((i) => i.kind !== "arrow"), ...inner, ...outer.filter((i) => i.kind === "arrow")], late = (i: Item) => (i.kind === "arrow" ? 2 : i.same ? 1 : 0);
@@ -384,6 +418,7 @@ function moveThem(x0: number, y0: number, e: PointerEvent): Gesture {
     select(list.map((i) => i.id));
   }
   const them = carried(selection).filter((i) => i.kind !== "arrow" || i.start || i.end);
+  const fine = them.some((i) => i.exact) ? (v: number) => Math.round(v * 10) / 10 : round;
   const from = them.map((i) => ({ i: i.id, x: i.x, y: i.y, start: i.start, end: i.end, arrow: i.kind === "arrow" }));
   const skip = new Set(them.map((i) => i.id));
   const box = around([...selection].map((s) => items.get(s)).filter((i): i is Item => !!i && i.kind !== "arrow"));
@@ -392,11 +427,11 @@ function moveThem(x0: number, y0: number, e: PointerEvent): Gesture {
   // Into another box, or out of the one they are in: where the pointer lets go.
   const own = new Set([...skip, ...within(skip).map((i) => i.id)]), home = them[0]?.inside ?? null;
   const goal = (x: number, y: number): string | null => {
-    if (!isDeep()) return home;
+    if (!isDeep() || them.some((i) => pieceOf(i.id))) return home;
     const order = inOrder();
     for (let k = order.length - 1; k >= 0; k--) {
       const i = order[k]!;
-      if (own.has(i.id) || i.kind === "arrow" || i.kind === "pen" || i.kind === "section" || opened.has(i.id) || !has(i, x, y)) continue;
+      if (own.has(i.id) || i.kind === "arrow" || i.kind === "pen" || i.kind === "section" || i.kind === "drawing" || pieceOf(i.id) || opened.has(i.id) || !has(i, x, y)) continue;
       if (inner.has(i.id)) return i.id;
       break;
     }
@@ -406,13 +441,13 @@ function moveThem(x0: number, y0: number, e: PointerEvent): Gesture {
   const walls = opened.size ? new Map([...opened].filter((id) => !own.has(id)).map((id) => [id, { ...items.get(id)! }])) : null, air = walls && [...own].map((id) => items.get(id)).filter((i): i is Item => !!i).map((i) => ({ ...i }));
   const lift = (dx: number, dy: number) => {
     const p = (q: Point | null): Point | null => q && [q[0] + dx, q[1] + dy];
-    for (const i of air!) if (items.has(i.id)) items.set(i.id, { ...i, x: i.x + dx, y: i.y + dy, start: p(i.start), end: p(i.end) });
+    for (const i of air!) if (items.has(i.id)) items.set(i.id, { ...i, x: i.x + dx, y: i.y + dy, ...(i.kind === "arrow" ? { start: p(i.start), end: p(i.end) } : {}) });
     touched();
     tell("paint", "items");
   };
   const ops = (dx: number, dy: number): Op[] =>
     from.map((f) => {
-      if (!f.arrow) return { set: f.i, to: { x: round(f.x + dx), y: round(f.y + dy) } };
+      if (!f.arrow) return { set: f.i, to: { x: fine(f.x + dx), y: fine(f.y + dy) } };
       const to: Partial<Item> = {};
       if (f.start) to.start = [round(f.start[0] + dx), round(f.start[1] + dy)];
       if (f.end) to.end = [round(f.end[0] + dx), round(f.end[1] + dy)];
@@ -421,6 +456,8 @@ function moveThem(x0: number, y0: number, e: PointerEvent): Gesture {
   const shift = (x: number, y: number, e: PointerEvent): Point => {
     let [dx, dy] = [x - x0, y - y0];
     if (e.shiftKey) Math.abs(dx) > Math.abs(dy) ? (dy = 0) : (dx = 0);
+    // By whole points, so that a place stays easy to read.
+    if (fine !== round) [dx, dy] = [round(dx), round(dy)];
     if (!box) return [dx, dy];
     const [sx, sy] = snap({ ...box, x: box.x + dx, y: box.y + dy }, skip, { x: [0, 0.5, 1], y: [0, 0.5, 1] }, e.metaKey || e.ctrlKey);
     return [dx + sx, dy + sy];
@@ -510,6 +547,18 @@ function resizeThem(which: number, x0: number, y0: number): Gesture {
     const corner = { x, y, w: 0, h: 0 };
     const [sx, sy] = snap(corner, skip, { x: [0], y: [0] }, e.metaKey || e.ctrlKey);
     const fixed: Point = [u ? box.x : right(box), v ? box.y : bottom(box)];
+    if (one?.exact) {
+      // Without a least size, and letters grow with their room.
+      let [w, h] = [Math.max(1, u ? x + sx - fixed[0] : fixed[0] - x - sx), Math.max(1, v ? y + sy - fixed[1] : fixed[1] - y - sy)];
+      if (e.shiftKey || one.kind === "image" || isLiteral(one)) {
+        const k = Math.max(w / Math.max(1, box.w), h / Math.max(1, box.h));
+        [w, h] = [box.w * k, box.h * k];
+      }
+      if (one.kind === "pen") [w, h] = [box.w < 1 ? box.w : w, box.h < 1 ? box.h : h];
+      const own = letters(one), size = own && isLiteral(one) ? { letters: `${Math.max(1, Math.round(own[0] * (h / Math.max(1, box.h)) * 10) / 10)} ${own[1]}` } : null;
+      const room = size ? (fitted({ ...one, ...size }, false) as { w: number; h: number }) : { w: round(w), h: round(h) };
+      return [{ set: one.id, to: { ...size, x: u ? fixed[0] : fixed[0] - room.w, y: v ? fixed[1] : fixed[1] - room.h, w: room.w, h: room.h } }];
+    }
     let w = Math.max(one ? 24 : 60, u ? x + sx - fixed[0] : fixed[0] - x - sx);
     let h = Math.max(one ? 20 : 40, v ? y + sy - fixed[1] : fixed[1] - y - sy);
     if (e.shiftKey || !one || one.kind === "image") {
@@ -627,7 +676,7 @@ function connect(x0: number, y0: number, from: Item | null, old: { arrow: Item; 
       } else if ((dot || second) && from && !draft.to) {
         // Let go over nothing: the next box, already joined.
         const next = { ...blank(newId("b"), "box"), shape: from.kind === "box" ? from.shape : "rounded", style: from.kind === "box" ? from.style : "outline", color: from.kind === "box" ? from.color : "ink" } as Item;
-        [next.w, next.h] = from.kind === "box" ? [from.w, Math.min(from.h, 120)] : [144, 72];
+        [next.w, next.h] = from.kind === "box" ? [from.w, Math.min(from.h, 120)] : [144, next.h];
         [next.x, next.y] = [onGrid(x - next.w / 2), onGrid(y - next.h / 2)];
         const gesture = newId("n");
         commit([...adding([next]), ...adding([{ ...draft, to: next.id, end: null }])], gesture);
@@ -670,7 +719,7 @@ export function carry(kind: Placed | "arrow"): { move(x: number, y: number): voi
   if (app.editing) stopEditing();
   select([]);
   const i = kind === "arrow" ? ({ ...blank(newId("a"), kind), ...tool.arrow, color: tool.color.arrow ?? "ink" } as Item) : fresh(kind);
-  if (kind !== "arrow") [i.w, i.h] = DEFAULT[kind]!;
+  if (kind !== "arrow") [i.w, i.h] = usual(kind);
   return {
     move(sx, sy) {
       const [x, y] = toWorld(sx, sy);
@@ -734,7 +783,7 @@ function place(kind: Placed, x0: number, y0: number): Gesture {
       tell("paint");
     },
     end() {
-      const [w, h] = DEFAULT[kind]!;
+      const [w, h] = usual(kind);
       if (!far || !drag) {
         const mid = kind === "text" ? [0, h / 2] : kind === "section" ? [0, 0] : [w / 2, h / 2];
         Object.assign(i, { x: onGrid(x0 - mid[0]!), y: kind === "text" ? round(y0 - mid[1]!) : onGrid(y0 - mid[1]!), w, h });
@@ -808,7 +857,7 @@ function pulled(i: Item, spot: Spot, x0: number, y0: number, e: PointerEvent, tw
   };
 }
 /** Press on an item: a click chooses it, a drag moves it. */
-function press1(id: string, x0: number, y0: number, e: PointerEvent, twice: boolean): Gesture {
+function press1(id: string, x0: number, y0: number, e: PointerEvent, twice: boolean, piece?: string): Gesture {
   const was = selection.has(id), add = e.shiftKey || e.metaKey || e.ctrlKey;
   if (add) was ? select([...selection].filter((i) => i !== id)) : select([...selection, id]);
   else if (!was) select([id]);
@@ -823,6 +872,9 @@ function press1(id: string, x0: number, y0: number, e: PointerEvent, twice: bool
     },
     end(x, y, e) {
       if (moving) moving.end(x, y, e);
+      // A drawing: the first click takes all of it and the second the piece, and two quick ones write in it.
+      else if (piece && twice) select([piece]), startEditing(piece);
+      else if (piece && was && !add) select([piece]);
       else if (twice) inner.has(id) && !opened.has(id) ? goInside(items.get(id)!) : items.get(id)?.kind === "box" && items.get(id)!.src ? void openFile(items.get(id)!) : startEditing(id);
       else if (!add && act(id, x, y, was)) return;
       // A finger has nothing to rest with, so a tap on a mark says its number.
@@ -892,7 +944,7 @@ canvas.addEventListener("pointerdown", (e) => {
     else if (h?.at === "end") doing = connect(x, y, null, { arrow: items.get(h.id)!, which: h.which }, null);
     else if (h?.at === "offer") doing = { move: () => {}, end: () => (last.t = 0, decide([items.get(h.id)!], h.keep)) };
     else if (h?.at === "door") doing = { move: () => {}, end: () => (last.t = 0, opened.size ? toggle(h.id) : goInside(items.get(h.id)!)) };
-    else if (h?.at === "item") doing = press1(h.id, x, y, e, twice);
+    else if (h?.at === "item") doing = press1(h.id, x, y, e, twice, h.piece);
     else {
       const start = () => marquee(x, y, e.shiftKey);
       const frame = touch ? pan(e.clientX, e.clientY) : start();
@@ -1054,7 +1106,7 @@ export function duplicate(): void {
   select(list.map((i) => i.id));
 }
 export function restack(front: boolean): void {
-  const all = [...items.values()], chosen = [...selection].map((i) => items.get(i)!).sort((a, b) => a.z - b.z);
+  const home = drawingNow(), all = [...items.values()].filter((i) => pieceOf(i.id) === home), chosen = [...selection].map((i) => items.get(i)!).sort((a, b) => a.z - b.z);
   const edge = front ? Math.max(...all.map((i) => i.z)) + 1 : Math.min(...all.map((i) => i.z)) - chosen.length;
   commit(chosen.map((i, k) => ({ set: i.id, to: { z: edge + k } })));
 }
@@ -1092,14 +1144,14 @@ document.addEventListener("paste", async (e) => {
       const said = gone && clip.away ? { page: clip.page, ...clip.away } : clip;
       // From another board: the files behind the items come along, or nothing does.
       if (said.page !== pageId && !(await fetchFrom(said.page, [...said.list, ...said.deep ?? []]))) return;
-      const old = said.list.map((i) => ({ ...blank(i.id, i.kind), ...i }));
+      const old = said.list.map((i) => ({ ...blank(i.id, i.kind), ...i, snug: !!i.snug }));
       const r = around(old.filter((i) => i.kind !== "arrow"));
       let [dx, dy] = r ? [onGrid(x - r.x - r.w / 2), onGrid(y - r.y - r.h / 2)] : [24, 24];
       // Not on top of what is there: a copy of something lies a step to the side of it, and the next one a step further.
       if (r && Math.abs(dx) < r.w * 0.7 && Math.abs(dy) < r.h * 0.9 && old.some((i) => items.has(i.id))) [dx, dy] = [24, 24];
       const taken = () => old.some((i) => i.kind !== "arrow" && [...items.values()].some((o) => o.kind === i.kind && o.text === i.text && Math.abs(o.x - i.x - dx) < 12 && Math.abs(o.y - i.y - dy) < 12));
       while (taken()) [dx, dy] = [dx + 24, dy + 24];
-      const list = copies(old, dx, dy, (said.deep ?? []).map((i) => ({ ...blank(i.id, i.kind), ...i })));
+      const list = copies(old, dx, dy, (said.deep ?? []).map((i) => ({ ...blank(i.id, i.kind), ...i, snug: !!i.snug })));
       commit(adding(list));
       select(list.map((i) => i.id));
     } catch { /* not ours after all */ }
@@ -1132,7 +1184,7 @@ addEventListener("keydown", (e) => {
   if (command) {
     if (key === "z") return act(e.shiftKey ? redo : undo);
     if (key === "y") return act(redo);
-    if (key === "a") return act(() => select(items.keys()));
+    if (key === "a") return act(() => { const home = drawingNow(); select([...items.keys()].filter((i) => pieceOf(i) === home)); });
     if (key === "d") return act(duplicate);
     if (key === "=" || key === "+") return act(() => zoomBy(innerWidth / 2, innerHeight / 2, view.zoom * 1.25, true));
     if (key === "-") return act(() => zoomBy(innerWidth / 2, innerHeight / 2, view.zoom / 1.25, true));
@@ -1153,6 +1205,8 @@ addEventListener("keydown", (e) => {
       doing = null;
       tell("paint");
     } else if (tool.now !== "select") pick("select");
+    // From a piece to all of its drawing, and then to nothing.
+    else if (drawingNow()) select([drawingNow()!]);
     else if (selection.size) select([]);
     else back();
     return closeMenus();

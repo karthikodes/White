@@ -15,6 +15,10 @@ const COUNTS: &[&str] = &[
 const NEVER: &[&str] = &["accuracy", "limit", "page", "port", "rate", "score", "speed", "temperature", "version", "year"];
 /// These say something else in brackets already, or are no name.
 const RESERVED: &[&str] = &["at", "goal", "id", "icon", "in", "inside", "by", "to", "of", "on", "over", "under", "above", "below", "near", "next", "left", "right", "between", "about", "up", "down", "and", "or", "no", "x"];
+/// Whether a number with this name says how many there are of something.
+pub fn counts(name: &str) -> bool {
+    COUNTS.contains(&name)
+}
 /// Units that can be turned into each other: which kind they are, and how much one is.
 const UNITS: &[(&str, &str, f64)] = &[
     ("ns", "time", 1e-9), ("us", "time", 1e-6), ("\u{b5}s", "time", 1e-6), ("\u{3bc}s", "time", 1e-6), ("ms", "time", 1e-3), ("s", "time", 1.0), ("sec", "time", 1.0), ("min", "time", 60.0),
@@ -52,14 +56,21 @@ pub fn joined(old: &Value, new: &Value) -> Value {
 }
 /// The line under the name.
 pub fn line(item: &Item) -> String {
-    item.facts.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>().join(" \u{b7} ")
+    item.facts.iter().map(|(n, v)| if item.snug { format!("{n} {}", crate::snug::amount(v)) } else { format!("{n} {v}") }).collect::<Vec<_>>().join(" \u{b7} ")
 }
 /// All words that stand in a thing. A section says its numbers beside its name instead.
 pub fn shown(item: &Item) -> std::borrow::Cow<'_, str> {
-    if item.facts.is_empty() || !matches!(item.kind, Kind::Box | Kind::Note | Kind::Text) {
+    if !matches!(item.kind, Kind::Box | Kind::Note | Kind::Text) || item.facts.is_empty() && item.tag.is_empty() {
         return item.text.as_str().into();
     }
-    if item.text.is_empty() { line(item).into() } else { format!("{}\n{}", item.text, line(item)).into() }
+    let mut words = if crate::snug::facts_aside(item) { vec![] } else { vec![line(item)] };
+    words.extend((item.kind != Kind::Text).then(|| crate::snug::tags(item).1));
+    words.retain(|w| !w.is_empty());
+    if words.is_empty() {
+        return item.text.as_str().into();
+    }
+    let words = words.join(" \u{b7} ");
+    if item.text.is_empty() { words.into() } else { format!("{}\n{words}", item.text).into() }
 }
 
 /// What there is of one thing, counted in its smallest unit.
@@ -75,6 +86,8 @@ struct Much {
     group: bool,
     /// Units that cannot be added.
     mixed: bool,
+    /// How many things say one.
+    many: usize,
 }
 fn much(name: &str, value: &str) -> Option<Much> {
     let (r, low) = (of(value)?, name.to_lowercase());
@@ -87,12 +100,13 @@ fn much(name: &str, value: &str) -> Option<Much> {
         return None;
     }
     let each = known.map_or(1.0, |u| u.2);
-    Some(Much { name: name.into(), kind: known.map_or_else(|| format!("{}|{unit}", r.lead.trim()), |u| u.1.into()), v: r.v * each, unit, each, lead: r.lead, group: r.group.is_some(), mixed: false })
+    Some(Much { name: name.into(), kind: known.map_or_else(|| format!("{}|{unit}", r.lead.trim()), |u| u.1.into()), v: r.v * each, unit, each, lead: r.lead, group: r.group.is_some(), mixed: false, many: 1 })
 }
 impl Much {
     fn add(&mut self, o: &Much, times: f64) {
         self.mixed |= o.mixed || o.kind != self.kind;
         self.v += o.v * times;
+        self.many += o.many.max(times as usize);
         self.group |= o.group;
         if o.each > self.each {
             (self.each, self.unit) = (o.each, o.unit.clone());
@@ -127,6 +141,8 @@ pub struct Sum {
     pub told: String,
     /// More is inside than it says itself.
     pub over: bool,
+    /// Only one thing in it says such a number, and it does not say one itself: that is no sum.
+    pub once: bool,
 }
 
 pub fn sums(board: &Board) -> BTreeMap<String, Vec<Sum>> {
@@ -135,8 +151,9 @@ pub fn sums(board: &Board) -> BTreeMap<String, Vec<Sum>> {
     }
     // What is only suggested does not count yet.
     let mut kids: HashMap<&str, Vec<&Item>> = HashMap::new();
-    for i in board.in_order().into_iter().filter(|i| i.is_solid() && !i.maybe) {
-        if let Some(p) = board.parent(&i.id).map(|p| p.id.as_str()).or(i.inside.as_deref()) {
+    let homes = board.homes();
+    for i in board.in_order().into_iter().filter(|i| i.is_solid() && !i.maybe && !crate::snug::is_title(i)) {
+        if let Some(p) = homes.get(&i.id).map(String::as_str).or(i.inside.as_deref()) {
             kids.entry(p).or_default().push(i);
         }
     }
@@ -153,7 +170,7 @@ pub fn sums(board: &Board) -> BTreeMap<String, Vec<Sum>> {
         for m in there.iter().map(Much::larger).collect::<Vec<_>>().iter() {
             let (n, said) = (&m.name, own(&m.name).and_then(|f| much(&f.0, &f.1)));
             all.push(match said {
-                _ if m.mixed => Sum { name: n.clone(), words: format!("{n}: units differ"), told: format!("{n} inside is in units that cannot be added"), over: false },
+                _ if m.mixed => Sum { name: n.clone(), words: format!("{n}: units differ"), told: format!("{n} inside is in units that cannot be added"), over: false, once: false },
                 Some(o) if o.kind == m.kind => {
                     let over = m.v > o.v * (1.0 + 1e-9);
                     // Said in the unit of its own number.
@@ -163,16 +180,17 @@ pub fn sums(board: &Board) -> BTreeMap<String, Vec<Sum>> {
                         words: format!("{n} {} of {}{}", o.say(m.v, false), o.say(o.v, true), more.as_ref().map_or(String::new(), |t| format!(", {t} over"))),
                         told: format!("{n} {} inside{}", o.say(m.v, true), more.map_or(String::new(), |t| format!(" is {t} over"))),
                         over,
+                        once: false,
                     }
                 }
-                _ => Sum { name: n.clone(), words: format!("{n} {}", m.say(m.v, true)), told: format!("{n} {} inside", m.say(m.v, true)), over: false },
+                _ => Sum { name: n.clone(), words: format!("{n} {}", m.say(m.v, true)), told: format!("{n} {} inside", m.say(m.v, true)), over: false, once: m.many < 2 },
             });
         }
         // What it says itself comes first, and before that what is too much.
         all.sort_by_key(|s| (!s.over, own(&s.name).is_none()));
         if i.kind == Kind::Section {
             let more = i.facts.iter().filter(|f| !there.iter().any(|m| m.name.to_lowercase() == f.0.to_lowercase()));
-            all.extend(more.map(|(n, v)| Sum { name: n.clone(), words: format!("{n} {v}"), told: String::new(), over: false }));
+            all.extend(more.map(|(n, v)| Sum { name: n.clone(), words: format!("{n} {}", if i.snug { crate::snug::amount(v) } else { v.clone() }), told: String::new(), over: false, once: false }));
         }
         if !all.is_empty() {
             out.insert(i.id.clone(), all);
@@ -201,7 +219,7 @@ fn inside(board: &Board, kids: &HashMap<&str, Vec<&Item>>, known: &mut HashMap<S
         for m in mine {
             match out.iter_mut().find(|o| o.name.to_lowercase() == m.name.to_lowercase()) {
                 Some(o) => o.add(&m, times),
-                None => out.push(Much { v: m.v * times, ..m }),
+                None => out.push(Much { v: m.v * times, many: m.many.max(times as usize), ..m }),
             }
         }
     }

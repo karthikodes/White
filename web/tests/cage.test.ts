@@ -97,7 +97,10 @@ test("a part draws itself from its fields, says its state, and changes a field w
   assert.deepEqual([await f.locator("img").count(), await f.locator("small").innerText(), await f.locator("b").evaluate((e) => getComputedStyle(e).color)], [0, "300 x 160", "rgb(1, 2, 3)"]);
   await until("it says its state", async () => (await told(p)).some(([k, v]) => k === "say" && v === "3 loaves"));
   // Not in use, it gets no click. In use it does.
-  const button = (await f.locator("button").boundingBox())!, click = () => p.mouse.click(button.x + 8, button.y + 8);
+  let button: { x: number; y: number } | null = null;
+  // On a busy computer the words can be there before the picture has a place.
+  await until("the button has its place", async () => !!(button = await f.locator("button").boundingBox()));
+  const click = () => p.mouse.click(button!.x + 8, button!.y + 8);
   await click();
   await pause(150);
   assert.ok(!(await told(p)).some(([k]) => k === "fields"));

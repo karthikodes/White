@@ -1,6 +1,6 @@
 // Movement: the view gliding, an agent's items appearing one by one, moved items sliding to their new place.
 import { type Item, type Point, type Rect } from "./look.ts";
-import { all, app, around, boundsOf, here, hooks, inOrder, items, on, send, tell, toWorld, touches, view, type Change } from "./state.ts";
+import { all, app, around, boundsOf, here, hooks, inOrder, items, on, pieceOf, send, tell, toWorld, touches, view, type Change } from "./state.ts";
 import { pageId } from "./key.ts";
 import { seenOf } from "./legend.ts";
 
@@ -90,7 +90,7 @@ hooks.agentChange = (c: Change, before: Map<string, Item>) => {
   pointer.seen = now;
   recent = c.ops.map((op) => ("add" in op ? op.add.id! : "set" in op ? op.set : op.remove));
   follow(added.length === items.size);
-  const each = still() ? 0 : Math.max(45, Math.min(190, 3600 / Math.max(1, added.length)));
+  const each = still() ? 0 : Math.max(45, Math.min(190, 3600 / Math.max(1, added.filter((i) => !pieceOf(i.id)).length)));
   let clock = Math.max(now + (still() ? 0 : 260), ...pointer.stops.map((s) => s.t));
   const shown = new Set<string>();
   const placed = (id: string | null) => !id || shown.has(id) || !things.some((i) => i.id === id);
@@ -101,7 +101,9 @@ hooks.agentChange = (c: Change, before: Map<string, Item>) => {
     const r = boundsOf(i);
     if (r) pointer.stops.push({ t: clock, x: r.x + r.w - 6, y: r.y + r.h - 4 });
   };
-  for (const i of things) {
+  // The pieces of a drawing come quickly after each other: all of them together are one thing.
+  const pieces = things.filter((i) => pieceOf(i.id)), few = Math.min(12, 900 / Math.max(1, pieces.length));
+  for (const i of things.filter((i) => !pieces.includes(i))) {
     show(i, each);
     for (const a of arrows) {
       if (placed(a.from) && placed(a.to)) {
@@ -109,6 +111,11 @@ hooks.agentChange = (c: Change, before: Map<string, Item>) => {
         show(a, each * 0.6);
       }
     }
+  }
+  for (const [k, i] of pieces.entries()) {
+    shown.add(i.id);
+    if (!still()) arrivals.set(i.id, (clock += few));
+    if (k % 12 === 0) pointer.stops.push({ t: clock, x: i.x + i.w - 6, y: i.y + i.h - 4 });
   }
   for (const a of arrows) show(a, each * 0.6);
   if (!added.length) {

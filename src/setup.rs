@@ -3,10 +3,9 @@
 //! `white setup` does the same without the page.
 
 use crate::ask::{self, With};
-use crate::chalk::Reader;
 use crate::connect::{self, Program};
 use crate::house::House;
-use crate::hub::{Draw, Hub, Who};
+use crate::hub::{Hub, Who};
 use crate::name::NAME;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -289,9 +288,8 @@ pub fn first(house: &Arc<House>, words: &str) -> Result<Arc<Hub>, String> {
     }
     let hub = house.new_board()?;
     let who = Who { key: "person:setup".into(), name: "You".into(), agent: false };
-    let mut reader = Reader::default();
-    let lines = reader.number(&format!("# {}", crate::change::short(&words, 60)));
-    hub.draw(&who, &mut reader, lines, Draw::default());
+    // Only a name: the board itself stays empty, and shows how one begins.
+    hub.call_it(&who, &crate::change::short(&words, 60));
     hub.save();
     hub.not_saved().map_or(Ok(hub), Err)
 }
@@ -335,6 +333,7 @@ pub async fn from_terminal<F: Future<Output = Result<Value, String>>>(given: &[(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{chalk::Reader, hub::Draw};
     use crate::home::Home;
 
     fn house(name: &str) -> (Arc<House>, PathBuf) {

@@ -35,28 +35,42 @@ pub struct Badge {
     pub ring: String,
     pub shadow: Shadow,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Frame {
     pub edge: String,
     pub width: f64,
     pub radius: f64,
     pub fill: String,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Hurt {
     pub edge: String,
     width: f64,
     shadow: Vec<Shadow>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Full {
     to: String,
     share: f64,
     text: String,
     edge: String,
 }
+/// What only a palette has: bodies and panes with a little depth. Without it a look paints them flat.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Deep {
+    /// What a body is mixed from, and how much of its colour is in it.
+    pub base: String,
+    pub mix: f64,
+    pub pan: String,
+    pub edge: String,
+    light: String,
+    shadow: Vec<Shadow>,
+    pub pill: String,
+    pub pill_ink: String,
+}
 /// The colours of charts. They were tested together, also for people who see some colours alike, so their order never changes.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Chart {
     pub series: Vec<String>,
     /// When there is only one series, and what steps back behind something that is lifted.
@@ -68,13 +82,13 @@ pub struct Chart {
     pub round: f64,
 }
 /// A font, how much larger it is than the one lines are broken with, and how much lower it stands.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged)]
 enum Letter {
     Usual(String, f64),
     Lower(String, f64, f64),
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Paint {
     pub dark: bool,
     pub board: String,
@@ -116,6 +130,18 @@ pub struct Paint {
     #[serde(rename = "type")]
     letters: HashMap<String, Letter>,
     tones: HashMap<String, String>,
+    #[serde(default)]
+    pub deep: Deep,
+}
+
+/// The quieter ink beside another one, as quiet as it can be on this colour.
+fn quiet_on(ink: &str, color: &str) -> String {
+    [0.28, 0.2, 0.12, 0.06].iter().map(|much| mix(ink, color, *much)).find(|q| contrast(q, color) >= 4.5).unwrap_or(ink.into())
+}
+/// Words that can be read on a colour, whatever it is: 4.5 to 1 at least.
+pub fn ink_on(color: &str) -> &'static str {
+    let much = |ink: &str| contrast(ink, color);
+    if much("#FFFFFF") >= much("#1D1A14") && much("#FFFFFF") >= 4.5 { "#FFFFFF" } else if much("#1D1A14") >= 4.5 { "#1D1A14" } else if much("#FFFFFF") >= 4.5 { "#FFFFFF" } else { "#000000" }
 }
 
 fn channels(hex: &str) -> [f64; 3] {
@@ -144,7 +170,7 @@ pub fn contrast(a: &str, b: &str) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 /// Moves a colour towards the colour of the words, only as far as it takes to stand out from all of these.
-fn until(color: &str, text: &str, least: f64, from: &[&str]) -> String {
+pub fn until(color: &str, text: &str, least: f64, from: &[&str]) -> String {
     let mut c = color.to_uppercase();
     for _ in 0..40 {
         if from.iter().all(|b| contrast(&c, b) >= least) {
@@ -190,6 +216,22 @@ pub fn paper() -> &'static Paint {
     })
 }
 
+/// For slides and pages of text, which are white: the colours of the board if they are light ones.
+pub fn document(board: &crate::model::Board) -> &'static Paint {
+    if !board.snug { return paper() }
+    let own = of(board, "day");
+    if own.dark { crate::palette::paint("day") } else { own }
+}
+/// What a board is painted with for somebody who has chosen this look.
+pub fn of(board: &crate::model::Board, look: &str) -> &'static Paint {
+    match (board.palette.as_str(), board.snug, look) {
+        ("", true, "night") => crate::palette::paint("night"),
+        ("", true, "day" | "") => crate::palette::paint("day"),
+        ("", _, _) => paint(look),
+        (p, _, _) => crate::palette::paint(p),
+    }
+}
+
 impl Paint {
     /// The quiet version of a colour of the palette, or of somebody's own `#hex`.
     pub fn tone(&self, color: &str) -> String {
@@ -199,9 +241,23 @@ impl Paint {
     fn grounds(&self) -> Vec<&str> {
         self.fade.iter().chain([&self.board]).chain(self.clouds.iter().map(|c| &c.5)).map(String::as_str).collect()
     }
-    /// Words in a colour, on the board.
+    /// Words in a colour, on the board. With a palette also on a pane of that colour.
     pub fn words(&self, color: &str) -> String {
-        if color == "ink" { self.text.clone() } else { until(&self.tone(color), &self.text, 4.5, &self.grounds()) }
+        if color == "ink" { self.text.clone() } else { until(&self.tone(color), &self.text, if self.deep.base.is_empty() { 4.5 } else { 5.2 }, &self.grounds()) }
+    }
+    /// The strong colour of a thing, and what can be read on it.
+    pub fn strong(&self, color: &str) -> (String, String) {
+        let dark = &self.deep.base;
+        if color == "ink" && !dark.is_empty() {
+            return (mix(dark, &self.text, 0.24), self.text.clone());
+        }
+        let mut c = if color == "ink" { mix(&self.line, &self.text, 0.25)[..7].to_string() } else { self.tone(color)[..7].to_string() };
+        // By day white words stand on it, so it is as dark as they need.
+        while !self.dark && !self.drawn && contrast("#FFFFFF", &c) < 4.6 {
+            c = mix(&c, "#000000", 0.06);
+        }
+        let ink = if !dark.is_empty() && contrast(dark, &c) >= 4.5 { dark.clone() } else { ink_on(&c).into() };
+        (c, ink)
     }
     /// An arrow or a pen stroke.
     pub fn stroke(&self, color: &str) -> String {
@@ -210,6 +266,19 @@ impl Paint {
     /// A full body in a colour.
     pub fn full(&self, color: &str) -> String {
         until(&mix(&self.tone(color), &self.full.to, self.full.share), &self.full.to, 4.6, &[&self.full.text])
+    }
+    /// A colour an item says itself: White's own ones follow the look, all others are as given.
+    pub fn own(&self, color: &str, line: bool) -> String {
+        match color {
+            "ink" => self.text.clone(),
+            c if c.starts_with('#') => c.into(),
+            c if line => self.stroke(c),
+            c => self.full(c),
+        }
+    }
+    /// The look for a box whose corners somebody has set.
+    pub fn bent(&self, i: &Item) -> Option<Paint> {
+        i.round.filter(|_| i.kind == Kind::Box).map(|c| Paint { radius: if i.h < 40.0 { c / 0.7 } else { c }, ..self.clone() })
     }
     pub fn full_text(&self) -> &str {
         &self.full.text
@@ -233,6 +302,8 @@ impl Paint {
             "soft" => self.second.clone(),
             "one" => self.chart.one.clone(),
             "rest" => self.chart.rest.clone(),
+            // Words in the colour of a bar.
+            "down words" | "up words" => until(if ink == "up words" { &self.chart.up } else { &self.chart.down }, &self.text, 4.8, &self.grounds()),
             "down" => self.chart.down.clone(),
             "up" => self.chart.up.clone(),
             "hurts" => self.coral.clone(),
@@ -268,7 +339,19 @@ impl Paint {
         if b.dash && plain {
             (b.edge, b.width) = (self.later.edge.clone(), self.later.width);
         }
-        if plain && full {
+        if plain && !self.deep.base.is_empty() && (i.color != "ink" || full) {
+            let (tone, d) = (self.tone(&i.color), &self.deep);
+            (b.top, b.low) = (mix(&d.base, &tone, d.mix + 0.12), mix(&d.base, &tone, d.mix));
+            b.edge = if b.dash { tone } else { format!("{}9E", &tone[..7]) };
+            b.second = until(&mix(&b.text, &b.top, 0.2), &b.text, 4.5, &[&b.top, &b.low]);
+            if full {
+                let (c, ink) = self.strong(&i.color);
+                (b.low, b.top) = (mix(&c, &self.text, 0.06), c);
+                b.second = quiet_on(&ink, &b.top);
+                b.text = ink;
+            }
+            (b.light, b.shadow) = (d.light.clone(), d.shadow.clone());
+        } else if plain && full {
             let c = self.full(&i.color);
             (b.top, b.low) = (c.clone(), c.clone());
             b.text = self.full.text.clone();
@@ -287,7 +370,39 @@ impl Paint {
                 b.shadow = self.hurts.shadow.clone();
             }
         }
+        // What somebody said of this one alone. The depth of the look stays, and the words can always be read.
+        if i.fill == "none" || i.is_plain() && i.fill.is_empty() {
+            (b.top, b.low, b.light, b.shadow) = (String::new(), String::new(), String::new(), vec![]);
+            (b.text, b.second) = (self.text.clone(), self.second.clone());
+        } else if !i.fill.is_empty() {
+            let c = self.own(&i.fill, false);
+            (b.top, b.low) = (c.clone(), c.clone());
+            let c = c[..7].to_string();
+            b.text = ink_on(&c).into();
+            b.second = quiet_on(&b.text, &c);
+            if !self.hurting(i) && !self.drawn {
+                b.edge = mix(&c, &b.text, 0.18);
+            }
+        }
+        if let Some(p) = crate::free::Pen::of(&i.line) {
+            (b.edge, b.width, b.dash) = (self.own(&p.color, true), p.width, !p.dash.is_empty());
+        } else if i.line == "none" || i.is_plain() {
+            b.edge = "#00000000".into();
+        }
         b
+    }
+    /// A pane with things on it, such as a section: above, below, and its edge.
+    pub fn pane(&self, color: &str) -> (String, String, String) {
+        let d = &self.deep;
+        if d.base.is_empty() {
+            let edge = if color == "ink" { self.section.edge.clone() } else { format!("{}{}", &self.tone(color)[..7], if self.drawn { "" } else { "A6" }) };
+            return (self.section.fill.clone(), self.section.fill.clone(), edge);
+        }
+        if color == "ink" {
+            return (d.pan.clone(), d.pan.clone(), d.edge.clone());
+        }
+        let tone = self.tone(color);
+        (format!("{}26", &tone[..7]), format!("{}0F", &tone[..7]), format!("{}73", &tone[..7]))
     }
     pub fn hurting(&self, i: &Item) -> bool {
         i.meaning == Some(Meaning::Pain) && i.done != Some(true)

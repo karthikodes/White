@@ -287,7 +287,13 @@ impl<'a> Unfolding<'a> {
 /// of single boxes whether they are open, whatever the level.
 pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, chosen: &HashMap<String, bool>) -> View {
     let mut levels: HashMap<Option<&str>, Vec<&Item>> = HashMap::new();
+    // The pieces of a drawing are no level: they lie in it as they are, and are put there at the end.
+    let mut pieces: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
     for i in board.items.values().filter(|i| i.is_solid() || i.from.is_none() || i.to.is_none()) {
+        if let Some(d) = board.drawing_of(i) {
+            pieces.entry(&d.id).or_default().push(i);
+            continue;
+        }
         levels.entry(i.inside.as_deref()).or_default().push(i);
     }
     let start = inside.and_then(|b| board.items.get_key_value(b)).map(|(k, _)| k.as_str());
@@ -295,7 +301,7 @@ pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, ch
     all.best(start);
 
     // From the outside in, each level gets its place in the box around it.
-    let mut view = View { board: Board { form: board.form.clone(), ..Default::default() }, ..Default::default() };
+    let mut view = View { board: Board { form: board.form.clone(), snug: board.snug, palette: board.palette.clone(), ..Default::default() }, ..Default::default() };
     let mut next = vec![(start, 0.0, 0.0)];
     while let Some((box_, dx, dy)) = next.pop() {
         for i in all.levels.get(&box_).into_iter().flatten() {
@@ -319,7 +325,9 @@ pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, ch
             view.board.items.insert(i.id.clone(), out);
         }
     }
+    draw_pieces(&mut view.board, &pieces);
     arrows(board, tree, &mut view);
+    in_layers(board, &mut view.board);
     // What the colours mean is said once for the whole page, and holds inside a box as well.
     if let Some(l) = board.get(crate::chalk::LEGEND) {
         view.board.items.insert(l.id.clone(), l.clone());
@@ -329,6 +337,35 @@ pub fn unfold(board: &Board, tree: &Tree, inside: Option<&str>, level: usize, ch
     let name = |id: &str| board.get(id).map_or(String::new(), crate::office::name_of);
     view.board.shares = view.board.items.values().filter(|i| i.same.is_some() && board.source(&i.id) != i.id).map(|i| (i.id.clone(), (board.source(&i.id).to_string(), name(board.source(&i.id))))).collect();
     view
+}
+
+/// Puts the pieces of every drawing one sees at its place.
+fn draw_pieces(view: &mut Board, pieces: &BTreeMap<&str, Vec<&Item>>) {
+    for (drawing, all) in pieces {
+        let Some((ox, oy)) = view.get(drawing).map(crate::free::origin) else { continue };
+        for i in all {
+            let mut out = Item { inside: None, x: i.x + ox, y: i.y + oy, ..(*i).clone() };
+            for p in [&mut out.start, &mut out.end].into_iter().flatten() {
+                *p = [p[0] + ox, p[1] + oy];
+            }
+            view.pieces.insert(i.id.clone(), drawing.to_string());
+            view.items.insert(i.id.clone(), out);
+        }
+    }
+}
+/// The pieces of a drawing lie on each other in their order, and all of them where the drawing lies among the other things.
+fn in_layers(board: &Board, view: &mut Board) {
+    if view.pieces.is_empty() {
+        return;
+    }
+    let mut order: Vec<(i64, String, u8, i64, String)> = view.items.values().map(|i| match view.pieces.get(&i.id).and_then(|d| board.get(d)) {
+        Some(d) => (d.z, d.id.clone(), 1, i.z, i.id.clone()),
+        None => (i.z, i.id.clone(), 0, 0, String::new()),
+    }).collect();
+    order.sort();
+    for (k, (_, home, piece, _, id)) in order.into_iter().enumerate() {
+        view.items.get_mut(if piece == 1 { &id } else { &home }).unwrap().z = k as i64;
+    }
 }
 
 /// Arrows end at the nearest thing one can see. Several that fall together become one, which knows how many it is. One that

@@ -92,4 +92,6 @@ for name in [*FACES, "hand-500", "hand-700", "code-500", "code-700"]:
     # In a code font every letter is as wide as the next.
     faces[name] = {"up": round(up / em, 4), "down": round(down / em, 4), **({"every": wide[33]} if name.startswith("code") else {"wide": wide})}
     print(path, path.stat().st_size, "bytes", sum(w > 0 for w in wide), "letters")
+# How wide the letters are that people who write SVG count on: those of Arial. Only the widths are here, not the font.
+faces |= {k: v for k, v in json.loads((root / "shared" / "metrics.json").read_text())["faces"].items() if k.startswith("svg-")}
 (root / "shared" / "metrics.json").write_text(json.dumps({"letters": "".join(map(chr, letters)), "faces": faces}, ensure_ascii=True, separators=(",", ":")) + "\n")

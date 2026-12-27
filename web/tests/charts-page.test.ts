@@ -113,12 +113,12 @@ const words = async (p: Page, want: string | RegExp, n = 0) => {
 const screen = (p: Page, id: string, x: number, y: number) => p.evaluate(([id, x, y]) => { const w = (window as any).whiteboard, i = w.items.get(id); return { x: (i.x + (x as number) - w.view.x) * w.view.zoom, y: (i.y + (y as number) - w.view.y) * w.view.zoom }; }, [id, x, y] as const);
 const shot = async (p: Page, name: string) => { if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
 
-test("Insert has a chart with nine pictures, and the first cell is ready to be written over", async () => {
+test("Insert has a chart with ten pictures, and the first cell is ready to be written over", async () => {
   s = await start();
   const p = await open(b, s.address, { w: 1280, h: 800 });
   await p.click('#dock [aria-label="Insert"]');
   await p.click('#pop .thing:has-text("Chart")');
-  assert.deepEqual(await p.locator("#pop .kinds button span").allInnerTexts(), ["Columns", "Bars", "Line", "Stacked", "Share", "Ring", "Waterfall", "Dots", "Number"]);
+  assert.deepEqual(await p.locator("#pop .kinds button span").allInnerTexts(), ["Columns", "Bars", "Line", "Stacked", "Share", "Ring", "Waterfall", "Dots", "Number", "Compare"]);
   await pause(200);
   await shot(p, "kinds");
   await p.click('#pop .kinds [aria-label="Columns"]');

@@ -283,7 +283,7 @@ async function look(at: number, when: string): Promise<void> {
   const old = (await r.json()) as { items: Item[] };
   // The page itself, whatever box one is in.
   if (here.inside || opened.size) visit(null, undefined, false);
-  showInstead(fold(new Map(old.items.map((i) => [i.id, { ...blank(i.id, i.kind), ...i }])), null).items);
+  showInstead(fold(new Map(old.items.map((i) => [i.id, { ...blank(i.id, i.kind), ...i, snug: !!i.snug }])), null).items);
   looking = { ...view };
   const close = () => showInstead(null);
   trial.replaceChildren(h("span", {}, `As it was ${when}`), h("button", { on: close }, "Close"), h("button", { class: "yes", on: () => { close(); send({ t: "back", at }); } }, "Go back to this"));

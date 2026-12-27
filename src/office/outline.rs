@@ -126,6 +126,13 @@ pub fn called(i: &Item) -> String {
 }
 /// The words of something, with how often it is there behind its first line.
 pub fn words_of(i: &Item) -> String {
+    // What stands at the right of a name on the board stands behind it in brackets here.
+    let beside: Vec<String> = if i.snug { i.facts.iter().map(|(n, v)| format!("{n} {v}")).chain((!i.tag.is_empty()).then(|| i.tag.clone())).collect() } else { vec![] };
+    if !beside.is_empty() {
+        let (first, rest) = i.text.split_at(i.text.find('\n').unwrap_or(i.text.len()));
+        let text = format!("{first}{}({}){rest}", if first.is_empty() { "" } else { " " }, beside.join(", "));
+        return words_of(&Item { text, facts: vec![], tag: String::new(), ..i.clone() });
+    }
     if i.times < 2 || i.text.trim().is_empty() {
         return i.text.clone();
     }
@@ -253,11 +260,11 @@ impl Reader<'_> {
             }
             self.close(out, &mut under, board, &mut loose);
             if heads(i) {
-                under = Some(Part::new(&called(i), level.as_deref()));
+                under = Some(Part::new(&named_part(i), level.as_deref()));
             } else if i.text.trim().is_empty() {
                 self.fill(out, board, kids, Some(&i.id));
             } else {
-                let mut part = Part::new(&called(i), level.as_deref());
+                let mut part = Part::new(&named_part(i), level.as_deref());
                 self.fill(&mut part, board, kids, Some(&i.id));
                 out.parts.push(part);
             }
@@ -311,7 +318,7 @@ impl Reader<'_> {
             let real = self.full.source(&i.id);
             if real != i.id && self.holds.contains(real) {
                 let name = self.full.get(real).map_or(String::new(), name_of);
-                let mut p = Part::new(&called(i), into.level.as_deref());
+                let mut p = Part::new(&named_part(i), into.level.as_deref());
                 p.blocks.push(Block::Words(vec![line(&format!("The same inside as {name}."))], Size::S));
                 into.parts.push(p);
             }
@@ -323,6 +330,11 @@ impl Reader<'_> {
             }
         }
     }
+}
+/// The name of a part with what stands beside it on the board.
+fn named_part(i: &Item) -> String {
+    let first = words_of(&Item { text: i.text.split('\n').next().unwrap_or("").into(), ..i.clone() });
+    if i.snug { plain(&line(&first)) } else { called(i) }
 }
 /// The name of a table, if it has one.
 pub fn called_table(i: &Item) -> String {

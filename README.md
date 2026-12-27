@@ -20,15 +20,17 @@
 <a href="CONTRIBUTING.md">Help out</a>
 </p>
 
+<p align="center">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/night.png">
-<img src="docs/day.png" width="100%" alt="A board in White: how a coffee shop works, how it gets better, where it stands and what is open. Three boxes show that there is more inside.">
+<img src="docs/day.png" width="680" alt="A board in White: how a parcel travels. A question parts two ways, small parcels by bicycle and large ones in three numbered steps, and both end at your door.">
 </picture>
+</p>
 
 - **Works with the AI you have.** Claude Code, Codex, or anything else that speaks MCP. If you both grab the same box, you win.
 - **Stays on your computer.** One Rust program, a download of about 10 MB. No account, no cloud, and only you get in.
 - **Boards are plain files.** One line for each thing, so they live well in git.
-- **Three looks:** glass by day, glass by night, and a notebook.
+- **Good looking by itself:** you say what is on it, White finds the places and the colours. Day, night, a notebook, or any colour of yours.
 
 This is an early version. It works, I use it on a Mac, and it changes every day.
 
@@ -73,17 +75,48 @@ Then it works from both sides:
 - **From the board:** press **Ask AI** and write. White starts the Claude Code or Codex you already have, on your own plan, and gives it the drawing tools only. It cannot open your files or run anything.
 - **Its own ideas are suggestions:** they stand there pale until you keep or drop them.
 
+## You say what, White finds where
+
+These lines are most of the picture at the top. Nothing in them says where anything goes:
+
+```
+# How a parcel travels: from the shop to your door [parcels 40 a day, time 2 hours]
+On the way -> How heavy is it? -> Small parcels: under 2 kilos
+How heavy is it? -> Large parcels: 2 kilos and more
+Large parcels:
+  Depot: weighs it [14 km]
+  Night train: over the hills [420 km]
+  Town van: to your street [7.5 km]
+  Depot -> Night train -> Town van
+Small parcels:
+  Bicycle: one rider, one bag [6.5 km]
+  ! No rides on ice
+```
+
+Days of a week, offers to choose from, a table of results: what is alike stands side by side and lines up.
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/week-night.png">
+<img src="docs/week-day.png" width="100%" alt="The week before a move: six days in two rows of three, each in a colour of its own, with who does what, and below them what is still open.">
+</picture>
+</p>
+
+One click, or two words such as `[palette sunset]`, give the whole board other colours. Drag anything elsewhere, and it stays where you put it.
+
+<p align="center"><img src="docs/sunset.png" width="560" alt="The parcel board in the colours of a sunset."></p>
+
 ## Every box can hold a board
 
 Keep the first picture simple and put the detail inside. Double click a box to go in, Escape to come out. Or press 2, and all boxes open where they stand while the rest makes room.
 
-![The same board with its boxes open](docs/open.png)
+<p align="center"><img src="docs/open.png" width="600" alt="The same board with the depot open: three more steps inside it."></p>
 
 ## Numbers become charts
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/charts-night.png">
-<img src="docs/charts-day.png" width="100%" alt="Four charts on a board: sales with their goal, from sales to profit, who becomes a regular, and the busy hours.">
+<img src="docs/charts-day.png" width="100%" alt="Four charts on a board: sales with their goal, from sales to profit, who becomes a regular, and this year beside last year.">
 </picture>
 
 Ask your AI, or take one from **Insert** and type your numbers. Nine kinds you change by hand, too: pull a column, and its number follows. Nine more, such as funnels, flows and heat maps, are drawn by [Apache ECharts](https://echarts.apache.org), which is built in, and your AI can change every detail of them.
@@ -94,24 +127,13 @@ Give a box a number, such as *memory 4 GB* or *cost 1,200*, and say how often it
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/sums-night.png">
-<img src="docs/sums-day.png" width="100%" alt="Three boxes in a row: three shop servers, a database and a second one with the same inside. Together they need 26 of 24 GB, 2 too much.">
+<img src="docs/sums-day.png" width="420" alt="Three boxes below each other: three shop servers, a database and a second one with the same inside. Together they need 26 of 24 GB, 2 too much.">
 </picture>
 
 ## What the AI writes
 
-Most tools make an AI write long JSON. White has its own small language, [Chalk](LANGUAGE.md). These lines are part of the coffee board at the top:
-
-```
-Web shop -> Checkout -> Roastery -> Riders -> Your door
-inside Roastery:
-  Green beans -> Roast -> Cool -> Pack
-  ! One roaster, no spare
-Next and open:
-  ? Do we ship abroad?
-  [ ] Order tins, by Friday
-```
-
-Nobody says where things go. White lays them out: from top to bottom, on one left edge, with as few crossing arrows as it can.
+Most tools make an AI write long JSON. White has its own small language, [Chalk](LANGUAGE.md), which reads like notes. An AI needs no lessons in it: what it writes anyway is what
+White understands. A name with lines below it is a part, `!` is a problem, `?` a question, and what stands in brackets stands beside the name.
 
 The board answers in the same lines, so an AI reads a board as easily as it draws one. In my test, Claude Sonnet drew a shop with 16 things and 9 arrows in 4.3 seconds. One run, numbers in the [guide](GUIDE.md#how-fast).
 
@@ -132,7 +154,7 @@ The board answers in the same lines, so an AI reads a board as easily as it draw
 - **Present it:** press W and walk through the board part by part, also into the boxes.
 - **PowerPoint** with real shapes and arrows that stay attached, **Word**, **Excel**, PDF, SVG, PNG up to 16,000 pixels, Markdown and Mermaid.
 
-![The same board in the notebook look](docs/notebook.png)
+<p align="center"><img src="docs/notebook.png" width="560" alt="The same board in the notebook look, as if drawn by hand."></p>
 
 More in the [guide](GUIDE.md).
 

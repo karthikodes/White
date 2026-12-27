@@ -561,7 +561,7 @@ fn as_page(desk: &mut Desk, units: &mut [(Vec<String>, Rect)], edges: &[Edge], o
         let id = units[u].0[0].clone();
         let may = own.contains(&id) && !desk.is_fixed(&id);
         let s = &desk.board.items[&id];
-        let frame = (2.0 * pad(s), 2.0 * pad(s) + over(s));
+        let frame = (2.0 * pad(s), pad(s) + crate::look::pad_above(s) + over(s));
         if may {
             frames.insert(k, id.clone());
             if let Some(g) = Grid::of(desk, &id) {
@@ -578,7 +578,7 @@ fn as_page(desk: &mut Desk, units: &mut [(Vec<String>, Rect)], edges: &[Edge], o
         for (k, id, c) in &chains {
             let (_, w, h) = c.lay(c.per(most), 0.0);
             let s = &desk.board.items[id];
-            (plan.blocks[*k].w, plan.blocks[*k].h) = (w + 2.0 * pad(s), h + 2.0 * pad(s) + over(s));
+            (plan.blocks[*k].w, plan.blocks[*k].h) = (w + 2.0 * pad(s), h + pad(s) + crate::look::pad_above(s) + over(s));
         }
     };
     // A second line has to be worth it: the whole page is then shown clearly larger.
@@ -627,10 +627,10 @@ fn as_page(desk: &mut Desk, units: &mut [(Vec<String>, Rect)], edges: &[Edge], o
     }
     for (id, ids, places) in moved {
         let s = desk.board.items[id].rect();
-        let inset = pad(&desk.board.items[id]);
+        let (inset, down) = (pad(&desk.board.items[id]), crate::look::pad_above(&desk.board.items[id]));
         for (i, p) in ids.iter().zip(places) {
             let b = desk.board.items.get_mut(i).unwrap();
-            (b.x, b.y) = (s.x + inset + p.0, s.y + inset + p.1);
+            (b.x, b.y) = (s.x + inset + p.0, s.y + down + p.1);
         }
         desk.shrink_wrap(id);
     }

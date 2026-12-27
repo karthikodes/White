@@ -1,7 +1,7 @@
 //! Somebody else writes a file at the very moment in which White replaces it.
 
 use crate::store::{self, Keeper, Saving};
-use crate::swap::{BEFORE, ONLY_LOOK};
+use crate::swap::{BEFORE, BETWEEN, ONLY_LOOK, TWO_STEPS, is_there};
 #[cfg(unix)]
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -20,17 +20,19 @@ fn before_the_swap(act: impl FnOnce(&Path) + 'static) {
 fn board(words: &str) -> String {
     format!("{{\n  \"format\": \"board 1\",\n  \"title\": \"T\",\n  \"items\": [\n    {{\"id\": \"a\", \"kind\": \"box\", \"x\": 0, \"y\": 0, \"w\": 100, \"h\": 48, \"text\": \"{words}\"}}\n  ],\n  \"chat\": []\n}}\n")
 }
-/// Both ways: with the swap of this system, and as on a disk that has none.
+/// All ways: with the swap of this system, in two steps as on Windows, and as on a disk that has none.
 fn both(test: impl Fn(&Path)) {
-    for only_look in [false, true] {
-        ONLY_LOOK.set(only_look);
-        let d = place(if only_look { "look" } else { "swap" });
+    for way in ["swap", "steps", "look"] {
+        ONLY_LOOK.set(way == "look");
+        TWO_STEPS.set(way == "steps");
+        let d = place(way);
         test(&d);
         let left: Vec<String> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains(".tmp-")).collect();
         assert_eq!(left, Vec::<String>::new(), "nothing half made is left");
         std::fs::remove_dir_all(&d).unwrap();
     }
     ONLY_LOOK.set(false);
+    TWO_STEPS.set(false);
 }
 fn read(p: &Path) -> String {
     std::fs::read_to_string(p).unwrap()
@@ -112,9 +114,57 @@ fn who_has_the_old_file_open_still_reaches_the_board() {
     });
 }
 
+/// Somebody has the file open while White saves: with everything allowed to others, for a moment with nothing allowed, and for good.
+#[cfg(windows)]
+#[test]
+fn a_file_that_somebody_holds_open_is_swapped_or_left_alone() {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    let d = place("held");
+    let file = d.join("plan.board.json");
+    let hold = |share: u32| std::fs::OpenOptions::new().read(true).share_mode(share).open(&file).unwrap();
+    std::fs::write(&file, board("old")).unwrap();
+    let (mut k, _) = Keeper::open(&file).unwrap();
+    // Read, write and delete are allowed to others: he goes on reading what he has opened.
+    let mut reader = hold(1 | 2 | 4);
+    assert!(matches!(k.save(&board("one")), Ok(Saving::Done)));
+    let mut words = String::new();
+    reader.read_to_string(&mut words).unwrap();
+    assert_eq!((words, read(&file)), (board("old"), board("one")));
+    drop(reader);
+    // Nothing is allowed for a moment, as with a virus scanner. White waits.
+    let held = hold(0);
+    let moment = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        drop(held);
+    });
+    let mut done = k.save(&board("two"));
+    moment.join().unwrap();
+    if done.is_err() { done = k.save(&board("two")); }
+    assert!(matches!(done, Ok(Saving::Done)));
+    assert_eq!(read(&file), board("two"));
+    // Held for good, right before the swap: it is not saved, and not said to be.
+    let (tell, told) = std::sync::mpsc::channel();
+    before_the_swap(move |p| tell.send(std::fs::OpenOptions::new().read(true).share_mode(1).open(p).unwrap()).unwrap());
+    assert!(k.save(&board("three")).is_err());
+    drop(told.recv().unwrap());
+    assert_eq!(read(&file), board("two"));
+    assert!(matches!(k.save(&board("three")), Ok(Saving::Done)));
+    assert_eq!(read(&file), board("three"));
+    let left: Vec<String> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains(".tmp-")).collect();
+    assert_eq!(left, Vec::<String>::new());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 #[test]
 fn many_writers_at_once_and_every_word_is_somewhere() {
-    // Eight others write one after the other, as fast as they can, each its own words. White saves all the time.
+    many_writers();
+    TWO_STEPS.set(true);
+    many_writers();
+    TWO_STEPS.set(false);
+}
+/// Others write one after the other, as fast as they can, each its own words. White saves all the time.
+fn many_writers() {
     let d = place("many");
     let file = d.join("plan.board.json");
     std::fs::write(&file, board("start")).unwrap();
@@ -125,24 +175,35 @@ fn many_writers_at_once_and_every_word_is_somewhere() {
             for n in 0..200 {
                 let t = file.with_extension(format!("other{n}"));
                 std::fs::write(&t, board(&format!("other {n}"))).unwrap();
-                std::fs::rename(&t, &file).unwrap();
+                // As every program does there: on Windows it may be told to come again in a moment.
+                crate::home::swap(&t, &file).unwrap();
                 std::thread::sleep(std::time::Duration::from_micros(700));
             }
         })
     };
-    let (mut seen, mut n) = (std::collections::BTreeSet::new(), 0);
+    let (mut seen, mut answers, mut n) = (std::collections::BTreeSet::new(), vec![], 0);
+    let word = |b: &str| b.split("\"text\": \"").nth(1).and_then(|t| t.split('"').next()).unwrap_or(b).to_string();
     while !others.is_finished() || k.outside().unwrap().is_some() {
         n += 1;
-        if let Saving::Outside(there) = k.save(&board(&format!("ours {n}"))).unwrap() {
+        let answer = k.save(&board(&format!("ours {n}")));
+        // What came and went meanwhile is told as well.
+        let older = std::mem::take(&mut k.older);
+        answers.push(format!("ours {n}: {}, older {:?}", match &answer { Ok(Saving::Outside(t)) => word(t), Ok(_) => "done".into(), Err(e) => e.to_string() }, older.iter().map(|o| word(o)).collect::<Vec<_>>()));
+        seen.extend(older);
+        // On Windows somebody may be in the way for longer. Then nothing is written, and the next one is.
+        let Ok(answer) = answer else { continue };
+        if let Saving::Outside(there) = answer {
             assert!(there.contains("other "), "{there}");
             seen.insert(there.clone());
             k.agree(there.clone(), there);
         }
     }
     others.join().unwrap();
+    let folder = || std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().path()).map(|p| format!("{}: {}", p.display(), std::fs::read_to_string(&p).map_or_else(|e| e.to_string(), |t| word(&t)))).collect::<Vec<_>>();
     // The last one of them was never written over unseen: either it is in the file, or White was told.
     let last = board("other 199");
-    assert!(seen.contains(&last) || read(&file) == last, "{}", read(&file));
+    assert!(seen.contains(&last) || read(&file) == last, "in the folder: {:#?}\nthe last answers: {:#?}", folder(), &answers[answers.len().saturating_sub(10)..]);
+    assert_eq!(folder().iter().filter(|f| f.contains(".tmp-")).count(), 0, "{:#?}", folder());
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -186,6 +247,170 @@ fn a_board_joins_what_came_in_that_moment_and_nobodys_words_are_missing() {
         assert_eq!(texts(&h).len(), 5, "{:?}", texts(&h));
         assert!(read(&file).contains("From an editor") && read(&file).contains("Three"));
     }
+}
+
+// Two steps, as on Windows
+
+/// `act` runs once, between the two steps of the next swap in this thread.
+fn between_the_steps(act: impl FnOnce(&Path) + 'static) {
+    TWO_STEPS.set(true);
+    BETWEEN.set(Some(Box::new(act)));
+}
+
+#[test]
+fn what_comes_between_the_two_steps_stays_and_ours_is_not_taken_for_removed() {
+    use crate::tests::{hub, person};
+    use serde_json::json;
+    let h = hub("between-steps");
+    let file = h.file();
+    let box_ = |id: &str, y: i32, text: &str| json!([{ "add": { "id": id, "kind": "box", "x": 0, "y": y, "w": 120, "h": 48, "text": text } }]);
+    person(&h, box_("one", 0, "One"));
+    h.save();
+    // Somebody who knows only "One" puts his file under the name that is free for this moment.
+    let mut v: serde_json::Value = serde_json::from_str(&read(&file)).unwrap();
+    let mut new = v["items"][0].clone();
+    (new["id"], new["text"], new["y"]) = (json!("git"), json!("From git"), json!(300));
+    v["items"].as_array_mut().unwrap().push(new);
+    person(&h, box_("two", 100, "Two"));
+    between_the_steps(move |p| {
+        assert!(!p.exists());
+        std::fs::write(p, v.to_string()).unwrap();
+    });
+    h.save();
+    h.look_at_file();
+    h.save();
+    TWO_STEPS.set(false);
+    for text in ["One", "Two", "From git"] {
+        assert!(read(&file).contains(&format!("\"{text}\"")), "{text}: {}", read(&file));
+        assert!(h.state().board.items.values().any(|i| i.text == text), "{text}");
+    }
+}
+
+#[test]
+fn whoever_writes_before_and_between_the_two_steps_is_heard() {
+    let d = place("told");
+    let file = d.join("plan.board.json");
+    let start = || {
+        std::fs::write(&file, board("old")).unwrap();
+        Keeper::open(&file).unwrap().0
+    };
+    let left = || std::fs::read_dir(&d).unwrap().count();
+    // One before it and one between: the newer one stays, and the other one is told.
+    let mut k = start();
+    before_the_swap(|p| std::fs::write(p, board("first")).unwrap());
+    between_the_steps(|p| std::fs::write(p, board("second")).unwrap());
+    assert!(matches!(k.save(&board("ours")), Ok(Saving::Outside(t)) if t == board("second")));
+    assert_eq!((std::mem::take(&mut k.older), read(&file), left()), (vec![board("first")], board("second"), 1));
+    // What cannot be kept among the earlier versions now is kept later.
+    let page = place("told-page");
+    std::fs::write(page.join("versions"), "in the way").unwrap();
+    (k.aside, k.older) = (Some(page.clone()), vec![board("first")]);
+    k.outside().unwrap();
+    assert_eq!((k.older.len(), crate::home::versions(&page).len()), (1, 0));
+    std::fs::remove_file(page.join("versions")).unwrap();
+    k.outside().unwrap();
+    assert_eq!((k.older.len(), crate::home::versions(&page).len()), (0, 1));
+    std::fs::remove_dir_all(page).unwrap();
+    // Only between: what was there before was known.
+    let mut k = start();
+    between_the_steps(|p| std::fs::write(p, board("second")).unwrap());
+    assert!(matches!(k.save(&board("ours")), Ok(Saving::Outside(t)) if t == board("second")));
+    assert_eq!((k.older.len(), read(&file), left()), (0, board("second"), 1));
+    // What cannot be read is left as it is, and nobody is told that ours is written.
+    let mut k = start();
+    before_the_swap(|p| std::fs::write(p, [0xff, 0xfe]).unwrap());
+    assert!(k.save(&board("ours")).is_err());
+    assert_eq!((std::fs::read(&file).unwrap(), left()), (vec![0xff, 0xfe], 1));
+    // Another White has put the old one back, because it took so long.
+    let mut k = start();
+    between_the_steps(|p| {
+        let was = std::fs::read_dir(p.parent().unwrap()).unwrap().map(|e| e.unwrap().path()).find(|p| p.to_string_lossy().ends_with("-was")).unwrap();
+        std::fs::rename(was, p).unwrap();
+    });
+    let _ = k.save(&board("ours"));
+    assert_eq!((read(&file), left()), (board("old"), 1));
+    assert!(matches!(k.save(&board("ours")), Ok(Saving::Done)));
+    assert_eq!((read(&file), left()), (board("ours"), 1));
+    TWO_STEPS.set(false);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_board_that_has_stepped_aside_is_not_said_to_be_gone() {
+    let (house, d, boards) = house("aside");
+    let file = boards.join("plan.board.json");
+    std::fs::write(&file, board("old")).unwrap();
+    let h = house.open_file(&file).unwrap();
+    let _here = h.join(1, "k", "Sam", serde_json::json!([]));
+    a_box(&h, "b", "Ours");
+    // Another White looks at that very moment, and so does whoever lists the folder.
+    let looks = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let kept = looks.clone();
+    between_the_steps(move |p| {
+        let (p, (go, gone)) = (p.to_path_buf(), std::sync::mpsc::channel());
+        *kept.lock().unwrap() = Some(std::thread::spawn(move || {
+            assert!(!p.exists());
+            go.send(()).unwrap();
+            is_there(&p)
+        }));
+        gone.recv().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    });
+    h.save();
+    TWO_STEPS.set(false);
+    assert!(looks.lock().unwrap().take().unwrap().join().unwrap());
+    assert!(!h.is_gone() && read(&file).contains("Ours"));
+    // And one that somebody has removed is gone.
+    std::fs::remove_file(&file).unwrap();
+    assert!(h.is_gone());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// The number of a program that has ended.
+fn an_ended_one() -> u32 {
+    let mut p = std::process::Command::new(std::env::current_exe().unwrap()).arg("--list").stdout(std::process::Stdio::null()).spawn().unwrap();
+    p.wait().unwrap();
+    p.id()
+}
+
+#[test]
+fn a_board_comes_back_that_a_power_cut_left_between_the_two_steps() {
+    // Laid out by hand: the old one has stepped aside, the new one lies ready, and there is none under the name of the board.
+    let ended = an_ended_one();
+    let lay = |boards: &Path, name: &str| {
+        let aside = |what: &str| boards.join(format!(".{name}.tmp-{ended}-{what}"));
+        std::fs::write(aside("1-was"), board("Old")).unwrap();
+        std::fs::write(aside("0"), board("New")).unwrap();
+        (boards.join(name), aside("1-was"))
+    };
+    // Whoever opens it finds it, and what was being saved is among the earlier versions.
+    let (house, d, boards) = house("cut");
+    let (file, was) = lay(&boards, "plan.board.json");
+    let h = house.open_file(&file).unwrap();
+    assert_eq!((read(&file), was.exists()), (board("Old"), false));
+    let page = house.home.page(&h.id);
+    let kept: Vec<String> = crate::home::versions(&page).iter().map(|v| crate::home::version(&page, v.at).unwrap()).collect();
+    assert_eq!(kept, [board("New")]);
+    // Whoever lists the folder finds it, too.
+    let (other, was) = lay(&boards, "other.board.json");
+    let list = house.list(&h, "").to_string();
+    assert!(list.contains("other.board.json") || other.is_file(), "{list}");
+    assert_eq!((read(&other), was.exists()), (board("Old"), false));
+    // While a board is open, another White was cut off in it.
+    std::fs::remove_file(&file).unwrap();
+    lay(&boards, "plan.board.json");
+    assert!(!h.is_gone());
+    assert_eq!(read(&file), board("Old"));
+    // Nothing takes the place of a file that is there.
+    let (file, was) = lay(&boards, "third.board.json");
+    std::fs::write(&file, board("Newest")).unwrap();
+    assert!(is_there(&file) && was.exists());
+    assert_eq!(read(&file), board("Newest"));
+    // What lies there half made is no board that has stepped aside.
+    let none = boards.join("none.board.json");
+    std::fs::write(boards.join(format!(".none.board.json.tmp-{ended}-0")), board("New")).unwrap();
+    assert!(!is_there(&none) && !none.exists());
+    std::fs::remove_dir_all(d).unwrap();
 }
 
 // Copies, links and what a crash leaves

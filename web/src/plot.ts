@@ -1,7 +1,9 @@
 // Where everything in a chart goes: give it a chart and a size, get marks and words as plain numbers. It knows no colours, only
 // names for them, and it is the same in every look: letters are as wide as in the look where they are widest. A label that does
 // not fit is left out. It is never cut, and never on top of another one or of a line. Mirrors src/plot.rs; a test keeps the two equal.
-import { DRAWN, chartOf, fully, isAim, isChart, isAimed, say, ticks, type Chart, type Line, type Drawn } from "./chart.ts";
+import { nameOf } from "./snug.ts";
+import { aim } from "./wise.ts";
+import { DRAWN, chartOf, digitsOf, exactly, fully, isAim, isChart, isAimed, say, ticks, type Chart, type Line, type Drawn } from "./chart.ts";
 import { blank, fontSize, up, type Font, type Item, type Rect, type Role } from "./look.ts";
 import { LOOKS, faceIn } from "./paint.ts";
 import { height, rows as layout, type Row } from "./rich.ts";
@@ -662,6 +664,36 @@ class Pen {
     }
   }
 
+  /** Two numbers for each name, and a small bar for how much the first is ahead of the second. */
+  compare(): void {
+    const { s, c } = this, { rows, series, format: f } = c, n = Math.max(1, rows.length), head = series.slice(0, 2).some((k) => k.name) ? 21 * s : 0, top = this.top + 8 * s + head, step = Math.min((this.h - 4 * s - top) / n, 46 * s);
+    if (step < 15 * s) return;
+    const by = (r: Line) => { const [p, q] = r.values; return typeof p === "number" && typeof q === "number" ? p - q : null; };
+    const furthest = rows.reduce((a, r) => Math.max(a, Math.abs(by(r) ?? 0)), 0), size = 14;
+    // As many digits as the two numbers have. Where less is better, less is green.
+    const words = (r: Line, v: number) => (v === 0 ? "=" : `${v > 0 ? "+" : "-"}${exactly(Math.abs(v), Math.max(...r.said.slice(0, 2).map((t) => digitsOf(t!, f))), f)}`), less = aim(c.name) < 0 ? -1 : 1;
+    const long = (of: (r: Line) => string, bold: boolean) => most(rows.map((r) => this.wide(of(r), size, bold))), title = (k: number) => this.wide(series[k]!.name, 12.5);
+    const a = Math.max(long((r) => r.said[0]!, true), title(0)), b = Math.max(long((r) => r.said[1]!, false), title(1)), d = long((r) => { const v = by(r); return v === null ? "" : words(r, v); }, true), gap = 16 * s;
+    // Names and numbers get what they need, and the bars at least a fifth.
+    const longest = Math.min(long((r) => r.name, false), Math.max(this.w - a - b - d - 4 * gap - this.w * 0.2, this.w * 0.2)), room = Math.max(0, this.w - longest - a - b - d - 4 * gap);
+    // Where there is little room only the two numbers stand, and where there is none nothing does.
+    const narrow = room < 26 * s, free = narrow ? 0 : room, name = narrow ? this.w - a - b - 2 * gap : longest;
+    if (narrow && name < this.w * 0.15) return;
+    // Names stand near their numbers, and what is left is for the bars.
+    const more = Math.min(free * 0.12, 40 * s), bar = free - more, first = name + gap + more + a, second = first + gap + b, from = second + gap;
+    if (head) for (const [k, x] of [[0, first], [1, second]] as const) this.put(this.label(series[k]!.name, x, this.top + 8 * s + head * 0.4, 1, 12.5, false));
+    rows.forEach((r, n) => {
+      const y = top + (n + 0.5) * step, t = this.broken(r.name, name + more, size, false, 1)[0];
+      if (t !== undefined) this.put({ ...this.label(t, 0, y, 0, size, false), ink: "text" });
+      for (const [k, x, bold] of [[0, first, true], [1, second, false]] as const) this.put(this.label(r.said[k]!, x, y, 1, size, bold));
+      const v = by(r);
+      if (v === null || narrow) return;
+      const ink = v * less < 0 ? "down" : "up", l = furthest > 0 ? Math.max(2 * s, (Math.abs(v) / furthest) * bar) : 2 * s, high = 9 * s;
+      this.mark("bar", ink, [from, y - high / 2, l, high, l > high ? 6 : 0], n, 0);
+      this.put({ ...this.label(words(r, v), this.w, y, 1, size, true), ink: v === 0 ? "soft" : `${ink} words` });
+    });
+  }
+
   /** The last number, large, and how it got there. */
   number(): void {
     const { s, c } = this, { rows, format: f } = c, there = rows.map((r, n) => [n, r.values[0]] as const).filter((r): r is [number, number] => typeof r[1] === "number");
@@ -699,7 +731,7 @@ class Pen {
 }
 
 /** The name of a chart is a heading over it, as that of a table. */
-export const nameRows = (i: Item, name: string, w = i.w): Row[] => (name ? layout({ ...blank("cell", "text"), text: name, size: i.size, font: i.font }, w, "heading") : []);
+export const nameRows = (i: Item, name: string, w = i.w): Row[] => (name ? layout({ ...blank("cell", "text"), text: i.snug ? nameOf(name)[0] : name, size: i.size, font: i.font, snug: i.snug }, w, i.snug ? "name" : "heading") : []);
 const scaleOf = (i: Item) => fontSize("text", i.size) / fontSize("text", "m");
 
 /** While somebody pulls a mark the axis stays as it was, or the mark would run away from the hand. */
@@ -707,7 +739,7 @@ export const held = { id: "", axis: null as Axis | null, range: [0, 0] as [numbe
 /** By what goes in, so that the same chart is laid out once, also where items are copied for a level that stands open. */
 const plans = new Map<string, Plan>();
 export function planOf(i: Item): Plan {
-  const key = `${i.style}|${i.w}|${i.h}|${i.size}|${i.font}|${i.goal}|${i.text}${held.id === i.id ? "|held" : ""}`;
+  const key = `${i.snug}|${i.style}|${i.w}|${i.h}|${i.size}|${i.font}|${i.goal}|${i.text}${held.id === i.id ? "|held" : ""}`;
   let plan = plans.get(key);
   if (!plan) {
     if (plans.size > 500) plans.clear();
@@ -734,7 +766,14 @@ function penFor(c: Chart, i: Item): Pen {
   else if (c.kind === "ring") pen.ring();
   else if (c.kind === "dots") pen.dots(false);
   else if (c.kind === "number") pen.number();
+  else if (c.kind === "compare") pen.compare();
   else pen.upright(false);
+  // A name never goes missing: where they do not fit below the columns, the columns lie down.
+  if (i.snug && c.kind === "columns" && !c.rows.every((r) => r.name.split(" ").filter(Boolean).every((w) => pen.out.labels.some((l) => l.text.split(" ").includes(w))))) {
+    const other = new Pen(c, i, height(nameRows(i, c.name)));
+    other.lying();
+    return other;
+  }
   return pen;
 }
 
@@ -778,6 +817,7 @@ export function usualSize(i: Item): [w: number, h: number] {
     const need = most(c.rows.map((r) => w_(r.name, 13.5) + w_(r.said[0]!, 13.5, true))) + 32;
     h = at(w) + 88 + 27 * Math.max(1, need > 190 ? Math.min(7, n) : Math.ceil(Math.min(7, n) / 2));
   } else if (c.kind === "ring") h = at(w) + 206;
+  else if (c.kind === "compare") [w, h] = [384, at(384) + 38 + 24 * Math.min(n, 40)];
   else if (c.kind === "number") [w, h] = [288, at(288) + (n > 2 ? 164 : 100)];
   else if (c.kind === "dots") [w, h] = [n > 20 ? 552 : 408, at(n > 20 ? 552 : 408) + 237];
   else {

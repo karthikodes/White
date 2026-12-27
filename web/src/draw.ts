@@ -1,9 +1,12 @@
 // Draws the board on the canvas. The SVG export in src/draw.rs draws the same shapes.
 import { shown, waysToSay } from "./facts.ts";
-import { ICON, ICONS, LINE, LOOK, between, iconOf, isIcon, fontSize, insets, isOpen, labelOf, lastLine, lid, nameOf, penWidth, textWidth, title, type Face, type Item, type Kind, type Point, type Rect, type Role, type Shape, outer } from "./look.ts";
+import { headsOf, isLiteral, isPlain, letters, pathOf, penOf } from "./free.ts";
+import { hueOf, ICON, LINE, LOOK, between, iconOf, isIcon, fontSize, insets, isOpen, labelOf, lastLine, lid, nameOf, penWidth, textWidth, title, sidesOf, signsOf, type Face, type Item, type Kind, type Point, type Rect, type Role, type Shape, outer } from "./look.ts";
 import { CODE, height, rows, type Row, type Run } from "./rich.ts";
-import { BAR, PAD, at as cell, grid, isBars, number, read, rowRect, tint } from "./table.ts";
-import { badgeOf, bodyOf, chipInks, faceOf, full, inLine, inWords, paint, tickInks, wash, type Badge, type Body, type Shadow } from "./paint.ts";
+import * as compact from "./draw-snug.ts";
+import { PAD as SNUG_PAD, heading, headingBelow, headingSize, headingTag, isFrame, isRow, placeOf } from "./snug.ts";
+import { BAR, padding, at as cell, grid, isBars, number, read, rowRect, tint } from "./table.ts";
+import { badgeOf, bodyOf, chipInks, faceOf, full, inLine, inWords, inkOn, own, paint, tickInks, wash, type Badge, type Body, type Shadow } from "./paint.ts";
 import { isChart, isGrid } from "./chart.ts";
 import { chart, wearsColor } from "./draw-chart.ts";
 import { legends } from "./legend.ts";
@@ -13,11 +16,11 @@ import { insideOf, levelItems, roomOf, trail, viewAround, wallOf, type Inside } 
 import { routes, type Route } from "./route.ts";
 import { NO, YES, ideas } from "./maybe.ts";
 import { nameRows } from "./plot.ts";
-import { all, allRoutes, allSums, app, around, has, here, inner, inOrder, items, opened, ordered, right, routesWith, selection, sourceOf, tell, touches, view } from "./state.ts";
+import { all, allRoutes, allSums, app, around, has, here, inner, inOrder, isCard, items, opened, ordered, pieceOf, right, routesWith, selection, sourceOf, tell, touches, view } from "./state.ts";
 
 export const canvas = document.querySelector<HTMLCanvasElement>("#board")!;
 /** Where everything is drawn: the board, or for a moment a small picture of it. */
-let c = canvas.getContext("2d")!;
+export let c = canvas.getContext("2d")!;
 
 /** Drawn on top while the person works: guides, the selection frame, an arrow on its way. */
 export const overlay = {
@@ -58,7 +61,7 @@ function rounded(x: number, y: number, w: number, h: number, r: number): void {
 
 /** How round the corners of an item are. */
 const radius = (kind: Kind, shape: Shape, h: number) =>
-  kind === "section" ? paint.section.radius : kind === "box" && shape === "pill" ? h / 2 : kind === "box" && shape === "rectangle" ? 3 : h < 40 ? paint.radius * 0.7 : paint.radius;
+  kind === "section" ? paint.section.radius : bent !== null && shape === "rounded" ? bent : kind === "box" && shape === "pill" ? h / 2 : kind === "box" && shape === "rectangle" ? 3 : h < 40 ? paint.radius * 0.7 : paint.radius;
 /** The corner of a note that is folded over. */
 const FOLD = 15;
 
@@ -156,7 +159,7 @@ function hatch(kind: Kind, shape: Shape, w: number, h: number): Path2D {
 /** Made once for every size, from the corner of the item. */
 const penned = new Map<string, { edge: Path2D; under: Path2D }>();
 function pen(kind: Kind, shape: Shape, w: number, h: number, id: string): { edge: Path2D; under: Path2D } {
-  const key = `${kind}|${shape}|${w}|${h}|${id}`;
+  const key = `${kind}|${shape}|${w}|${h}|${id}|${bent}`;
   let p = penned.get(key);
   if (!p) {
     if (penned.size > 3000) penned.clear();
@@ -167,8 +170,8 @@ function pen(kind: Kind, shape: Shape, w: number, h: number, id: string): { edge
 }
 
 const broken = new WeakMap<Item, { key: string; rows: Row[]; high: number }>();
-function rowsOf(i: Item, room: number): { rows: Row[]; high: number } {
-  const key = `${room}|${i.size}|${i.kind}|${i.font}|${shown(i)}`;
+export function rowsOf(i: Item, room: number): { rows: Row[]; high: number } {
+  const key = `${room}|${i.snug}|${i.shape}|${i.size}|${i.letters}|${i.kind}|${i.font}|${shown(i)}`;
   const old = broken.get(i);
   if (old?.key === key) return old;
   const made = rows(i, room), all = { key, rows: made, high: height(made) };
@@ -191,27 +194,32 @@ export function wordsAt(i: Item, r: Rect, high: number, top?: number): Point {
   const [side, above, below] = insets(i, r);
   return [r.x + side, top ?? r.y + above + Math.max(0, (r.h - above - below - high) / 2)];
 }
-const centred = (i: Item) => (i.align ? i.align === "center" : i.kind === "box");
+const centred = (i: Item): boolean | "right" => (i.align ? (i.align === "right" ? "right" : i.align === "center") : i.kind === "box");
 /** The colours for words: the name or running words, what stands under a name, and whether links can be blue there. */
-interface Inks {
+/** Only the line around letters is drawn now. */
+let halo = false;
+export interface Inks {
   first: string;
   second: string;
   plate: boolean;
+  /** Bold words among quiet ones. */
+  strong?: string;
 }
+export const mainInks = (): Inks => ({ first: paint.text, second: paint.second, plate: true });
 function words(i: Item, r: Rect, inks: Inks): void {
   if (!i.text || app.editing === i.id) return;
   const room = r.w - 2 * insets(i, r)[0], { rows, high } = rowsOf(i, room), [left, start] = wordsAt(i, r, high), centre = centred(i);
   for (const row of rows) writeRow(i, row, left, start + row.y, room, centre, inks);
 }
 /** Lines are broken with the letters of one look, so in another they are measured again, and made smaller if they would not fit. */
-function writeRow(i: Pick<Item, "font" | "color">, row: Row, left: number, y: number, room: number, centre: boolean, inks: Inks): void {
+export function writeRow(i: Pick<Item, "font" | "color" | "snug"> & { hue?: string }, row: Row, left: number, y: number, room: number, centre: boolean | "right", inks: Inks): void {
   const l = row.size * LINE, color = row.role === "under" ? inks.second : row.role === "head" ? paint.head : row.role === "hurts" ? paint.coral : inks.first;
   if (row.size * view.zoom < 4) {
     // Too small to read: a bar for each line keeps the shape of the text.
     const alpha = c.globalAlpha;
     c.globalAlpha = alpha * 0.35;
     c.fillStyle = color;
-    c.fillRect(centre && !row.listed ? left + (room - row.w) / 2 : left + row.indent, y + row.size * 0.45, row.w, row.size * 0.42);
+    c.fillRect(row.listed || !centre ? left + row.indent : centre === "right" ? left + room - Math.min(room, row.w) : left + (room - Math.min(room, row.w)) / 2, y + row.size * 0.45, Math.min(row.w, Math.max(room, 1)), row.size * 0.42);
     c.globalAlpha = alpha;
     return;
   }
@@ -231,7 +239,7 @@ function writeRow(i: Pick<Item, "font" | "color">, row: Row, left: number, y: nu
   });
   const all = runs.reduce((a, r) => a + r.w, 0), squeeze = Math.min(1, Math.max(20, room - row.indent) / Math.max(1, all));
   if (squeeze < 0.995) for (const r of runs) [r.size, r.w] = [r.size * squeeze, r.w * squeeze];
-  let x = centre && !row.listed ? left + (room - all * squeeze) / 2 : left + row.indent;
+  let x = row.listed || !centre ? left + row.indent : centre === "right" ? left + room - all * squeeze : left + (room - all * squeeze) / 2;
   const base = (f: Face, size: number) => y + (l - (f.up + f.down) * size) / 2 + f.up * size;
   c.fillStyle = color;
   c.textAlign = "left";
@@ -269,7 +277,7 @@ function writeRow(i: Pick<Item, "font" | "color">, row: Row, left: number, y: nu
   }
   for (const { run, f, size, w } of runs) {
     const m = run.mark, foot = base(f, size);
-    let ink = color;
+    let ink = i.snug && m.bold && inks.strong && row.role !== "under" ? inks.strong : color;
     const block = (color: string, alpha: number) => {
       const before = c.globalAlpha;
       c.globalAlpha = before * alpha;
@@ -281,7 +289,7 @@ function writeRow(i: Pick<Item, "font" | "color">, row: Row, left: number, y: nu
     };
     if (m.high) {
       // On something yellow it has to be another colour.
-      block(full(i.color === "yellow" ? "orange" : "yellow"), 1);
+      block(full(hueOf(i) === "yellow" ? "orange" : "yellow"), 1);
       ink = paint.full.text;
     } else if (m.code) block(color, 0.1);
     else if (m.link && inks.plate) ink = inWords("blue");
@@ -291,7 +299,8 @@ function writeRow(i: Pick<Item, "font" | "color">, row: Row, left: number, y: nu
     } else {
       c.fillStyle = ink;
       c.font = need(f).css(size);
-      c.fillText(run.text, x, foot);
+      if (halo) c.strokeText(run.text, x, foot);
+      else c.fillText(run.text, x, foot);
       const thick = Math.max(1, size * 0.075);
       if (m.link) c.fillRect(x, foot + size * 0.14 - thick / 2, w, thick);
       if (m.strike) c.fillRect(x, foot - size * 0.28 - thick / 2, w, thick);
@@ -315,15 +324,15 @@ function small(text: string, x: number, y: number, size: number, role: Role, col
 export function wordsUnder(i: Item, x: number, y: number): { row: Row; run: Run | null; lead: boolean } | null {
   if (i.kind === "table") return null;
   if (i.kind === "section" || i.kind === "arrow" || i.kind === "pen" || i.kind === "image" || !i.text) return null;
-  const { rows, high } = rowsOf(i, i.w - 2 * insets(i)[0]), [left, start] = wordsAt(i, i, high);
-  const row = rows.find((r) => y >= start + r.y && y < start + r.y + r.size * LINE);
+  const sides = sidesOf(i), { rows, high } = rowsOf(i, placeOf(i, i, 0, sides).room), at = placeOf(i, i, high, sides);
+  const row = rows.find((r) => y >= at.y + r.y && y < at.y + r.y + r.size * LINE);
   if (!row) return null;
-  const from = centred(i) && !row.listed ? i.x + i.w / 2 - row.w / 2 : left + row.indent;
+  const from = row.listed || at.align === "left" ? at.x + row.indent : at.align === "right" ? at.x + at.room - row.w : at.x + (at.room - row.w) / 2;
   return { row, run: row.runs.find((r) => x >= from + r.x - 1 && x <= from + r.x + r.w + 1) ?? null, lead: typeof row.lead === "boolean" && x > from - row.size * 1.6 && x < from - row.size * 0.1 };
 }
 
 /** One of the icons, `size` wide around a spot. */
-function icon(d: string, x: number, y: number, size: number, color: string): void {
+export function icon(d: string, x: number, y: number, size: number, color: string): void {
   c.save();
   c.translate(x - size / 2, y - size / 2);
   c.scale(size / 24, size / 24);
@@ -336,15 +345,8 @@ function icon(d: string, x: number, y: number, size: number, color: string): voi
 const glyphs = new Map<string, Path2D>();
 const glyph = (d: string) => glyphs.get(d) ?? glyphs.set(d, new Path2D(d)).get(d)!;
 
-/** The signs in the round badges of an item: whether it is done, what it means, its own icon. */
-function signs(i: Item): string[] {
-  const all: string[] = [];
-  if (i.done) all.push(LOOK.done);
-  // Coral says it already.
-  else if (i.meaning && !(i.meaning === "pain" && i.icon)) all.push(LOOK.meanings[i.meaning]);
-  if (i.icon) all.push(ICONS[i.icon] ?? "");
-  return all;
-}
+/** The signs in the round badges of an item. In a row they stand in its disc. */
+const signs = (i: Item): string[] => (isRow(i) || isFrame(i) ? [] : signsOf(i));
 function badgeAt(i: Item, r: Rect): Point {
   if (i.kind === "box" && i.shape === "ellipse") return [r.x + r.w * 0.13, r.y + r.h * 0.13];
   if (i.kind === "box" && i.shape === "diamond") return [r.x + r.w * 0.22, r.y + r.h * 0.22];
@@ -355,7 +357,7 @@ function badgeAt(i: Item, r: Rect): Point {
   return [r.x + 3, r.y + 3];
 }
 /** A round badge, 32 across at its usual size. */
-function badge(i: Item, sign: string, x: number, y: number, size: number, b: Badge): void {
+export function badge(i: Item, sign: string, x: number, y: number, size: number, b: Badge): void {
   if (view.zoom < 0.12) return;
   const k = size / 32;
   // A task that was just finished gets its tick, drawn by hand and with a small jump.
@@ -416,7 +418,7 @@ function under(list: Shadow[], x: number, y: number, w: number, h: number, kind:
 }
 
 /** Something with a body: what lies under it, the body itself, the light on it, its edge. The same as in src/draw.rs. */
-function body(kind: Kind, shape: Shape, r: Rect, b: Body, id: string): void {
+export function body(kind: Kind, shape: Shape, r: Rect, b: Body, id: string): void {
   // What cannot be seen from far away is not drawn there: it would cost time with a thousand items.
   const z = view.zoom, rich = z > 0.4;
   if (paint.drawn && rich) {
@@ -510,11 +512,14 @@ function table(i: Item, r: Rect): void {
   };
   if (isChart(i)) {
     // One series takes the colour of the item, otherwise its name does.
-    title(nameRows(i, read(i.text).name), i.color === "ink" || wearsColor(i) ? paint.text : inWords(i.color));
+    title(nameRows(i, read(i.text).name), hueOf(i) === "ink" || wearsColor(i) ? paint.text : inWords(hueOf(i)));
+    compact.beside(i, nameRows(i, read(i.text).name), r);
     return chart(c, i, r, view.zoom);
   }
   const g = grid(i), near = view.zoom > 0.2, all = read(i.text).rows;
-  title(g.name, i.color === "ink" ? paint.text : inWords(i.color));
+  title(g.name, hueOf(i) === "ink" ? paint.text : inWords(hueOf(i)));
+  compact.beside(i, g.name, r);
+  if (g.wise) return compact.table(i, r, g, g.wise);
   if (isBars(i)) {
     const high = fontSize(i.kind, i.size) * BAR[0], most = Math.max(1e-9, ...all.map((row) => number(row[1] ?? ""))), room = r.w - g.xs[1]!;
     all.forEach((row, n) => {
@@ -550,6 +555,7 @@ function table(i: Item, r: Rect): void {
     c.stroke(paint.drawn ? line(i.id, r.w) : straight(r.w));
     c.restore();
   }
+  const PAD = padding(i, false);
   g.cells.forEach((row, n) => row.forEach((words, k) => {
     if (writing && cell.row === n && cell.column === k) return;
     // The colour of one cell is that of its words.
@@ -587,36 +593,83 @@ function grown(i: Item, words: string, x: number, base: number, room: number, hi
 /** Where the name of a section is on the board now, for whoever wants to press it. */
 export function nameBox(i: Item): Rect {
   const t = title(i), size = READ / view.zoom;
+  if (i.snug) return t;
   if (fontSize("section", i.size) >= size || i.w * view.zoom < 40) return t;
   return { x: i.x + 4, y: i.y - 14 - size, w: Math.min(i.w - 8, textWidth(i.text, size, "heading")), h: size + 12 };
 }
 function section(i: Item, r: Rect): void {
-  const f = paint.section, color = i.color === "ink" ? f.edge : inLine(i.color).slice(0, 7) + (paint.drawn ? "" : "A6");
+  if (i.snug) return compact.section(i, r);
+  const f = paint.section, line = penOf(i.line), color = line ? own(line.color, true) : i.line ? "#00000000" : hueOf(i) === "ink" ? f.edge : inLine(hueOf(i)).slice(0, 7) + (paint.drawn ? "" : "A6");
   if (i.style !== "bare") {
     const byPen = paint.drawn && view.zoom > 0.25;
     c.save();
     if (byPen) c.translate(r.x, r.y);
-    else outline("section", i.shape, r, f.width / 2);
-    if (f.fill) {
-      c.fillStyle = f.fill;
+    else outline("section", i.shape, r, (line?.width ?? f.width) / 2);
+    if (i.fill ? i.fill !== "none" : f.fill) {
+      c.fillStyle = i.fill ? own(i.fill, false) : f.fill;
       c.fill();
     }
-    if (i.style === "dashed" || i.state === "later") c.setLineDash([6, 5]);
+    if (i.style === "dashed" || i.state === "later" || line?.dash.length) c.setLineDash([6, 5]);
     c.strokeStyle = color;
-    c.lineWidth = Math.max(f.width, 0.7 / view.zoom);
+    c.lineWidth = Math.max(line?.width ?? f.width, 0.7 / view.zoom);
     if (byPen) c.stroke(pen("section", i.shape, r.w, r.h, i.id).edge);
     else c.stroke();
     c.restore();
   }
   if (app.editing === i.id || !i.text.trim()) return;
-  const name = i.color === "ink" ? paint.text : inWords(i.color), top = r.y - (i.y - title(i).y);
+  const name = hueOf(i) === "ink" ? paint.text : inWords(hueOf(i)), top = r.y - (i.y - title(i).y);
   // A sum may stand at the end of that line.
   const sum = totalAt(i, r), room = sum && sum.y < r.y - 12 && view.zoom >= 0.2 ? sum.x - r.x - 16 : r.w - 8;
   if (grown(i, i.text, r.x + 4, r.y - Math.max(14.7, (READ / view.zoom) * 0.32), room, r.h, name)) return;
   for (const row of rowsOf(i, Math.max(60, r.w - 8)).rows) writeRow(i, row, r.x + 4, top + row.y, Math.max(76, r.w), false, { first: name, second: name, plate: true });
 }
 
+/** Sets the pen as an item says it. False when there is no line. */
+function penFor(line: string): boolean {
+  const p = penOf(line);
+  if (!p) return false;
+  c.strokeStyle = own(p.color, true);
+  c.lineWidth = p.width;
+  c.setLineDash(p.dash);
+  c.lineCap = p.round ? "round" : "butt";
+  c.lineJoin = p.round ? "round" : "miter";
+  return true;
+}
+/** Painted as it says itself: no shadow, no line by hand, nothing of the look but the colours that belong to it. As in src/draw.rs. */
+function plainly(i: Item, r: Rect): void {
+  const filled = i.fill && i.fill !== "none";
+  c.save();
+  if (filled) c.fillStyle = own(i.fill, false);
+  if (i.kind === "pen") {
+    const way = pathOf(i, r);
+    if (filled) c.fill(way);
+    if (penFor(i.line)) c.stroke(way);
+    c.fillStyle = c.strokeStyle;
+    for (const [a, b, d] of headsOf(i, r)) c.beginPath(), c.moveTo(...a!), c.lineTo(...b!), c.lineTo(...d!), c.fill();
+    return c.restore();
+  }
+  if (i.kind === "box" && (i.shape === "rounded" || i.shape === "rectangle")) {
+    c.beginPath();
+    rounded(r.x, r.y, r.w, r.h, i.round ?? (i.shape === "rectangle" ? 0 : radius(i.kind, i.shape, r.h)));
+  } else outline(i.kind, i.shape, r, 0);
+  if (filled) c.fill();
+  if (penFor(i.line)) c.stroke();
+  c.restore();
+}
+/** Words on a colour of somebody's own are light or dark, whichever can be read. */
+const wordsOn = (i: Item) => (hueOf(i) !== "ink" ? own(hueOf(i), true) : i.fill.startsWith("#") ? inkOn(i.fill.slice(0, 7)) : ["", "none", "ink"].includes(i.fill) ? paint.text : paint.full.text);
+/** Corners as round as somebody wants them. */
+let bent: number | null = null;
 function thing(i: Item, r: Rect): void {
+  if (i.kind === "drawing") return;
+  const was = c.globalAlpha;
+  bent = i.kind === "box" ? i.round : null;
+  c.globalAlpha = was * i.opacity;
+  upright(i, r);
+  c.globalAlpha = was;
+  bent = null;
+}
+function upright(i: Item, r: Rect): void {
   const alpha = c.globalAlpha;
   if (i.done) c.globalAlpha = alpha * 0.6;
   const n = inner.get(i.id);
@@ -638,8 +691,19 @@ interface Sign extends Rect { words: string }
  * the frame below the name. As in src/draw.rs. `whole`: all of it, for whoever points there.
  */
 function totalAt(i: Item, r: Rect, whole = false): Sign | null {
-  const sum = allSums().get(i.id);
-  if (!sum) return null;
+  const sums = allSums().get(i.id);
+  if (!sums) return null;
+  if (i.snug && i.kind === "section" && !opened.has(i.id) && !whole) {
+    // One number needs no name: it is that of the numbers below it. And of one alone there is no sum.
+    const sum = sums.filter((s) => !s.once);
+    if (!sum.length) return null;
+    const ways = waysToSay(sum), t = title({ ...i, x: r.x, y: r.y, w: r.w }), size = headingSize(i), room = r.w - 2 * SNUG_PAD - 8 - headingTag(i), wide = (w: string) => textWidth(w, size, "name");
+    // What stands small beside the name comes first, unless the numbers are those of the part itself.
+    const at = { ...i, ...r }, quiet = heading(i)[1], beside = !quiet || headingBelow(at) ? 0 : textWidth(quiet, 13.5, "words") + 8;
+    const words = ways.slice(sum.length === 1 && !Object.keys(i.facts ?? {}).length ? 3 : 0).find((w) => wide(w) + t.w + beside + 14 <= room) ?? (beside || i.tag ? "" : ways[ways.length - 1]!), w = Math.min(wide(words), room);
+    return { words, x: r.x + r.w - SNUG_PAD - 4 - w - headingTag(i), y: t.y, w, h: t.h };
+  }
+  const sum = sums;
   const all = waysToSay(sum), ways = (whole ? all.slice(0, 1) : all.slice(sum.length > 2 ? 1 : 0)).map((words) => ({ words, w: wideInSign(words) + 20 }));
   const open = opened.has(i.id), sign = open ? 0 : signs(i).length, right = r.x + r.w, at = (x: number, y: number, s: { words: string; w: number }): Sign => ({ ...s, x, y, h: 22 });
   const taken = 14 + (i.times > 1 ? 15 + 7.8 * `\u00d7${i.times}`.length + 6 : 0) + (sign && 8 + 27.5 * sign);
@@ -657,6 +721,7 @@ const sumRoom = (i: Item, r: Rect) => { const t = totalAt(i, r); return t && t.y
 function total(i: Item, r: Rect, whole = false): void {
   const t = view.zoom < 0.2 ? null : totalAt(i, r, whole);
   if (!t) return;
+  if (i.snug && i.kind === "section" && !opened.has(i.id) && !whole) return compact.total(i, t.words, t, isOver(i));
   const [f, k] = faceOf("plain", "name", false);
   c.beginPath();
   c.roundRect(t.x, t.y, t.w, 22, 11);
@@ -710,13 +775,27 @@ function often(i: Item, r: Rect): void {
 /** `only` the words, because the body is there. */
 function front(i: Item, r: Rect, only = false): void {
   if (i.kind === "section") section(i, r);
+  else if (isPlain(i) && ["box", "note", "pen"].includes(i.kind)) {
+    if (!only) plainly(i, r);
+    const ink = i.kind === "pen" ? "" : wordsOn(i);
+    if (ink) words(i, r, { first: ink, second: ink, plate: false });
+  } else if (isLiteral(i)) {
+    const ink = own(hueOf(i), true);
+    // A line around the letters lies under them.
+    if (i.line && app.editing !== i.id && letters(i)![0] * view.zoom >= 4) c.save(), penFor(i.line) && ((c.lineJoin = "round"), (halo = true), words(i, r, { first: ink, second: ink, plate: false }), (halo = false)), c.restore();
+    words(i, r, { first: ink, second: ink, plate: false });
+  } else if (isFrame(i)) compact.frame(i, r);
   else if (i.kind === "box" || i.kind === "note") {
-    const b = bodyOf(i);
-    if (i.style !== "bare" && !only) body(i.kind, i.shape, r, b, i.id);
+    const b = bodyOf(i), row = isRow(i);
+    if (i.style !== "bare" && !only) body(row ? "box" : i.kind, i.shape, r, b, i.id);
+    if (row) return compact.row(i, r, b);
     words(i, r, { first: b.text, second: b.second, plate: i.style !== "fill" });
-  } else if (i.kind === "table") table(i, r);
-  else if (i.kind === "text") words(i, r, { first: inWords(i.color), second: paint.second, plate: true });
-  else if (i.kind === "pen") stroke(i, r, i.color === "ink" ? paint.text : inLine(i.color));
+  } else if (i.kind === "table") {
+    if (isCard(i)) compact.card(i, r, isChart(i));
+    table(i, r);
+  } else if (i.kind === "text" && i.snug && !i.exact) compact.text(i, r);
+  else if (i.kind === "text") words(i, r, { first: inWords(hueOf(i)), second: paint.second, plate: true });
+  else if (i.kind === "pen") stroke(i, r, hueOf(i) === "ink" ? paint.text : inLine(hueOf(i)));
   else if (i.kind === "image") picture(i, r);
 }
 
@@ -740,7 +819,7 @@ function nameIn(i: Item, x: number, y: number, room: number, size: number, color
 }
 /** A box one looks into where it stands: a thin wall with its name at the top left. */
 function wall(i: Item, r: Rect): void {
-  const b = bodyOf(i), hurts = i.meaning === "pain", color = hurts ? b.edge : i.color === "ink" ? paint.section.edge : inLine(i.color);
+  const b = bodyOf(i), hurts = i.meaning === "pain", color = hurts ? b.edge : hueOf(i) === "ink" ? paint.section.edge : inLine(hueOf(i));
   outline("section", "rounded", r, 0);
   if (paint.section.fill) c.fillStyle = paint.section.fill, c.fill();
   c.strokeStyle = color;
@@ -754,7 +833,7 @@ function wall(i: Item, r: Rect): void {
   } else c.stroke();
   c.setLineDash([]);
   if (app.editing === i.id) return;
-  const ink = i.color === "ink" ? paint.text : inWords(i.color), name = { ...i, kind: "section", size: "m", text: nameOf(i) } as Item;
+  const ink = hueOf(i) === "ink" ? paint.text : inWords(hueOf(i)), name = { ...i, kind: "section", size: "m", text: nameOf(i) } as Item;
   if (!grown(i, name.text, r.x + 26, r.y + 34.7, sumRoom(i, r) ?? r.w - 36, r.h, ink)) for (const row of rowsOf(name, 1e6).rows.slice(0, 1)) writeRow(name, row, r.x + 26, r.y + 13, r.w - 52, false, { first: ink, second: ink, plate: true });
 }
 /** How much of the window something covers. */
@@ -823,15 +902,16 @@ const plainName = (i: Item) => nameOf(i).replace(/\*\*|==|~~|`|:[\w-]+:/g, "").r
 function doorSays(i: Item, r: Rect, all_: number, whole = false): [words: string, w: number] {
   const real = sourceOf(i.id), ways = waysToSay(allSums().get(i.id) ?? []), shares = real !== i.id;
   if (!shares && !ways.length) return [String(all_), 27 + 7.5 * String(all_).length];
-  const wide = (t: string) => wideInSign(t) + 29, room = whole ? Infinity : Math.max(r.w + 16, 120);
+  const wide = (t: string) => wideInSign(t) + 29, row = i.snug && isRow(i), room = whole ? Infinity : row ? Math.max(r.w / 2 - 24, 104) : Math.max(r.w + 16, 120);
   let head = shares ? `same as ${plainName(all.get(real)!) || "another box"}` : String(all_);
   const said = ways.map((w) => `${head} \u00b7 ${w}`).find((w) => wide(w) <= room);
   if (said) return [said, wide(said)];
   // That it is too much is said in words, also where there is little room.
-  if (shares && isOver(i)) {
+  if (shares && (row || isOver(i))) {
     const short = ways.map((w) => `as ${plainName(all.get(real)!)} \u00b7 ${w}`).find((w) => wide(w) <= room);
     if (short) return [short, wide(short)];
   }
+  if (shares && row && wide(head) > room) head = `as ${plainName(all.get(real)!)}`;
   while (shares && wide(head) > room && [...head].length > 12) head = `${[...head].slice(0, -2).join("").trimEnd()}\u2026`;
   return [head, wide(head)];
 }
@@ -840,8 +920,9 @@ export function doorOf(i: Item, r: Rect = i, whole = false): Rect | null {
   const n = inner.get(i.id);
   if (!n || opened.has(i.id) || view.zoom < 0.3) return null;
   // Coming near, the box grows and its sign does not.
-  const k = Math.min(1, 1.5 / view.zoom), w = doorSays(i, r, n.all, whole)[1] * k, middle = i.shape === "ellipse" || i.shape === "diamond" || r.w < w + 40;
-  return { x: middle ? r.x + (r.w - w) / 2 : r.x + r.w - w - 14, y: r.y + r.h - 8 * k, w, h: 22 * k };
+  const k = Math.min(1, 1.5 / view.zoom), w = doorSays(i, r, n.all, whole)[1] * k, row = i.snug && isRow(i), middle = !row && (i.shape === "ellipse" || i.shape === "diamond" || r.w < w + 40);
+  // On a compact board it keeps to the right half, because arrows go on below the middle.
+  return { x: middle ? r.x + (r.w - w) / 2 : r.x + r.w - w - 14, y: r.y + r.h - (row ? 10 : 8) * k, w, h: 22 * k };
 }
 /** The signs of all closed boxes that one sees, with their words. For the tests. */
 export const doors = () => [...items.values()].flatMap((i) => { const d = inner.has(i.id) && doorOf(i), t = i.kind === "section" || opened.has(i.id) ? totalAt(i, i) : null; return [...(d ? [{ words: doorSays(i, i, inner.get(i.id)!.all)[0], ...d }] : []), ...(t ? [t] : [])]; });
@@ -880,7 +961,7 @@ let depth = 0;
  * body gives way to the ground, the name goes to the top left, and the inside appears. `within` is for the box one is in.
  */
 function closed(i: Item, r: Rect, n: { all: number; open: number }, within = false): void {
-  const z = view.zoom, share = covers(r), near = within ? 1 : Math.max(between(0.45, 0.6, share), here.preview && !depth && r.h * z > 38 ? 1 : 0), cut = within ? 1 : between(0.5, 0.74, share), alpha = c.globalAlpha, bare = i.style === "bare" || i.kind === "text";
+  const z = view.zoom, share = covers(r), near = within ? 1 : Math.max(between(0.45, 0.6, share), here.preview && !depth && r.h * z > 38 ? 1 : 0), cut = within ? 1 : between(0.5, 0.74, share), alpha = c.globalAlpha, bare = i.style === "bare" || i.kind === "text" || isPlain(i);
   if (!bare && z > 0.12 && cut < 1) {
     c.strokeStyle = paint.drawn ? paint.text : paint.line;
     c.lineWidth = Math.min(Math.max(1.2, 0.8 / z), 2.4 / z);
@@ -895,10 +976,12 @@ function closed(i: Item, r: Rect, n: { all: number; open: number }, within = fal
     }
     c.globalAlpha = alpha;
   }
-  const solid = !bare && i.kind !== "image";
+  bent = i.kind === "box" ? i.round : null;
+  const solid = (!bare || isPlain(i)) && i.kind !== "image";
   if (solid && cut < 1) {
     c.globalAlpha = alpha * (1 - cut);
-    body(i.kind, i.shape, r, bodyOf(i), i.id);
+    if (isPlain(i)) plainly(i, r);
+    else body(isRow(i) ? "box" : i.kind, i.shape, r, bodyOf(i), i.id);
   }
   // One name goes before the other one comes.
   if (near < 0.5) {
@@ -919,13 +1002,13 @@ function closed(i: Item, r: Rect, n: { all: number; open: number }, within = fal
     // What was a body is a thin wall now, and none at all once one is in.
     outline(i.kind === "text" ? "section" : i.kind, i.shape, r, 0);
     c.globalAlpha = alpha * cut * wallOf(i, share);
-    c.strokeStyle = i.color === "ink" ? paint.line : inLine(i.color);
+    c.strokeStyle = hueOf(i) === "ink" ? paint.line : inLine(hueOf(i));
     c.lineWidth = Math.min(b.width, 1.6 / z);
     c.stroke();
   }
   if (near > 0) {
     c.globalAlpha = alpha * Math.max(0, 2 * near - 1);
-    const text = cut > 0.5 || i.kind === "text" || i.kind === "image" ? paint.text : bodyOf(i).text;
+    const text = cut > 0.5 || i.kind === "text" || i.kind === "image" ? paint.text : isPlain(i) ? wordsOn(i) : bodyOf(i).text;
     nameIn(i, r.x + r.w * 0.05, r.y + Math.max(r.h * 0.15, Math.min(14, r.h * 0.24)), r.w * 0.9, Math.min(r.h * 0.15, 16, 30 / z), text, share);
     if (!within && r.h * z > 9 && depth < 6) {
       c.save();
@@ -957,15 +1040,15 @@ const place = () => {
 /** Another level than the one somebody is on, with the view set for it. */
 function level(l: Inside, alpha: number, but = "", share = 0): void {
   l.order ??= ordered(l.items.values());
-  l.ways ??= routes(l.items);
+  const ways = (l.ways ??= routes(l.items));
   const z = view.zoom, seen = { x: view.x - 40, y: view.y - 40, w: innerWidth / z + 80, h: innerHeight / z + 80 };
-  for (const i of l.order) {
+  withWordsOnTop(() => { for (const i of l.order!) {
     if (i.id === but) continue;
-    const much = share ? alpha * whole(allOf(i, l.ways.get(i.id)), share) : alpha;
+    const much = share ? alpha * whole(allOf(i, ways.get(i.id)), share) : alpha;
     if (much < 0.01) continue;
     c.globalAlpha = much;
     if (i.kind === "arrow") {
-      const w = l.ways.get(i.id);
+      const w = ways.get(i.id);
       if (w && z > 0.04 && touches(around(w.points.map(([x, y]) => ({ x: x - 100, y: y - 40, w: 200, h: 80 })))!, seen)) arrow(i, w);
     } else if (!touches(i, seen)) continue;
     // From far away: a small lit window. Coral hurts, the accent is open, the rest is quiet.
@@ -974,7 +1057,7 @@ function level(l: Inside, alpha: number, but = "", share = 0): void {
       c.globalAlpha = much * (i.done ? 0.15 : i.meaning ? 0.9 : 0.3);
       c.fillRect(i.x, i.y, i.w, i.h);
     } else thing(i, i);
-  }
+  } });
   c.globalAlpha = alpha;
 }
 /** What lies around the box one is in, two levels of it, each stepping back. Leaves the room of the box free for what is in it. */
@@ -1089,9 +1172,17 @@ export function labelBox(i: Item, r: Route): { rect: Rect; lines: string[]; size
 }
 
 /** A line that joins nothing divides the board. */
-const isRule = (i: Item) => !i.from && !i.to && i.heads === "none" && i.color === "ink" && i.style === "fill";
+const isRule = (i: Item) => !i.from && !i.to && i.heads === "none" && hueOf(i) === "ink" && i.style === "fill";
+/** The words of arrows on a compact board come on top of all lines, so they wait until these are drawn. */
+let late: (() => void)[] | null = null;
+function withWordsOnTop(draw: () => void): void {
+  const before = late, mine: (() => void)[] = (late = []);
+  draw();
+  late = before;
+  mine.forEach((f) => f());
+}
 function arrow(i: Item, r: Route, part = 1): void {
-  const color = inLine(i.color), p = r.points, rule = isRule(i), alpha = c.globalAlpha;
+  const color = inLine(hueOf(i)), p = r.points, rule = isRule(i), alpha = c.globalAlpha;
   if (i.done) c.globalAlpha = alpha * 0.6;
   c.strokeStyle = rule ? paint.rule : color;
   c.fillStyle = color;
@@ -1128,12 +1219,17 @@ function arrow(i: Item, r: Route, part = 1): void {
     // Words too small to read would only leave a gap in the line.
     if (l && l.size * view.zoom >= 4) {
       const { rect: q, lines, size } = l;
+      const words = c.globalAlpha;
+      if (i.snug && late) late.push(() => { const old = c.globalAlpha; c.globalAlpha = words; compact.label(i, r.label); c.globalAlpha = old; });
+      else if (i.snug) compact.label(i, r.label);
+      else {
       c.beginPath();
       rounded(q.x, q.y, q.w, q.h, 8);
       c.fillStyle = paint.patch;
       c.fill();
-      lines.forEach((t, k) => small(t, q.x + q.w / 2, q.y + 2 + size * LINE * (k + 0.5), size, "label", i.color === "ink" ? paint.label : inWords(i.color), true));
+      lines.forEach((t, k) => small(t, q.x + q.w / 2, q.y + 2 + size * LINE * (k + 0.5), size, "label", hueOf(i) === "ink" ? paint.label : inWords(hueOf(i)), true));
       for (const sign of signs(i)) badge(i, sign, q.x - 9, q.y + q.h / 2, 24, badgeOf(i));
+      }
     }
   }
   c.globalAlpha = alpha;
@@ -1200,7 +1296,7 @@ export const DOT_AWAY = 24;
 export function dotted(): Item | null {
   if (selection.size !== 1) return null;
   const i = items.get([...selection][0]!);
-  return i && i.kind !== "arrow" && i.kind !== "pen" && Math.min(i.w, i.h * 1.6) * view.zoom > 44 ? i : null;
+  return i && i.kind !== "arrow" && i.kind !== "pen" && i.kind !== "drawing" && !pieceOf(i.id) && Math.min(i.w, i.h * 1.6) * view.zoom > 44 ? i : null;
 }
 /** Where a plus stands. It steps aside when an arrow starts or ends right there, so it hides neither the line nor its words. */
 export function plusAt(i: Item, r: Rect, k: number): Point {
@@ -1236,6 +1332,8 @@ export function dotsOf(i: Item, r: Rect): number[] {
 }
 /** Which corners can be pulled: all four, or just one when there is little room. A badge stays free. */
 export function corners(r: Rect): number[] {
+  // A drawing is as large as its pieces.
+  if ([...selection].some((id) => items.get(id)?.kind === "drawing")) return [];
   const small = Math.min(r.w, r.h) * view.zoom, one = selection.size === 1 ? items.get([...selection][0]!) : undefined;
   const badged = one && (one.kind === "box" || one.kind === "note" || one.kind === "image") && signs(one).length > 0;
   // Where the cross of a suggestion is there is no room for a handle.
@@ -1247,6 +1345,18 @@ function chosen(now: number, ways: Map<string, Route>): void {
   c.strokeStyle = color;
   c.lineJoin = "round";
   const solids: Rect[] = [];
+  // The drawing that somebody works in.
+  const whole = items.get([...selection].map(pieceOf).find((d) => d) ?? "");
+  if (whole) {
+    c.save();
+    c.globalAlpha = 0.5;
+    c.lineWidth = 1.2 / z;
+    c.setLineDash([5 / z, 4 / z]);
+    c.beginPath();
+    rounded(whole.x - 5 / z, whole.y - 5 / z, whole.w + 10 / z, whole.h + 10 / z, 6 / z);
+    c.stroke();
+    c.restore();
+  }
   for (const id of selection) {
     const i = items.get(id);
     if (!i || !hasArrived(id, now)) continue;
@@ -1266,7 +1376,7 @@ function chosen(now: number, ways: Map<string, Route>): void {
     const r = shownRect(i, now);
     solids.push(r);
     c.lineWidth = 2 / z;
-    if (i.kind === "text" || i.kind === "pen") {
+    if (i.kind === "text" || i.kind === "pen" || i.kind === "drawing" || i.exact) {
       c.beginPath();
       rounded(r.x - 7 / z, r.y - 5 / z, r.w + 14 / z, r.h + 10 / z, 6 / z);
     } else outline(i.kind, i.shape, r, -4 / z);
@@ -1402,7 +1512,7 @@ export function render(now: number): void {
       c.restore();
     }
   };
-  for (const i of inOrder()) draw(i);
+  withWordsOnTop(() => { for (const i of inOrder()) draw(i); });
   c.globalAlpha = 1;
   if (!app.onlyOpen && !overlay.walk) legend();
   if (overlay.draft) {

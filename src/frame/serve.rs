@@ -24,7 +24,7 @@ fn on() -> bool {
 }
 
 /// What every agent reads on every turn, so each word has to earn its place.
-const OFFER: &str = "for a plan, document, decision or architecture, look here first: says what you want to make, in plain words, and gives the standard form to fill";
+const OFFER: &str = "for a plan, document, decision or architecture, look here first: say what you want to make and get its standard form";
 
 /// Adds the way in to the `look` tool.
 pub fn offer(tools: &mut [Tool]) {
@@ -41,7 +41,7 @@ fn told(form: &Form, others: &[Arc<Form>]) -> String {
         format!("{}: {}.", form.name, form.about.trim_end_matches('.')),
         "Draw it in one go, each part as a section with this name, and replace every <gap>. In a box stand a few words, as on a note, and never a whole \
          sentence: nobody reads a board full of them. What only the person can know, such as names, dates, prices and numbers, is a ? question in its part, never an invention. What you assume about them is a proposal, so say that it \
-         is one. The same words in two parts are one item, so word them differently."
+         is one. The same words in two parts are two things: an arrow means the one in its own part, and `Part / name` the one in another."
             .into(),
         form.body(),
     ];

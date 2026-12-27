@@ -5,11 +5,11 @@ import type { Item, Style } from "./look.ts";
 import { inline, leadOf } from "./rich.ts";
 import { read as readTable, tint } from "./table.ts";
 
-export type ChartKind = "bars" | "columns" | "stacked" | "line" | "share" | "ring" | "dots" | "waterfall" | "number" | Drawn;
+export type ChartKind = "bars" | "columns" | "stacked" | "line" | "share" | "ring" | "dots" | "waterfall" | "number" | "compare" | Drawn;
 /** Kinds that the program draws with ECharts. */
 export type Drawn = "funnel" | "sankey" | "heatmap" | "radar" | "treemap" | "sunburst" | "candles" | "boxplot" | "gauge" | "custom";
 /** What a chart can be. `chart` picks one of them. */
-export const KINDS: ChartKind[] = ["columns", "bars", "line", "stacked", "share", "ring", "waterfall", "dots", "number"];
+export const KINDS: ChartKind[] = ["columns", "bars", "line", "stacked", "share", "ring", "waterfall", "dots", "number", "compare"];
 export const DRAWN: Drawn[] = ["funnel", "sankey", "heatmap", "radar", "treemap", "sunburst", "candles", "boxplot", "gauge", "custom"];
 const STYLES: Style[] = [...KINDS, "chart", ...DRAWN];
 export const isStyle = (s: Style) => STYLES.includes(s);
@@ -175,6 +175,16 @@ export function say(v: number, f: Format): string {
   const a = Math.abs(v), [per, sign] = a >= 999_950_000 ? [1e9, "B"] as const : a >= 999_950 ? [1e6, "M"] as const : a >= 1e4 ? [1e3, "K"] as const : [1, ""] as const;
   return wear(v, plain(v / per, per > 1 ? 1 : Math.min(3, f.decimals), f) + sign, f);
 }
+/** `63000` as `63,000`. Shorter numbers, and those that have their signs already, stay as they are. */
+export function thousands(words: string, sign: string): string {
+  const m = words.match(/^(\D*)(\d{5,})(.*)$/su);
+  if (!m || /[\p{L}\p{N}.,_/:#]$/u.test(m[1]!) || /^(?:[/:-]|[.,]\d{3}(?!\d))/.test(m[3]!)) return words;
+  return m[1] + m[2]!.replace(/\B(?=(\d{3})+$)/g, sign) + m[3];
+}
+/** How many digits stand behind the point. */
+export const digitsOf = (said: string, f: Format) => { const at = said.lastIndexOf(f.comma ? "," : "."); return at < 0 ? 0 : Math.min(3, said.slice(at + 1).match(/^\d*/)![0].length); };
+/** With so many digits, also if the last ones are zeros: 2.20. */
+export const exactly = (v: number, digits: number, f: Format) => (Math.abs(v) >= 1e4 ? say(v, f) : wear(v, fixed(v, digits, f), f));
 /** The same with all its digits: 36,900. */
 export const fully = (v: number, f: Format) => wear(v, plain(v, Math.min(3, f.decimals), f), f);
 /** The numbers of an axis, all of one kind. */
@@ -323,8 +333,8 @@ function pick(rows: Line[], series: Series[], corner: string, format: Format): C
 }
 
 const known = new Map<string, Chart>();
-export function chartOf(i: Pick<Item, "style" | "goal" | "text">): Chart {
-  const key = `${i.style}|${i.goal}|${i.text}`;
+export function chartOf(i: Pick<Item, "style" | "goal" | "text"> & { snug?: boolean }): Chart {
+  const key = `${i.snug ? 1 : 0}|${i.style}|${i.goal}|${i.text}`;
   let chart = known.get(key);
   if (!chart) {
     if (known.size > 500) known.clear();
@@ -333,7 +343,7 @@ export function chartOf(i: Pick<Item, "style" | "goal" | "text">): Chart {
   return chart;
 }
 const GOALS = ["goal", "target", "ziel"];
-function make(i: Pick<Item, "style" | "goal" | "text">): Chart {
+function make(i: Pick<Item, "style" | "goal" | "text"> & { snug?: boolean }): Chart {
   const { name, rows } = readTable(i.text), comma = continental(rows), head = headed(rows, comma), body = rows.slice(head ? 1 : 0), wide = rows[0]!.length;
   const names = (k: number) => (head ? plainly(rows[0]![k]!) : "");
   const series: Series[] = [];
@@ -361,12 +371,13 @@ function make(i: Pick<Item, "style" | "goal" | "text">): Chart {
     lead: same("lead"), tail: [...tail.trim()].length < 3 ? tail : "", group: found.find((r) => r.group)?.group ?? (comma ? "." : ","), comma,
     decimals: Math.max(0, ...found.map((r) => (Math.abs(r.v) < 1e4 ? r.decimals : 0))),
   };
+  if (i.snug) for (const r of lines) r.said = r.said.map((t) => thousands(t, format.group));
   const cut = i.goal.indexOf(": "), n = cut < 0 ? i.goal : i.goal.slice(0, cut), words = cut < 0 ? "" : i.goal.slice(cut + 2), at = number(n, comma);
   const less = lines.some((r) => r.values.some((v) => v !== null && v < 0)), s = i.style;
   const kind = s === "chart" ? pick(lines, series, head ? rows[0]![0]! : "", format)
     // Parts of a whole have one series and nothing below zero.
     : (s === "share" || s === "ring") && less ? "bars" : (s === "share" || s === "ring") && series.length > 1 ? "stacked"
-    : (s === "dots" || s === "stacked") && series.length < 2 ? "columns" : s === "waterfall" && series.length > 1 ? "columns" : s as ChartKind;
+    : (s === "dots" || s === "stacked") && series.length < 2 ? "columns" : s === "waterfall" && series.length > 1 ? "columns" : s === "compare" && series.length < 2 ? "bars" : s as ChartKind;
   const chart: Chart = { kind, name, series, rows: lines, goal: aimed ?? (at && [at.v, words ? words.trim() : `Goal ${n.trim()}`]), format, head };
   if (kind === "waterfall" && series.length) steps(chart);
   if ((kind === "share" || kind === "ring") && lines.length > 2 && series.length) {

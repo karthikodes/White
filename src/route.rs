@@ -9,7 +9,7 @@
 //!    it has nothing to do with, if there is a way. It does not run along a frame, where one could not tell them apart.
 //! 3. The words on an arrow go in the middle of its longest part, or where they are clear of everything else.
 
-use crate::look::{lid, title, wall_name};
+use crate::look::{lid, wall_name};
 use crate::model::{Board, Item, Kind, Rect, Shape};
 use std::collections::BTreeMap;
 
@@ -394,10 +394,14 @@ struct Plan<'a> {
 }
 
 pub fn routes(board: &Board) -> BTreeMap<String, Route> {
+    routes_and_crowded(board).0
+}
+/// The same, and the arrows of a compact board whose words find no free place.
+pub fn routes_and_crowded(board: &Board) -> (BTreeMap<String, Route>, crate::label::Crowd) {
     let mut out = BTreeMap::new();
     let mut plans: Vec<Plan> = vec![];
     let walls: Vec<&Item> =
-        board.items.values().filter(|i| matches!(i.kind, Kind::Box | Kind::Note | Kind::Text | Kind::Image | Kind::Table) || (i.kind == Kind::Section && !i.text.is_empty())).collect();
+        board.items.values().filter(|i| !board.pieces.contains_key(&i.id)).filter(|i| matches!(i.kind, Kind::Box | Kind::Note | Kind::Text | Kind::Image | Kind::Table | Kind::Drawing) || (i.kind == Kind::Section && !i.text.is_empty())).collect();
     // Going through a section one has nothing to do with is bad, but better than a way around the whole board.
     let frames: Vec<(String, Rect, f64)> = board
         .items
@@ -406,9 +410,10 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
         .map(|i| (i.id.clone(), i.rect(), if board.walls.contains(&i.id) { 900.0 } else { 260.0 }))
         .collect();
     // The names of sections, and of boxes that are open.
-    let names: Vec<Rect> = walls.iter().filter(|i| i.kind == Kind::Section && !i.text.trim().is_empty()).map(|i| if board.walls.contains(&i.id) { wall_name(i) } else { title(i) }).collect();
+    let names: Vec<Rect> = walls.iter().filter(|i| i.kind == Kind::Section && !i.text.trim().is_empty()).map(|i| if board.walls.contains(&i.id) { wall_name(i) } else { crate::snug::name_room(i) }).collect();
     let mut between: BTreeMap<(String, String), [usize; 2]> = BTreeMap::new();
-    for arrow in board.arrows() {
+    let short = crate::snug::short_ways(board);
+    for arrow in board.arrows().filter(|a| !short.contains_key(&a.id)) {
         let (Some(a), Some(b)) = (end(board, &arrow.from, &arrow.from_row, &arrow.start), end(board, &arrow.to, &arrow.to_row, &arrow.end)) else {
             continue;
         };
@@ -421,7 +426,9 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
         let blocks: Vec<Rect> = walls
             .iter()
             .filter(|i| Some(&i.id) != arrow.from.as_ref() && Some(&i.id) != arrow.to.as_ref())
-            .map(|i| if board.walls.contains(&i.id) { wall_name(i) } else if i.kind == Kind::Section { title(i) } else { i.rect().grow(8.0) })
+            // Nor is a drawing in the way of an arrow to one of its pieces.
+            .filter(|i| i.kind != Kind::Drawing || ![&arrow.from, &arrow.to].into_iter().flatten().any(|e| board.pieces.get(e) == Some(&i.id)))
+            .map(|i| if board.walls.contains(&i.id) { wall_name(i) } else if i.kind == Kind::Section { crate::snug::name_room(i) } else { i.rect().grow(8.0) })
             .filter(|r| r.touches(&near))
             .collect();
         let own = |id: &String| Some(id) == arrow.from.as_ref() || Some(id) == arrow.to.as_ref();
@@ -693,11 +700,15 @@ pub fn routes(board: &Board) -> BTreeMap<String, Route> {
             out.insert(p.arrow.id.clone(), Route { label: label(&points), points, pauses: vec![] });
         }
     }
+    for (id, (points, label)) in &short {
+        out.insert(id.clone(), Route { points: points.clone(), label: *label, pauses: vec![] });
+    }
     for r in out.values_mut() {
         r.pauses = pauses(&r.points, &names);
     }
-    place_labels(board, &walls, &mut out);
-    out
+    place_labels(board, &walls, &mut out, &short);
+    let crowded = crate::label::settle(board, &mut out);
+    (out, crowded)
 }
 
 fn length(p: &[Point]) -> f64 {
@@ -721,15 +732,15 @@ fn pauses(points: &[Point], names: &[Rect]) -> Vec<(usize, f64, f64)> {
 
 /// Moves labels that would cover another arrow, another label, an item or the frame of a section. Right at the name of a section
 /// they would read like a part of it.
-fn place_labels(board: &Board, walls: &[&Item], routes: &mut BTreeMap<String, Route>) {
+fn place_labels(board: &Board, walls: &[&Item], routes: &mut BTreeMap<String, Route>, short: &BTreeMap<String, crate::snug::Way>) {
     let lines: Vec<(&str, Point, Point)> = {
         let all = routes.iter().filter_map(|(id, r)| Some((board.items.get_key_value(id)?.0, r)));
         all.flat_map(|(id, r)| r.points.windows(2).map(move |w| (id.as_str(), w[0], w[1]))).collect()
     };
-    let rooms: Vec<Rect> = walls.iter().map(|i| if board.walls.contains(&i.id) { wall_name(i).grow(6.0) } else if i.kind == Kind::Section { title(i).grow(6.0) } else { i.rect() }).collect();
+    let rooms: Vec<Rect> = walls.iter().map(|i| if board.walls.contains(&i.id) { wall_name(i).grow(6.0) } else if i.kind == Kind::Section { crate::snug::name_room(i).grow(6.0) } else { i.rect() }).collect();
     let frames: Vec<Rect> = walls.iter().filter(|i| i.kind == Kind::Section).map(|i| i.rect()).collect();
-    let mut taken: Vec<Rect> = vec![];
-    for (id, route) in routes.iter_mut() {
+    let mut taken: Vec<Rect> = short.iter().filter_map(|(id, w)| { let l = board.get(id).and_then(crate::look::label)?; Some(Rect::new(w.1.0 - l.w / 2.0, w.1.1 - l.h / 2.0, l.w, l.h)) }).collect();
+    for (id, route) in routes.iter_mut().filter(|(id, _)| !short.contains_key(*id)) {
         let Some(l) = board.get(id).and_then(crate::look::label) else { continue };
         let mut parts: Vec<(f64, Point, Point)> = route
             .points

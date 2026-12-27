@@ -150,6 +150,8 @@ pub struct Grid {
     pub tints: Vec<Vec<Option<String>>>,
     pub sides: Vec<Vec<Side>>,
     pub keys: Vec<String>,
+    /// What it says by itself, on a compact board.
+    pub wise: Option<crate::wise::Wise>,
 }
 
 /// A cell as an item, so its words are laid out like all others.
@@ -170,43 +172,69 @@ fn part(item: &Item, row: usize, column: usize, cell: &str) -> Role {
 }
 /// The name of a table is a heading over it.
 fn heading(item: &Item, name: &str) -> Item {
-    probe(item, name)
+    Item { snug: item.snug, ..probe(item, if item.snug { crate::snug::name_of(name).0 } else { name }) }
 }
+
+/// Around the words of a cell.
+pub fn padding(item: &Item, tiles: bool) -> (f64, f64) {
+    if !item.snug { PAD } else if tiles { (11.0, 8.0) } else { (11.0, 5.5) }
+}
+fn wise(item: &Item, name: &str, rows: &[Vec<String>]) -> Option<crate::wise::Wise> {
+    // What a heading above it says about more or less counts for it, too (`compact.rs`).
+    let said = match item.no.as_str() { "1" => format!("{name}, higher is better"), "2" => format!("{name}, lower is better"), _ => name.to_string() };
+    (item.snug && item.style == Style::Fill).then(|| crate::wise::read(&said, rows))
+}
+/// The words of a cell as they are shown.
+fn said(wise: Option<&crate::wise::Wise>, n: usize, k: usize, cell: &str) -> String {
+    let words = tint(cell).0;
+    if n > 0 && k > 0 && wise.is_some_and(|w| w.tiles && !w.quiet[n][k]) { crate::wise::with_amount(words) } else if n > 0 && wise.is_some_and(|w| w.counts[k]) { crate::chart::thousands(words, ",") } else { words.into() }
+}
+/// Beside the numbers of a column of differences: room for their bars.
+pub const DIFFERENCE: f64 = 92.0;
 
 pub fn grid(item: &Item) -> Grid {
     let (name, rows) = read(&item.text);
+    let wise = wise(item, &name, &rows);
+    let pad = padding(item, wise.as_ref().is_some_and(|w| w.tiles));
     let wide = rows[0].len();
     let given = if item.cols.len() == wide && item.cols.iter().sum::<f64>() > 0.0 { item.cols.clone() } else { vec![1.0; wide] };
     let all: f64 = given.iter().sum();
     let mut xs = vec![0.0];
     given.iter().for_each(|w| xs.push(xs[xs.len() - 1] + (w / all * item.w * 100.0).round() / 100.0));
-    let name = if name.is_empty() { vec![] } else { rich::rows_as(&heading(item, &name), item.w, Role::Heading) };
+    let name = if name.is_empty() { vec![] } else { rich::rows_as(&heading(item, &name), item.w, if item.snug { Role::Name } else { Role::Heading }) };
     let size = font_size(item.kind, item.size);
-    let mut ys = vec![if name.is_empty() { 0.0 } else { crate::look::up(rich::height(&name) + size * 0.9, 12.0) }];
+    let mut ys = vec![if name.is_empty() { 0.0 } else { if item.snug { rich::height(&name).ceil() + 6.0 } else { crate::look::up(rich::height(&name) + size * 0.9, 12.0) } }];
     let least = size * look().line_height;
     // Only a table has a head whose colours count for the whole column.
     let columns: Vec<Option<String>> = rows[0].iter().map(|c| tint(c).1.filter(|c| !bars(item) && c != "hurts")).collect();
     let (mut out, mut tints) = (vec![], vec![]);
     for (n, row) in rows.iter().enumerate() {
-        let laid: Vec<Vec<Row>> = row.iter().enumerate().map(|(k, c)| rich::rows_as(&probe(item, tint(c).0), xs[k + 1] - xs[k] - 2.0 * PAD.0, part(item, n, k, c))).collect();
-        let high = laid.iter().map(|r| rich::height(r)).fold(least, f64::max) + 2.0 * PAD.1;
-        let high = crate::look::up(high, 12.0);
+        let laid: Vec<Vec<Row>> = row.iter().enumerate().map(|(k, c)| rich::rows_as(&probe(item, &said(wise.as_ref(), n, k, c)), xs[k + 1] - xs[k] - 2.0 * pad.0 - if wise.as_ref().is_some_and(|w| w.bars[k].is_some()) { DIFFERENCE } else { 0.0 }, part(item, n, k, c))).collect();
+        let high = laid.iter().map(|r| rich::height(r)).fold(least, f64::max) + 2.0 * pad.1;
+        let high = if item.snug { high.ceil() } else { crate::look::up(high, 12.0) };
         ys.push(((ys[ys.len() - 1] + if bars(item) { high.max(size * BAR.1) } else { high }) * 100.0).round() / 100.0);
         let own = if n > 0 || bars(item) { tint(&row[0]).1 } else { None };
         tints.push(columns.iter().map(|c| own.clone().or(c.clone())).collect());
         out.push(laid);
     }
     let columns = sides(&rows[0]);
-    let sides = rows.iter().map(|r| r.iter().zip(&columns).map(|(c, s)| side(c).unwrap_or(*s)).collect()).collect();
+    let sides: Vec<Vec<Side>> = rows.iter().map(|r| r.iter().zip(&columns).map(|(c, s)| side(c).unwrap_or(*s)).collect()).collect();
+    let sides: Vec<Vec<Side>> = match &wise {
+        Some(w) => rows.iter().zip(sides).map(|(r, s): (&Vec<String>, Vec<Side>)| s.into_iter().enumerate().map(|(k, s)| if w.right[k] && s == Side::Left && side(&r[k]).is_none() { Side::Right } else { s }).collect()).collect(),
+        None => sides,
+    };
     let keys = rows.iter().map(|r| key(&r[0])).collect();
-    Grid { name, xs, ys, cells: out, tints, sides, keys }
+    Grid { name, xs, ys, cells: out, tints, sides, keys, wise }
 }
 
 /// Good widths for the columns, given their words.
 pub fn usual(item: &Item) -> Vec<f64> {
     let (name, rows) = read(&item.text);
-    let column = |k: usize| rows.iter().enumerate().map(|(n, r)| rich::natural_as(&probe(item, tint(&r[k]).0), part(item, n, k, &r[k])).min(230.0)).fold(46.0, f64::max).ceil() + 2.0 * PAD.0 + 2.0;
-    let column = |k: usize| crate::look::up(column(k), 12.0);
+    let wise = wise(item, &name, &rows);
+    let pad = padding(item, wise.as_ref().is_some_and(|w| w.tiles));
+    let column = |k: usize| rows.iter().enumerate().map(|(n, r)| rich::natural_as(&probe(item, &said(wise.as_ref(), n, k, &r[k])), part(item, n, k, &r[k])).min(if item.snug { 210.0 } else { 230.0 })).fold(46.0, f64::max).ceil() + 2.0 * pad.0 + 2.0;
+    let more = |k: usize| if wise.as_ref().is_some_and(|w| w.bars[k].is_some()) { DIFFERENCE } else { 0.0 };
+    let column = |k: usize| if item.snug { column(k) + more(k) } else { crate::look::up(column(k), 12.0) };
     let mut out: Vec<f64> = (0..rows[0].len()).map(column).collect();
     if bars(item) {
         out.iter_mut().skip(1).for_each(|w| *w = w.max(240.0));
@@ -226,7 +254,7 @@ pub fn widen(item: &mut Item) {
             let role = part(item, n, k, &r[k]);
             tint(&r[k]).0.split_whitespace().map(|w| rich::natural_as(&probe(item, w), role).min(230.0)).fold(0.0, f64::max)
         };
-        rows.iter().enumerate().map(word).fold(0.0, f64::max).ceil() + 2.0 * PAD.0 + 2.0
+        rows.iter().enumerate().map(word).fold(0.0, f64::max).ceil() + 2.0 * padding(item, false).0 + 2.0
     };
     let now: Vec<f64> = (0..xs.len() - 1).map(|k| xs[k + 1] - xs[k]).collect();
     let wide: Vec<f64> = now.iter().enumerate().map(|(k, w)| w.max(least(k))).collect();
@@ -248,4 +276,4 @@ pub fn row_rect(item: &Item, name: &str) -> Option<Rect> {
     let n = g.keys.iter().position(|k| *k == name)?;
     Some(Rect::new(item.x, item.y + g.ys[n], item.w, g.ys[n + 1] - g.ys[n]))
 }
-pub const PADDING: (f64, f64) = PAD;
+

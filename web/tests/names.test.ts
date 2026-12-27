@@ -66,7 +66,7 @@ test("the terminal says why it was refused, and what helps there", async () => {
 test("a title in the lines gives the page a new name, and the answer says so", async () => {
   const t = await two();
   const r = await t.white(["draw", "--new", "--page", "Plan"], ["# Plan, first part", "A -> B"]);
-  assert.equal(r.out, 'Done: 2 new items, 1 new arrow. [page "Plan, first part", project two]\n`# Plan, first part` gave the page this name. It is not called "Plan" any more.\n');
+  assert.equal(r.out, 'Done: 3 new items, 1 new arrow. [page "Plan, first part", project two]\n`# Plan, first part` gave the page this name. It is not called "Plan" any more.\n');
   const old = await t.white(["draw", "--page", "Plan"], ["C"]);
   // Names stand in quotes, so that one with a comma is one name.
   assert.equal(old.out, 'There is no page "Plan". Pages here: "Plan, first part", "two". To make it here, add --new.\n');

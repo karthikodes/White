@@ -3,7 +3,7 @@ import { isDrawn } from "./chart.ts";
 import { need } from "./draw.ts";
 import { drawn } from "./drawn.ts";
 import { ease, still } from "./motion.ts";
-import type { Item, Rect } from "./look.ts";
+import { hueOf, type Item, type Rect } from "./look.ts";
 import { chartInk, faceOf, inLine, paint } from "./paint.ts";
 import { planOf, type Label, type Mark, type Plan } from "./plot.ts";
 
@@ -175,7 +175,7 @@ export function chart(c: Canvas, i: Item, r: Rect, zoom: number): void {
     c.restore();
     return;
   }
-  const p = now(i), one = i.color === "ink" ? chartInk("one") : inLine(i.color);
+  const p = now(i), one = hueOf(i) === "ink" ? chartInk("one") : inLine(hueOf(i));
   c.save();
   c.translate(r.x, r.y);
   c.textAlign = "left";

@@ -36,6 +36,7 @@ const KIND: Record<ChartKind, [name: string, about: string, also: string, exampl
   candles: ["Candles", "a price from day to day", "candlestick stock ohlc", "Bean price\nDay | Open | High | Low | Close\nMon | 20 | 26 | 18 | 24\nTue | 24 | 27 | 20 | 22\nWed | 22 | 30 | 21 | 28\nThu | 28 | 31 | 25 | 27\nFri | 27 | 34 | 26 | 33"],
   boxplot: ["Box plot", "how far numbers lie apart", "boxplot spread quartile statistics", "Waiting time\n | Least | Quarter | Middle | Three quarters | Most\nMon | 1 | 3 | 4 | 6 | 9\nTue | 2 | 3 | 5 | 6 | 8\nWed | 1 | 2 | 4 | 7 | 11\nThu | 3 | 4 | 6 | 8 | 12"],
   gauge: ["Gauge", "one number on its way to a goal", "speed progress meter", "This month\n | Orders\nSold | 372"],
+  compare: ["Compare", "two numbers, and by how much", "versus before after difference", "On time\n | This year | Last year\nMonday | 97 | 91\nFriday | 94 | 96\nSunday | 92 | 85"],
   custom: ["Own", "drawn from a description", "echarts", ""],
   number: ["Number", "one that counts, and its way", "kpi metric figure big", "Orders this week\n | Orders\nWeek 1 | 820\nWeek 2 | 870\nWeek 3 | 850\nWeek 4 | 960\nLast week | 1,120\nThis week | 1,284"],
 };

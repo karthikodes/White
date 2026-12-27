@@ -866,6 +866,71 @@ impl Pen<'_> {
         }
     }
 
+    /// Two numbers for each name, and a small bar for how much the first is ahead of the second.
+    fn compare(&mut self) {
+        let (s, c) = (self.s, self.c);
+        let rows: Vec<(usize, &Row)> = c.rows.iter().enumerate().collect();
+        let n = rows.len().max(1) as f64;
+        let head = if c.series.iter().take(2).any(|k| !k.name.is_empty()) { 21.0 * s } else { 0.0 };
+        let top = self.top + 8.0 * s + head;
+        let step = ((self.h - 4.0 * s - top) / n).min(46.0 * s);
+        if step < 15.0 * s {
+            return;
+        }
+        let by = |r: &Row| Some(r.values[0]? - r.values[1]?);
+        let f = &c.format;
+        let most = rows.iter().filter_map(|(_, r)| by(r)).fold(0.0, |a: f64, v| a.max(v.abs()));
+        // As many digits as the two numbers have.
+        let words = |r: &Row, v: f64| if v == 0.0 { "=".to_string() } else { format!("{}{}", if v > 0.0 { "+" } else { "-" }, crate::chart::exactly(v.abs(), r.said.iter().take(2).map(|t| crate::chart::digits(t, f)).max().unwrap_or(0), f)) };
+        // Where less is better, less is green.
+        let less = if crate::wise::aim(&c.name) < 0 { -1.0 } else { 1.0 };
+        let size = 14.0;
+        let long = |of: &dyn Fn(&Row) -> String, bold: bool| rows.iter().map(|(_, r)| wide(&of(r), size * s, Role::Words, bold, self.font)).fold(0.0, f64::max);
+        let titles = |k: usize| wide(&c.series[k].name, 12.5 * s, Role::Words, false, self.font);
+        let (a, b) = (long(&|r| r.said[0].clone(), true).max(titles(0)), long(&|r| r.said[1].clone(), false).max(titles(1)));
+        let d = long(&|r| by(r).map_or(String::new(), |v| words(r, v)), true);
+        let gap = 16.0 * s;
+        // Names and numbers get what they need, and the bars at least a fifth.
+        let least = self.w * 0.2;
+        let name = long(&|r| r.name.clone(), false).min((self.w - a - b - d - 4.0 * gap - least).max(self.w * 0.2));
+        let free = (self.w - name - a - b - d - 4.0 * gap).max(0.0);
+        // Where there is little room only the two numbers stand, and where there is none nothing does.
+        let narrow = free < 26.0 * s;
+        let (free, name) = if narrow { (0.0, self.w - a - b - 2.0 * gap) } else { (free, name) };
+        if narrow && name < self.w * 0.15 {
+            return;
+        }
+        // Names stand near their numbers, and what is left is for the bars.
+        let more = (free * 0.12).min(40.0 * s);
+        let bar = free - more;
+        let first = name + gap + more + a;
+        let second = first + gap + b;
+        let from = second + gap;
+        if head > 0.0 {
+            for (k, x) in [(0, first), (1, second)] {
+                let l = self.label(&c.series[k].name, x, self.top + 8.0 * s + head * 0.4, 1.0, 12.5, false);
+                self.put(l);
+            }
+        }
+        for (n, r) in rows {
+            let y = top + (n as f64 + 0.5) * step;
+            if let Some(t) = self.broken(&r.name, name + more, size, false, 1).first() {
+                let l = Label { ink: "text".into(), ..self.label(t, 0.0, y, 0.0, size, false) };
+                self.put(l);
+            }
+            for (k, x, bold) in [(0, first, true), (1, second, false)] {
+                let l = self.label(&r.said[k], x, y, 1.0, size, bold);
+                self.put(l);
+            }
+            let Some(v) = by(r).filter(|_| !narrow) else { continue };
+            let ink = if v * less < 0.0 { "down" } else { "up" };
+            let long = if most > 0.0 { (v.abs() / most * bar).max(2.0 * s) } else { 2.0 * s };
+            let high = 9.0 * s;
+            self.mark("bar", ink, vec![from, y - high / 2.0, long, high, if long > high { 6.0 } else { 0.0 }], n as i32, 0);
+            let l = Label { ink: if v == 0.0 { "soft".to_string() } else { format!("{ink} words") }, ..self.label(&words(r, v), self.w, y, 1.0, size, true) };
+            self.put(l);
+        }
+    }
     /// The last number, large, and how it got there.
     fn number(&mut self) {
         let (s, rows) = (self.s, &self.c.rows);
@@ -935,8 +1000,8 @@ pub fn name_rows(item: &Item, name: &str) -> Vec<rich::Row> {
         return vec![];
     }
     let mut p = Item::new(crate::table::CELL, Kind::Text);
-    (p.text, p.size, p.font) = (name.into(), item.size, item.font);
-    rich::rows_as(&p, item.w, Role::Heading)
+    (p.text, p.size, p.font, p.snug) = (if item.snug { crate::snug::name_of(name).0 } else { name }.into(), item.size, item.font, item.snug);
+    rich::rows_as(&p, item.w, if item.snug { Role::Name } else { Role::Heading })
 }
 pub fn scale_of(item: &Item) -> f64 {
     font_size(Kind::Text, item.size) / look().sizes["text"]["m"]
@@ -946,7 +1011,8 @@ pub fn plan(item: &Item) -> Plan {
 }
 fn laid(c: &Chart, item: &Item) -> Plan {
     let top = rich::height(&name_rows(item, &c.name));
-    let mut pen = Pen { c, w: item.w, h: item.h, top, s: scale_of(item), font: item.font, out: Plan::default() };
+    let fresh = || Pen { c, w: item.w, h: item.h, top, s: scale_of(item), font: item.font, out: Plan::default() };
+    let mut pen = fresh();
     if !c.series.is_empty() && !crate::echarts::KINDS.contains(&c.kind) {
         match c.kind {
             Style::Bars => pen.lying(),
@@ -954,7 +1020,13 @@ fn laid(c: &Chart, item: &Item) -> Plan {
             Style::Ring => pen.ring(),
             Style::Dots => pen.dots(false),
             Style::Number => pen.number(),
+            Style::Compare => pen.compare(),
             _ => pen.upright(false),
+        }
+        // A name never goes missing: where they do not fit below the columns, the columns lie down.
+        if item.snug && c.kind == Style::Columns && !c.rows.iter().all(|r| r.name.split(' ').filter(|w| !w.is_empty()).all(|w| pen.out.labels.iter().any(|l| l.text.split(' ').any(|t| t == w)))) {
+            pen = fresh();
+            pen.lying();
         }
     }
     pen.out
@@ -997,6 +1069,7 @@ pub fn usual(item: &Item) -> (f64, f64) {
             (408.0, at(408.0) + 88.0 + 27.0 * lines.max(1.0))
         }
         Style::Ring => (408.0, at(408.0) + 206.0),
+        Style::Compare => (384.0, at(384.0) + 38.0 + 24.0 * n.min(40.0)),
         Style::Number => (288.0, at(288.0) + if n > 2.0 { 164.0 } else { 100.0 }),
         Style::Dots => { let w = if n > 20.0 { 552.0 } else { 408.0 }; (w, at(w) + 237.0) }
         Style::Line => { let w = (n * 24.0).clamp(408.0, 720.0); (w, at(w) + 203.0 + key) }
@@ -1034,6 +1107,17 @@ fn named(c: &Chart, item: &Item, mut h: f64) -> f64 {
         }
     }
     h
+}
+/// So wide that every name stands there whole, with both numbers, the difference and a bar.
+pub fn whole(item: &Item) -> f64 {
+    let (c, mut wider) = (crate::chart::read(item), item.clone());
+    // A bar less than half of what it could be is enough.
+    let has = |w: f64| { let mut one = item.clone(); one.w = w; let l = laid(&c, &one); c.rows.iter().all(|r| l.labels.iter().any(|t| t.text == r.name)) && l.marks.iter().any(|m| m.what == "bar") };
+    for w in (0..14).map(|k| 250.0 + 30.0 * k as f64) {
+        wider.w = w;
+        if has(w) { return w }
+    }
+    384.0
 }
 /// The smallest size that still shows something.
 pub fn least(item: &Item) -> (f64, f64) {

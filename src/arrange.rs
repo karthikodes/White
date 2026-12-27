@@ -628,7 +628,7 @@ pub fn arrange(desk: &mut Desk, ids: Vec<String>, mode: Mode, down: Option<bool>
     // Start where the things already were. If one of them has to stay, everything lines up with that one.
     let held: Vec<usize> = (0..ids.len()).filter(|i| desk.is_fixed(&ids[*i])).collect();
     let mut origin = match inside.and_then(|s| desk.board.get(s)) {
-        Some(s) => (s.x + pad(s), s.y + pad(s)),
+        Some(s) => (s.x + pad(s), s.y + crate::look::pad_above(s)),
         None => (before.x, before.y),
     };
     if let Some(&h) = held.first() {

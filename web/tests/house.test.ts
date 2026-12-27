@@ -122,7 +122,7 @@ test("no name leads out of a project, and links that do are not followed", async
   writeFileSync(outside, JSON.stringify({ format: "board 1", id: "outside-1", title: "Outside", items: [], chat: [] }));
   symlinkSync(outside, join(repo, ".white/inviting.board.json"));
   writeFileSync(join(repo, ".white/odd.board.json"), JSON.stringify({ format: "board 1", id: "../../../evil", title: "Odd", items: [], chat: [] }));
-  const s = await start(join(repo, ".white/plan.board.json"), undefined, [], env);
+  const s = await start(join(repo, ".white/plan.board.json"), undefined, [], env, true);
   const a = await overStdio(null, "codex", env, [], repo);
   for (const name of ["../../escape", "/etc/hosts", "..", ".hidden"]) {
     const r = await a.call("draw", { page: name, new: true, lines: `In ${name}` });

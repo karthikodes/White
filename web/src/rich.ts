@@ -1,6 +1,7 @@
 // Words with a little Markdown in them: **bold**, ~~strike~~, ==highlight==, `code`, [links](https://example.com),
 // bullets, numbers and checkboxes. Works out the rows and where each piece of text stands. Mirrors src/rich.rs.
 import { shown } from "./facts.ts";
+import { isLiteral } from "./free.ts";
 import { LINE, LOOK, iconLetter, isIcon, plainFace, role, sizeAs, type Item, type Role } from "./look.ts";
 
 export interface Mark {
@@ -97,19 +98,25 @@ interface Paragraph {
   role: Role;
 }
 function paragraphs(i: Item, first: Role): Paragraph[] {
-  const size = sizeAs(i, first), box = i.kind === "box";
+  const size = sizeAs(i, first), large = i.snug && i.kind === "text" && (i.size === "l" || i.size === "xl"), box = i.kind === "box" || large, caption = i.snug && i.shape === "frame";
   const none: Mark = { bold: false, strike: false, high: false, code: false, link: null };
   let named = box;
   return shown(i).split("\n").map((t, n) => {
-    if (i.kind === "section" || i.kind === "arrow") return { letters: [...t].map((c) => [c, none]), lead: null, level: 0, size, role: first };
+    if (i.kind === "section" || i.kind === "arrow" || isLiteral(i)) return { letters: [...t].map((c) => [c, none]), lead: null, level: 0, size, role: first };
     const spaces = t.length - t.replace(/^ +/, "").length, lead = leadOf(t.slice(spaces));
     // A box is a name in bold with short lines under it, unless it starts with a list.
     named &&= n > 0 || !lead;
     const under = box && (n > 0 || !named);
-    let letters = inline(lead ? t.slice(spaces + lead[1]) : t);
+    let words = lead ? t.slice(spaces + lead[1]) : t;
+    // `Check: a person who looks` in a note: the word that is explained stands out.
+    if (!n && i.snug && i.kind === "note" && !words.includes("**")) {
+      const cut = words.indexOf(": "), w = words.slice(0, Math.max(0, cut));
+      if (cut >= 0 && w.split(" ").length <= 4 && [...w].length <= 32 && !/[`[=~"]/.test(w)) words = `**${w}** ${words.slice(cut + 2)}`;
+    }
+    let letters = inline(words);
     // A finished task is crossed out. In a table a tick means yes.
     if (lead?.[0] === true && i.id !== "cell") letters = letters.map(([c, m]) => [c, m.strike ? m : { ...m, strike: true }]);
-    return { letters, lead: lead && lead[0], level: lead ? Math.min(3, Math.floor(spaces / 2)) : 0, size: under && named ? LOOK.under[i.size] : size, role: !under ? first : named ? "under" : "words" };
+    return { letters, lead: lead && lead[0], level: lead ? Math.min(3, Math.floor(spaces / 2)) : 0, size: caption ? 14 : under && named ? (large ? 15.5 : LOOK.under[i.size] * (i.letters ? size / LOOK.sizes.box[i.size] : 1)) : size, role: caption ? "under" : !under ? first : named ? "under" : "words" };
   });
 }
 
@@ -131,7 +138,7 @@ export function rows(i: Item, room: number, first: Role = role(i)): Row[] {
       sum[k + 1] = sum[k]! + plainFace(m.code ? "code" : i.font, p.role, m.bold).wide(c) * p.size * (m.code ? CODE : 1);
     }
     const indent = p.lead === null ? 0 : Math.round(LEAD * (p.level + 1) * p.size * 100) / 100;
-    const max = room - indent + 0.01, wide = (a: number, b: number) => sum[b]! - sum[a]!;
+    const max = isLiteral(i) ? Infinity : room - indent + 0.01, wide = (a: number, b: number) => sum[b]! - sum[a]!;
     const lines: [number, number][] = [];
     let line: [number, number] | null = null;
     for (let start = 0; start <= l.length;) {

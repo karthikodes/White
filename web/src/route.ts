@@ -1,6 +1,8 @@
 // Where arrows go. The same algorithm as src/route.rs, which explains it; a test keeps the two equal.
+import { settleLabels } from "./label.ts";
+import { nameRoom, shortWays, type Way } from "./snug.ts";
 import { key, rowRect } from "./table.ts";
-import { labelOf, lid, title, wallName, type Item, type Point, type Rect, type Shape } from "./look.ts";
+import { labelOf, lid, wallName, type Item, type Point, type Rect, type Shape } from "./look.ts";
 
 export interface Route {
   points: Point[];
@@ -332,13 +334,16 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
   const out = new Map<string, Route>();
   const plans: Plan[] = [];
   const walls: Item[] = [], arrows: Item[] = [];
+  // The pieces of a drawing are in nobody's way, all of it is.
+  const drawing = (id: string | null) => { const d = id ? items.get(items.get(id)?.inside ?? "") : undefined; return d?.kind === "drawing" ? d.id : null; };
   for (const i of items.values()) {
     if (i.kind === "arrow") arrows.push(i);
-    else if (i.kind === "box" || i.kind === "note" || i.kind === "text" || i.kind === "image" || i.kind === "table" || (i.kind === "section" && i.text)) walls.push(i);
+    else if (drawing(i.id)) continue;
+    else if (i.kind === "drawing" || i.kind === "box" || i.kind === "note" || i.kind === "text" || i.kind === "image" || i.kind === "table" || (i.kind === "section" && i.text)) walls.push(i);
   }
   arrows.sort(byId);
   walls.sort(byId);
-  const rooms = walls.map((i) => ({ id: i.id, r: open.has(i.id) ? wallName(i) : i.kind === "section" ? title(i) : grow(i, 8) }));
+  const rooms = walls.map((i) => ({ id: i.id, r: open.has(i.id) ? wallName(i) : i.kind === "section" ? nameRoom(i) : grow(i, 8) }));
   const end = (id: string | null, row: string, p: Point | null): End | null => {
     const i = id ? items.get(id) : undefined, part = i && row ? rowRect(i, row) : null;
     if (part) return { r: part, shape: "rectangle", row: `|${key(row)}` };
@@ -349,8 +354,9 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
   const frames = [...items.values()].filter((i) => i.kind === "section" || open.has(i.id)).sort((p, q) => (p.id < q.id ? -1 : 1));
   // The names of sections, and of boxes that are open.
   const names = rooms.filter(({ id }) => { const i = items.get(id)!; return (i.kind === "section" || open.has(id)) && !!i.text.trim(); }).map(({ r }) => r), called = new Set(names), named = (r: Rect) => called.has(r);
-  const between = new Map<string, [number, number]>();
+  const between = new Map<string, [number, number]>(), short = shortWays(items, open, (id) => !!drawing(id));
   for (const w of arrows) {
+    if (short.has(w.id)) continue;
     const a = end(w.from, w.from_row, w.start), b = end(w.to, w.to_row, w.end);
     if (!a || !b) continue;
     const from = `${w.from ?? ""}${a.row ?? ""}`, to = `${w.to ?? ""}${b.row ?? ""}`;
@@ -363,7 +369,9 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
     const right = Math.max(a.r.x + a.r.w, b.r.x + b.r.w) + 60, bottom = Math.max(a.r.y + a.r.h, b.r.y + b.r.h) + 60;
     const blocks: Rect[] = [];
     const around = [a.r.x, a.r.y, a.r.w, a.r.h, a.row ? 7 : SHAPE_NUMBER[a.shape ?? ""] ?? 0, b.r.x, b.r.y, b.r.w, b.r.h, b.row ? 7 : SHAPE_NUMBER[b.shape ?? ""] ?? 0];
+    const own = [drawing(w.from), drawing(w.to)];
     for (const { id, r } of rooms) {
+      if (own.includes(id)) continue;
       if (r.x < right && x < r.x + r.w && r.y < bottom && y < r.y + r.h && id !== w.from && id !== w.to) {
         blocks.push(r);
         around.push(r.x, r.y, r.w, r.h);
@@ -572,7 +580,9 @@ export function routes(items: ReadonlyMap<string, Item>, memory: Memory = new Ma
     const points = ways[n];
     if (points) out.set(p.id, { points, label: labelAt(points), pauses: pausesOf(points, names) });
   });
-  placeLabels(items, walls, open, out);
+  for (const [id, { points, label }] of short) out.set(id, { points, label, pauses: pausesOf(points, names) });
+  placeLabels(items, walls, open, out, short);
+  settleLabels(items, walls, open, drawing, out);
   return out;
 }
 
@@ -581,7 +591,7 @@ const touches = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y 
 const holds = (a: Rect, b: Rect) => a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h;
 
 /** Moves labels that would cover another arrow, another label, an item or the frame of a section. */
-function placeLabels(items: ReadonlyMap<string, Item>, walls: Item[], open: ReadonlySet<string>, routes: Map<string, Route>): void {
+function placeLabels(items: ReadonlyMap<string, Item>, walls: Item[], open: ReadonlySet<string>, routes: Map<string, Route>, short: ReadonlyMap<string, Way>): void {
   const ids = [...routes.keys()].sort((a, b) => (a < b ? -1 : 1));
   const lines: { id: string; p: Point; q: Point }[] = [];
   for (const id of ids) {
@@ -589,9 +599,14 @@ function placeLabels(items: ReadonlyMap<string, Item>, walls: Item[], open: Read
     for (let k = 1; k < points.length; k++) lines.push({ id, p: points[k - 1]!, q: points[k]! });
   }
   const framed = (i: Item) => i.kind === "section" || open.has(i.id);
-  const rooms = walls.map((i): Rect => (framed(i) ? grow(open.has(i.id) ? wallName(i) : title(i), 6) : i)), frames = walls.filter(framed);
+  const rooms = walls.map((i): Rect => (framed(i) ? grow(open.has(i.id) ? wallName(i) : nameRoom(i), 6) : i)), frames = walls.filter(framed);
   const taken: Rect[] = [];
+  for (const [id, { label }] of short) {
+    const l = labelOf(items.get(id)!);
+    if (l) taken.push({ x: label[0] - l.w / 2, y: label[1] - l.h / 2, w: l.w, h: l.h });
+  }
   for (const id of ids) {
+    if (short.has(id)) continue;
     const l = labelOf(items.get(id)!), route = routes.get(id)!;
     if (!l) continue;
     const parts = route.points

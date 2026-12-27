@@ -18,6 +18,7 @@ pub fn draw(h: &Arc<Hub>, lines: &str) -> Drawn {
 pub fn scribble(h: &Arc<Hub>, lines: &str) -> Drawn {
     h.agent(&agent(), Mood::Working, "");
     let mut r = Reader::default();
+    r.snug = h.state().board.snug;
     let n = r.number(lines);
     h.draw(&agent(), &mut r, n, Draw::default())
 }
@@ -480,7 +481,7 @@ fn lines_that_come_one_by_one_end_up_as_one_step_and_the_same_board() {
 
 fn paste(name: &str, text: &str) -> (Arc<Hub>, Drawn) {
     let h = hub(name);
-    let p = crate::paste::read(text).unwrap_or_else(|| panic!("just words? {text}"));
+    let p = crate::paste::read(text, false).unwrap_or_else(|| panic!("just words? {text}"));
     let mut r = Reader::apart();
     let d = h.draw(&agent(), &mut r, p.lines, Draw { down: p.down, ..Default::default() });
     no_overlaps(&h.state().board);
@@ -534,12 +535,12 @@ fn our_own_language_is_known_and_prose_is_left_alone() {
     let (h, _) = paste("p-own", SHOP);
     assert_eq!(h.state().board.items.len(), 23);
     for words in ["Just a sentence.", "Dear all,\nPlease note: we meet at 10:30.\nBring cake.", "https://example.com/a?b=c", "Name: Bob", "first line\nsecond line", "a - b"] {
-        assert!(crate::paste::read(words).is_none(), "{words}");
+        assert!(crate::paste::read(words, false).is_none(), "{words}");
     }
     // A copy of things that are there becomes new things.
     let h = hub("p-apart");
     draw(&h, "A -> B");
-    let p = crate::paste::read("A -> B: again").unwrap();
+    let p = crate::paste::read("A -> B: again", false).unwrap();
     let mut r = Reader::apart();
     h.draw(&agent(), &mut r, p.lines, Draw::default());
     assert_eq!(h.state().board.items.len(), 6);
@@ -1092,7 +1093,7 @@ fn a_person_in_a_box_pastes_branches_and_tidies_there_while_others_are_elsewhere
     h.person_tidy(1, 4, &[], "flow");
     let all = answers(&mut feed);
     let mine = all.iter().find(|v| v["n"] == 3).unwrap();
-    assert!(mine["places"].as_object().unwrap().keys().all(|k| k == "shop" || k == "bank"), "{mine}");
+    assert!(mine["places"].as_object().unwrap().keys().all(|k| k == "shop" || k == "bank" || k == "shop-bank"), "{mine}");
     h.view(1, Rect::new(0.0, 0.0, 800.0, 600.0), Some("shop".into()));
     draw(&h, "Post office");
     let b = h.state().board.clone();
@@ -1382,7 +1383,7 @@ fn a_line_of_dashes_says_where_the_words_stand() {
         let at = svg.svg.split("<text ").find(|t| t.contains(&format!(">{word}<"))).unwrap_or_else(|| panic!("no {word}")).split("x=\"").nth(1).unwrap().split('"').next().unwrap().parse::<f64>().unwrap();
         at + g.cells.iter().flatten().flatten().find(|r| r.runs.iter().any(|x| x.text == word)).unwrap().w
     };
-    let edge = t.x + g.xs[2] - crate::table::PADDING.0;
+    let edge = t.x + g.xs[2] - crate::table::padding(&t, false).0;
     for w in ["Price", "3.50"] {
         assert!((end(w) - edge).abs() < 0.2, "{w}: {} {edge}", end(w));
     }

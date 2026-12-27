@@ -55,7 +55,7 @@ impl Tree {
 
 /// Which kinds of things can have an inside. A section shows what is in it anyway.
 pub fn can_hold(kind: Kind) -> bool {
-    matches!(kind, Kind::Box | Kind::Note | Kind::Text | Kind::Image)
+    matches!(kind, Kind::Box | Kind::Note | Kind::Text | Kind::Image | Kind::Drawing)
 }
 
 impl Board {
@@ -84,7 +84,7 @@ impl Board {
 
     /// One level as a board of its own. An arrow that ends deeper ends at the box one can see, and keeps its name.
     pub fn level(&self, tree: &Tree, level: Option<&str>) -> Board {
-        let mut out = Board { form: self.form.clone(), ..Default::default() };
+        let mut out = Board { form: self.form.clone(), snug: self.snug, palette: self.palette.clone(), ..Default::default() };
         let mut pairs = HashSet::new();
         let mut lifted = vec![];
         for i in self.items.values() {
@@ -137,8 +137,8 @@ impl Board {
     /// How much is in each box, at any depth, and how much of it is open.
     pub fn counts(&self, tree: &Tree) -> HashMap<String, (usize, usize)> {
         let mut out: HashMap<String, (usize, usize)> = HashMap::new();
-        for i in self.solids().filter(|i| i.inside.is_some() && !matches!(i.kind, Kind::Section | Kind::Pen)) {
-            for b in tree.around(&i.id) {
+        for i in self.solids().filter(|i| i.inside.is_some() && !crate::snug::is_title(i) && !matches!(i.kind, Kind::Section | Kind::Pen) && self.drawing_of(i).is_none()) {
+            for b in tree.around(&i.id).filter(|b| self.get(b).is_none_or(|b| b.kind != Kind::Drawing)) {
                 let c = out.entry(b.into()).or_default();
                 c.0 += 1;
                 c.1 += usize::from(i.is_open());
@@ -166,7 +166,7 @@ impl Board {
 
     /// Whether an item can move into a box: it is there, can hold something, and is not in the item itself.
     pub fn takes(&self, box_: &str, id: &str) -> bool {
-        self.get(box_).is_some_and(|b| can_hold(b.kind)) && box_ != id && !self.around(box_).any(|b| b == id) && !(self.has_shares() && (self.source(id) == box_ || self.leads_to(id, box_)))
+        self.get(box_).is_some_and(|b| can_hold(b.kind)) && !self.is_piece(box_) && box_ != id && !self.around(box_).any(|b| b == id) && !(self.has_shares() && (self.source(id) == box_ || self.leads_to(id, box_)))
     }
 
     // One inside for several boxes
@@ -272,7 +272,7 @@ impl Board {
         let ids: Vec<String> = self.in_order().iter().filter(|i| i.inside.is_some()).map(|i| i.id.clone()).collect();
         for id in ids {
             let b = self.items[&id].inside.as_deref().unwrap();
-            if !self.get(b).is_some_and(|b| can_hold(b.kind)) || self.holds_itself(&id) {
+            if !self.get(b).is_some_and(|b| can_hold(b.kind)) || self.is_piece(b) || self.holds_itself(&id) {
                 self.items.get_mut(&id).unwrap().inside = None;
                 sent.push(id);
             }

@@ -77,10 +77,15 @@ const has = (r: Rect, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >
 
 /** `inside` is the box to start in, null for the page. Level 1 opens nothing. `chosen` says of single boxes whether they are open. */
 export function unfold<T extends Thing>(items: Map<string, T>, inside: string | null, level: number, chosen: Map<string, boolean>, given?: Shape): Seen<T> {
-  const levels = new Map<string | null, T[]>(), all = [...items.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const pieces: T[] = [], levels = new Map<string | null, T[]>(), all = [...items.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
   for (const i of all) {
     if (i.kind === "arrow" && i.from && i.to) continue;
     const home = i.inside ?? null;
+    // The pieces of a drawing are no level: they lie in it as they are, and are put there at the end.
+    if (home && items.get(home)?.kind === "drawing") {
+      pieces.push(i);
+      continue;
+    }
     levels.get(home)?.push(i) ?? levels.set(home, [i]);
   }
   // A place is known by the item, and for a loose end by which one it is.
@@ -232,6 +237,13 @@ export function unfold<T extends Thing>(items: Map<string, T>, inside: string | 
     }
   };
   place(inside, 0, 0);
+  for (const i of pieces) {
+    const d = items.get(i.inside!)!, r = out.places.get(d.id);
+    if (!r) continue;
+    const dx = r.x - (d.start?.[0] ?? 0), dy = r.y - (d.start?.[1] ?? 0), at = (p: Point | null | undefined): Point | null => (p ? [p[0] + dx, p[1] + dy] : null);
+    if (i.kind === "arrow") out.ends.set(i.id, [at(i.start), at(i.end)]), loose.push(i);
+    else out.places.set(i.id, { x: i.x + dx, y: i.y + dy, w: i.w, h: i.h });
+  }
 
   // Arrows end at the nearest thing one can see. Several that fall together become one.
   const up = (id: string) => items.get(id)?.inside ?? null;

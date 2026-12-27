@@ -1,6 +1,7 @@
 // The bar at what is selected: its own buttons, with words.
-import { readFacts } from "./facts.ts";
-import { COLORS, ICONS, ICON_WORDS, LOOK, MEANINGS, SHAPES, STATES, nameOf, type Font, type Item, type Kind, type Meaning, type Shape, type Size, type State, type Style } from "./look.ts";
+import { isDate, readFacts } from "./facts.ts";
+import { isPlain, letters as lettersOf, penOf, penWords } from "./free.ts";
+import { COLORS, ICONS, ICON_WORDS, LOOK, MEANINGS, SHAPES, STATES, fontSize, nameOf, type Font, type Item, type Kind, type Meaning, type Shape, type Size, type State, type Style } from "./look.ts";
 import { $, CMD, close, h, html, icon, narrow, pop, row, type Child, type Side } from "./dom.ts";
 import { LINES, SHAPE_ICONS } from "./icons.ts";
 import { NO, YES, decide } from "./maybe.ts";
@@ -21,7 +22,7 @@ import { openExport } from "./takeout.ts";
 import { shownRect } from "./motion.ts";
 import { meansNow, sayMeans } from "./legend.ts";
 import { badgeOf, chipInks, faceOf, inLine, paint, tone, wash } from "./paint.ts";
-import { all, app, around, boundsOf, hooks, inner, items, on, opened, selection, toScreen } from "./state.ts";
+import { all, app, around, boundsOf, commit, hooks, inner, items, on, opened, selection, toScreen } from "./state.ts";
 
 const bar = $("#bar");
 const bullet = (m: Meaning) => {
@@ -75,7 +76,7 @@ export function drawBar(anew = false): void {
   const kinds = new Set(list.map((i) => i.kind));
   const shape = common(list, "shape"), color = common(list, "color"), style = common(list, "style"), meaning = common(list, "meaning");
   const heads = common(list, "heads"), done = list.every((i) => i.done);
-  const key = JSON.stringify([[...kinds].sort(), heads, shape, color, style, meaning, common(list, "state"), done, common(list, "maybe"), paint.key, list.length === 1 ? list[0]!.id : list.length, list.length === 1 && list[0]!.kind === "table" && (isChart(list[0]!) || hasNumbers(list[0]!)), pagesOf(list)?.missing, [...opened].join(), list.length === 1 && inner.has(list[0]!.id)]);
+  const key = JSON.stringify([[...kinds].sort(), heads, shape, color, style, meaning, common(list, "state"), done, common(list, "maybe"), list.map((i) => `${i.fill}|${i.line}|${i.letters}`).join().slice(0, 400), paint.key, list.length === 1 ? list[0]!.id : list.length, list.length === 1 && list[0]!.kind === "table" && (isChart(list[0]!) || hasNumbers(list[0]!)), pagesOf(list)?.missing, [...opened].join(), list.length === 1 && inner.has(list[0]!.id)]);
   if (key === barKey) return placeBar();
   barKey = key;
   const ids = () => [...selection];
@@ -84,6 +85,8 @@ export function drawBar(anew = false): void {
   const rows = list.length === 1 && list[0]!.kind === "table" ? list[0]! : null, chart = rows && isChart(rows) ? rows : null, table = chart ? null : rows;
   const file = list.length === 1 && list[0]!.kind !== "section" ? list[0]!.src && list[0]! : "", pdf = pagesOf(list);
   const idea = list.every((i) => i.maybe);
+  // A drawing has no look of its own: a second click takes one of its pieces.
+  const whole = kinds.has("drawing");
   const parts = [
     idea && b("Keep", "Keep it", icon(YES), () => decide(chosen(), true), { class: "hi" }),
     idea && b("Drop", "Drop it", icon(NO), () => decide(chosen(), false)),
@@ -93,16 +96,17 @@ export function drawBar(anew = false): void {
     chart && b("Kind", "Another kind of chart, or a table", icon(LINES.chart), (e) => kindPop(e, side, chart)),
     chart && b("Numbers", "Write in the numbers (double click)", icon(LINES.table), () => openNumbers(chart.id, { row: 0, column: 0 })),
     table && hasNumbers(table) && b("Chart", "Show the numbers as a chart", icon(LINES.chart), (e) => kindPop(e, side, table)),
-    !only("image") && b("Colour", "Colour and fill", dot, (e) => colorPop(e, side)),
+    !whole && !only("image") && b("Colour", "Colour and fill", dot, (e) => colorPop(e, side)),
     only("box", "note", "text") && b("Shape", "Shape", icon(kinds.size === 1 && kinds.has("box") && shape ? SHAPE_ICONS[shape] : kinds.has("note") ? LINES.note : LINES.text), (e) => shapePop(e, side)),
     table && b("Row", "This row: colour, more, less", icon(LINES.row), (e) => linePop(e, side, table, "row")),
     table && b("Column", "This column: colour, more, less", icon(LINES.column), (e) => linePop(e, side, table, "column")),
+    only("section") && list.every((i) => i.snug) && b("Order", "How what is in it stands", icon(LINES.list), (e) => orderPop(e, side)),
     only("arrow") && b("Ends", "Heads: at the end, at both, or none", icon(heads === "both" ? "M3 10h14M6.5 6.5 3 10l3.5 3.5M13.5 6.5 17 10l-3.5 3.5" : heads === "none" ? "M3 10h14" : "M3 10h14M13.5 6.5 17 10l-3.5 3.5"),
       () => restyle(ids(), { heads: ({ end: "both", both: "none", none: "end" } as const)[heads ?? "none"] })),
     only("arrow") && list.length === 1 && b("Write", "Write on it (Enter)", icon(LINES.write), () => startEditing(list[0]!.id)),
-    !only("image", "arrow") && b(only("pen") ? "Size" : "Text", only("pen") ? "Thickness" : "Size, font and marks of the words", icon(LINES.size), (e) => textPop(e, side)),
+    !whole && !only("image", "arrow") && !list.some((i) => i.path) && b(only("pen") ? "Size" : "Text", only("pen") ? "Thickness" : "Size, font and marks of the words", icon(LINES.size), (e) => textPop(e, side)),
     !only("arrow", "pen") && b("Connect", list.length > 1 ? "Join them with arrows" : "Join it to another item", icon(LINES.connect), join),
-    !only("arrow", "pen") && b("Meaning", "Meaning, state and icon", meaning ? bullet(meaning) : icon(LINES.meaning), (e) => meaningPop(e, side)),
+    !whole && !only("arrow", "pen") && b("Meaning", "Meaning, state and icon", meaning ? bullet(meaning) : icon(LINES.meaning), (e) => meaningPop(e, side)),
     (list.some((i) => i.meaning || i.done) || only("note")) && b("Done", "Done (X)", icon(LINES.done), toggleDone, { "aria-pressed": done }),
     h("hr"),
     !only("arrow") && b("Copy", `Make a copy beside it (${CMD}D)`, icon(LINES.copy), duplicate),
@@ -138,16 +142,41 @@ function means(color: string): HTMLElement {
   f.addEventListener("keydown", (e) => e.key === "Enter" && (f.blur(), close()));
   return h("label", { class: "row means" }, "Means", f);
 }
+/** A line in another colour, as wide as it is. */
+const inColor = (i: Item, color: string): string => penWords({ ...(penOf(i.line) ?? { width: 1.5, dash: [], round: false }), color });
+/** What the colour of a thing is: of one that is painted plainly it is its body, or its line where it has none. */
+const colourOf = (i: Item): string => (!isPlain(i) || i.kind === "text" ? i.color : i.fill && i.fill !== "none" ? i.fill : penOf(i.line)?.color ?? i.color);
+const recolour = (i: Item, color: string): Partial<Item> => (!isPlain(i) || i.kind === "text" ? { color } : (i.fill && i.fill !== "none") || !penOf(i.line) ? { fill: color } : { line: inColor(i, color) });
+/** Body and edge in exactly the colour somebody picks. The words on it stay readable by themselves. */
+function ownColours(list: Item[]): HTMLElement {
+  const one = (name: string, now: string, put: (i: Item, color: string) => Partial<Item>) => {
+    const pick = h("input", { type: "color", "aria-label": name, value: /^#[0-9a-f]{6}/i.test(now) ? now.slice(0, 7) : "#5B9DFF" }) as HTMLInputElement;
+    pick.addEventListener("change", () => each((i) => put(i, pick.value)));
+    return h("label", { class: now ? "own on" : "own", title: `${name}: exactly this colour` }, pick, name);
+  };
+  const first = list[0]!;
+  return h("div", { class: "ways" },
+    one("Body", first.fill, (_, fill) => ({ fill })), one("Edge", penOf(first.line)?.color ?? "", (i, color) => ({ line: inColor(i, color) })),
+    ...(list.some((i) => i.fill || i.line) ? [h("button", { title: "As the look has it", on: () => { each(() => ({ fill: "", line: "" })); close(); } }, "Neither")] : []));
+}
+const each = (to: (i: Item) => Partial<Item>) => commit(chosen().map((i) => ({ set: i.id, to: to(i) })));
+/** A number somebody can write, with what happens when it changes. */
+function number_(name: string, now: number, most: number, put: (n: number) => void): HTMLElement {
+  const f = h("input", { type: "number", min: "0", max: String(most), step: "1", value: String(Math.round(now * 10) / 10), "aria-label": name }) as HTMLInputElement;
+  f.addEventListener("change", () => f.value !== "" && Number.isFinite(f.valueAsNumber) && put(Math.max(0, Math.min(most, f.valueAsNumber))));
+  f.addEventListener("keydown", (e) => e.key === "Enter" && f.blur());
+  return h("label", { class: "row means" }, name, f);
+}
 function colorPop(by: HTMLElement, side: Side): void {
-  const list = chosen(), now = common(list, "color"), style = common(list, "style");
+  const list = chosen(), now = list.every((i) => colourOf(i) === colourOf(list[0]!)) ? colourOf(list[0]!) : undefined, style = common(list, "style");
   const set = (color: string) => {
-    for (const i of chosen()) tool.color[i.kind] = color;
+    for (const i of chosen()) if (!isPlain(i)) tool.color[i.kind] = color;
     tool.changed();
-    restyle(selection, { color });
+    each((i) => recolour(i, color));
   };
   const custom = h("input", { type: "color", "aria-label": "Your own colour", value: now?.startsWith("#") ? now : "#8a5a36" }) as HTMLInputElement;
   custom.addEventListener("change", () => set(custom.value));
-  const arrows = list.every((i) => i.kind === "arrow"), styled = list.every((i) => i.kind !== "text" && i.kind !== "pen" && i.kind !== "table" && i.kind !== "section");
+  const arrows = list.every((i) => i.kind === "arrow"), styled = list.every((i) => i.kind !== "text" && i.kind !== "pen" && i.kind !== "table" && i.kind !== "section" && !isPlain(i));
   const ways: [Style, string][] = arrows ? [["fill", "Solid"], ["dashed", "Dashed"]] : [["outline", "Outline"], ["fill", "Filled"], ["dashed", "Dashed"]];
   pop(by, [
     h("div", { class: "cells", style: "--n:9" },
@@ -156,19 +185,27 @@ function colorPop(by: HTMLElement, side: Side): void {
     // What the colour stands for goes into the legend beside the heading.
     ...(now && now !== "ink" ? [means(now)] : []),
     ...(styled ? [h("div", { class: "ways" }, ...ways.map(([s, name]) => h("button", { "aria-pressed": style === s, on: () => { restyle(selection, { style: s }); close(); } }, h("i", { class: s }), name)))] : []),
+    ...(list.every((i) => ["box", "note", "section"].includes(i.kind) || (i.kind === "pen" && i.path)) ? [ownColours(list)] : []),
   ], side);
 }
+/** How what is in a part stands: as White thinks best, or one way. */
+function orderPop(by: HTMLElement, side: Side): void {
+  const now = common(chosen(), "lay"), ways = [["", "As it fits best"], ["list", "A list of steps"], ["row", "In a row"], ["column", "Below each other"], ["grid", "In a grid"]] as const;
+  pop(by, ways.map(([lay, name]) => h("button", { class: "row", "aria-pressed": now === lay, on: () => { restyle(selection, { lay }); close(); } }, name)), side);
+}
 function shapePop(by: HTMLElement, side: Side): void {
-  const kinds = new Set(chosen().map((i) => i.kind)), shape = common(chosen(), "shape"), boxes = kinds.size === 1 && kinds.has("box");
+  const list = chosen(), kinds = new Set(list.map((i) => i.kind)), shape = common(chosen(), "shape"), boxes = kinds.size === 1 && kinds.has("box");
   const to = (kind: Kind, s?: Shape) => () => {
     restyle(selection, boxes && s ? { shape: s } : { kind, ...(s ? { shape: s } : {}), style: kind === "text" ? "fill" : "outline" });
     close();
   };
   const cell = (name: string, d: string, pressed: boolean, act: () => void) => h("button", { class: "cell", "aria-label": name, title: name, "aria-pressed": pressed, on: act }, icon(d));
   const mine = tiles(saved, (s) => { restyle(selection, s.fields); close(); });
-  pop(by, [h("div", { class: "cells", style: "--n:8" },
-    ...SHAPES.map((s) => cell(s, SHAPE_ICONS[s], boxes && shape === s, to("box", s))),
+  // On a compact board also a small picture of what goes in or comes out.
+  pop(by, [h("div", { class: "cells", style: `--n:${app.snug ? 9 : 8}` },
+    ...[...SHAPES, ...(app.snug ? ["frame" as const] : [])].map((s) => cell(s, SHAPE_ICONS[s], boxes && shape === s, to("box", s))),
     cell("note", LINES.note, kinds.has("note"), to("note")), cell("text", LINES.text, kinds.has("text"), to("text"))),
+  ...(boxes && shape === "rounded" ? [number_("Corner", list[0]!.round ?? paint.radius, 200, (round) => each(() => ({ round })))] : []),
   ...(mine ? [h("hr"), mine] : [])], side);
 }
 const SIZES: [Size, string, string][] = [["xl", "Title", "Very thick"], ["l", "Heading", "Thick"], ["m", "Text", "Medium"], ["s", "Small", "Thin"]];
@@ -178,7 +215,8 @@ function textPop(by: HTMLElement, side: Side): void {
   const list = chosen(), now = common(list, "size"), font = common(list, "font"), pen = list.every((i) => i.kind === "pen");
   const set = (to: Partial<Item>) => () => { restyle(selection, to); if (to.font) for (const i of chosen()) tool.font[i.kind] = to.font; close(); };
   const ways = (...parts: HTMLElement[]) => h("div", { class: "ways" }, ...parts);
-  const sizes = SIZES.map(([size, name, thick]) => h("button", { class: "row", "aria-pressed": now === size, style: pen ? null : `font-size:${{ xl: 25, l: 20, m: 15.5, s: 13.5 }[size]}px`, on: set({ size }) }, pen ? thick : name));
+  // A step in size takes the place of a number somebody wrote.
+  const sizes = SIZES.map(([size, name, thick]) => h("button", { class: "row", "aria-pressed": now === size, style: pen ? null : `font-size:${{ xl: 25, l: 20, m: 15.5, s: 13.5 }[size]}px`, on: set({ size, ...(only("box", "note", "text") ? { letters: "" } : {}) }) }, pen ? thick : name));
   if (pen) return pop(by, sizes, side);
   const centre = list.every((i) => (i.align ?? (i.kind === "box" ? "center" : "left")) === "center");
   const plain = only("section", "image", "table");
@@ -186,11 +224,12 @@ function textPop(by: HTMLElement, side: Side): void {
   pop(by, [
     ...sizes,
     ...(only("table") ? [h("hr"), ways(...FONTS.map(([f, name]) => h("button", { "aria-pressed": font === f, style: fontOf(f), on: set({ font: f }) }, name)))] : []),
+    ...(only("box", "note", "text") ? [number_("Letters", lettersOf(list[0]!)?.[0] ?? fontSize(list[0]!.kind, list[0]!.size), 400, (n) => n >= 1 && restyle(selection, { letters: `${n} ${lettersOf(list[0]!)?.[1] ?? (list[0]!.kind === "box" ? 700 : 400)}` }))] : []),
     ...(plain ? [] : [h("hr"),
       ways(...FONTS.map(([font_, name]) => h("button", { "aria-pressed": font === font_, style: fontOf(font_), on: set({ font: font_ }) }, name))),
       ways(sign("Bold", "**", "font-weight:700"), sign("Strike through", "~~", "text-decoration:line-through"), sign("Mark", "==", "background:var(--mark)"),
         h("button", { "aria-label": "List", title: "List", on: () => { listed("- "); close(); } }, icon(LINES.list)), h("button", { "aria-label": "Tasks", title: "List with checkboxes", on: () => { listed("[ ] "); close(); } }, icon(LINES.tasks))),
-      ways(h("button", { "aria-label": "Left", title: "Left", "aria-pressed": !centre, on: set({ align: "left" }) }, icon(LINES.left)), h("button", { "aria-label": "Centre", title: "Centre", "aria-pressed": centre, on: set({ align: "center" }) }, icon(LINES.centre)))]),
+      ways(h("button", { "aria-label": "Left", title: "Left", "aria-pressed": !centre && common(list, "align") !== "right", on: set({ align: "left" }) }, icon(LINES.left)), h("button", { "aria-label": "Centre", title: "Centre", "aria-pressed": centre, on: set({ align: "center" }) }, icon(LINES.centre)), h("button", { "aria-label": "Right", title: "Right", "aria-pressed": common(list, "align") === "right", on: set({ align: "right" }) }, icon(LINES.right)))]),
   ], side);
 }
 function meaningPop(by: HTMLElement, side: Side): void {
@@ -214,17 +253,30 @@ function meaningPop(by: HTMLElement, side: Side): void {
   often(), ...(chosen().length === 1 && ["box", "note", "text", "section"].includes(chosen()[0]!.kind) ? [numbers(chosen()[0]!)] : []),
   ], side);
 }
+/** What somebody wrote about a thing: numbers with a name, and other short words, which stand at its right as they are. */
+export function readBeside(words: string): { facts: Item["facts"]; tag: string } | null {
+  const facts: Record<string, string> = {}, tags: string[] = [];
+  for (const p of words.split(/,(?!\d{3}(?!\d))/).map((p) => p.trim()).filter(Boolean)) {
+    const f = readFacts(p);
+    if (f && !Object.entries(f).some(([n, v]) => isDate(n, v))) Object.assign(facts, f);
+    else if (p.length <= 44 && !/[|[\]"<=]/.test(p)) tags.push(p);
+    else return null;
+  }
+  return Object.keys(facts).length <= 6 && tags.length <= 6 ? { facts: Object.keys(facts).length ? facts : null, tag: tags.join(", ") } : null;
+}
 /** Numbers about something, as one writes them: size 4 GB, cost 1,200. */
 function numbers(i: Item): HTMLElement {
-  let said = Object.entries(i.facts ?? {}).map(([n, v]) => `${n} ${v}`).join(", ");
-  const n = h("input", { type: "text", value: said, placeholder: "size 4 GB, cost 1,200", "aria-label": "Numbers about it" }) as HTMLInputElement;
+  // On a compact board other short words can stand there as well: new, 14 km.
+  const words = i.snug && i.kind !== "text";
+  let said = [...Object.entries(i.facts ?? {}).map(([n, v]) => `${n} ${v}`), ...(words && i.tag ? [i.tag] : [])].join(", ");
+  const n = h("input", { type: "text", value: said, placeholder: words ? "14 km, new, cost 1,200" : "size 4 GB, cost 1,200", "aria-label": words ? "What stands at its right" : "Numbers about it" }) as HTMLInputElement;
   const take = (): boolean => {
     if (n.value.trim() === said) return true;
-    const facts = readFacts(n.value);
+    const read = words ? readBeside(n.value) : null, facts = read ? read.facts ?? {} : words ? null : readFacts(n.value);
     n.setAttribute("aria-invalid", String(!facts));
-    if (!facts) return hooks.note("Write a name and a number each, such as: size 4 GB, cost 1,200"), false;
+    if (!facts) return hooks.note(words ? "Short words with commas between them, such as: 14 km, new" : "Write a name and a number each, such as: size 4 GB, cost 1,200"), false;
     said = n.value.trim();
-    restyle([i.id], { facts: Object.keys(facts).length ? facts : null });
+    restyle([i.id], { facts: Object.keys(facts).length ? facts : null, ...(read ? { tag: read.tag } : {}) });
     return true;
   };
   n.addEventListener("keydown", (e) => {

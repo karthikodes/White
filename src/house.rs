@@ -83,14 +83,17 @@ impl Project {
     /// have them point anywhere.
     fn files(&self) -> Vec<PathBuf> {
         if let Some(f) = &self.only {
-            return Some(self.path.join(f)).filter(|p| p.is_file()).into_iter().collect();
+            return Some(self.path.join(f)).filter(|p| crate::swap::is_there(p)).into_iter().collect();
         }
         let Ok(real) = home::true_name(&self.path) else { return vec![] };
         let names = std::fs::read_dir(&self.path).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok());
+        // One that has only stepped aside is there, too.
+        let names: std::collections::BTreeSet<String> = names.map(|n| crate::swap::stepped_aside(&n).map_or(n.clone(), str::to_string)).collect();
         let mut all: Vec<PathBuf> = names
+            .into_iter()
             .filter(|n| n.ends_with(END) && !n.starts_with('.') || self.also.contains(n))
             .map(|n| self.path.join(n))
-            .filter(|p| p.is_file() && home::true_name(p).is_ok_and(|c| c.parent() == Some(&real)))
+            .filter(|p| crate::swap::is_there(p) && home::true_name(p).is_ok_and(|c| c.parent() == Some(&real)))
             .collect();
         all.sort();
         all
@@ -275,6 +278,10 @@ impl House {
         if let Some(t) = title {
             saved.title = t.into();
         }
+        // A board that begins now is a compact one. Those that are there stay as they are.
+        if keeper.known.as_deref().is_none_or(|t| t.trim().is_empty()) {
+            saved.board.snug = true;
+        }
         keeper.aside = Some(self.home.page(&id));
         keeper.boards = Some(self.home.boards.clone());
         let hub = Hub::new(keeper, saved, &id);
@@ -314,7 +321,7 @@ impl House {
         }
         let gone = || "This page is not there any more. It may be in the trash.".to_string();
         let path = inner.files.get(id).cloned().ok_or_else(gone)?;
-        if !path.is_file() {
+        if !crate::swap::is_there(&path) {
             // Moved by git or by hand: the id is still in the file.
             let folders: Vec<Project> = inner.projects.iter().filter(|p| p.only.is_none()).cloned().collect();
             let moved = folders.iter().flat_map(Project::files).find(|f| std::fs::read_to_string(f).is_ok_and(|t| store::read(&t).is_ok_and(|s| s.id == id)));
@@ -748,7 +755,7 @@ impl House {
             let new = (1..).map(|k| folder.join(if k == 1 { format!("{}{END}", safe_name(&title)) } else { format!("{} {k}{END}", safe_name(&title)) })).find(|f| !home::is_taken(f) && !home::is_taken(&store::files_of(f)) && !open.contains(f)).unwrap();
             hub.relocate(|old| {
                 std::fs::create_dir_all(&folder)?;
-                if old.is_file() {
+                if crate::swap::is_there(old) {
                     home::move_over(old, &new)?;
                 }
                 if store::files_of(old).is_dir() {
@@ -882,7 +889,7 @@ impl House {
         let title = hub.state().title.clone();
         hub.retire();
         let file = hub.file();
-        let name = if file.is_file() { home::to_trash(&self.home, &file, id, &title)? } else { String::new() };
+        let name = if crate::swap::is_there(&file) { home::to_trash(&self.home, &file, id, &title)? } else { String::new() };
         {
             let mut inner = self.inner();
             inner.hubs.remove(id);

@@ -29,6 +29,8 @@ pub fn merge(base: &Saved, ours: &Saved, theirs: &Saved) -> Merged {
         clashes += 1;
         ours.title.clone()
     });
+    out.board.palette = pick(&base.board.palette, &ours.board.palette, &theirs.board.palette).unwrap_or_else(|()| ours.board.palette.clone());
+    out.board.snug = pick(&base.board.snug, &ours.board.snug, &theirs.board.snug).unwrap_or(true);
     out.board.form = pick(&base.board.form, &ours.board.form, &theirs.board.form).unwrap_or_else(|()| ours.board.form.clone());
     let ids: BTreeSet<&String> = base.board.items.keys().chain(ours.board.items.keys()).chain(theirs.board.items.keys()).collect();
     for id in ids {

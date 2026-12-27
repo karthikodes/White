@@ -22,7 +22,7 @@ fn find(board: &Board, names: &dyn Fn(&str) -> String, only: Option<&BTreeMap<Ke
             out.insert(key, words());
         }
     };
-    let solids: Vec<&Item> = board.solids().filter(|i| !matches!(i.kind, Kind::Pen | Kind::Image)).collect();
+    let solids: Vec<&Item> = board.solids().filter(|i| !matches!(i.kind, Kind::Pen | Kind::Image) && !i.exact).collect();
     let near = |a: Rect, b: Rect| a.x < b.right() - LITTLE && b.x < a.right() - LITTLE && a.y < b.bottom() - LITTLE && b.y < a.bottom() - LITTLE;
     for (n, a) in solids.iter().enumerate() {
         let r = a.rect();
@@ -96,6 +96,9 @@ pub fn worse(before: &Board, after: &Board, can_arrange: bool) -> Option<String>
     let mut helps = false;
     // Only things on one level can be in each other's way.
     for level in after.levels() {
+        if level.as_deref().and_then(|b| after.get(b)).is_some_and(|b| b.kind == Kind::Drawing) {
+            continue;
+        }
         let (old, new) = (before.level(&was, level.as_deref()), after.level(&is, level.as_deref()));
         if old == new {
             continue;

@@ -145,7 +145,8 @@ pub fn swap(from: &Path, to: &Path) -> io::Result<()> {
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     use crate::swap::{How, rename};
     match rename(from, to, How::New) {
-        Err(e) if !matches!(e.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound) => {}
+        // Windows has said all there is to say. The ways below are for systems that do not know such a renaming.
+        Err(e) if !cfg!(windows) && !matches!(e.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound) => {}
         done => return done,
     }
     // A second name and then without the first is the same in two steps, also on systems that know nothing else.

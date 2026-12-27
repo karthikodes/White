@@ -1,0 +1,30 @@
+# How a parcel travels: From the shop to your home, by the fastest way there is [parcels 40 a day, time 2 hours, palette night]
+The shop [frame, icon store]
+On the way [frame, dashed]
+Your home [frame, icon house]
+Your home -> How heavy is the parcel? -> Small parcels: under 2 kilos
+How heavy is the parcel? -> Large parcels: 2 kilos and more
+Small parcels:
+  Bicycle: one rider and one bag, never any waiting [6.5 km]
+  "Rides **three times**, then a long break" [text]
+  - Check: a person who looks at every parcel and says which may go on
+Large parcels:
+  Depot: weighs it and prints the label [14 km]
+  Night train: goes the long way over the hills [violet, 420 km]
+  Town van, north: for the streets behind the river [green, 7.5 km]
+  Town van, south: for the streets along the coast [green, new]
+  Depot -> Night train -> Town van, north -> Town van, south: check
+  "Every day, **also on Sunday**" [text]
+Small parcels, Large parcels -> At your door
+At your door: where both ways end [icon check]
+Inside every stop [list]:
+  Open: take it off the shelf, read the label
+  Find the street: first the town, then the house
+  Carry: bring it to the car or the bicycle
+  Mend: new tape where the box is torn
+On time (in percent) [compare]:
+  | Day | This year | Last year |
+  | Monday | 97 | 91 |
+  | Wednesday | 95 | 96 |
+  | Friday | 94 | 90 |
+  | Sunday | 92 | 85 |

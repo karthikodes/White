@@ -42,7 +42,7 @@ function besideHere(from: Item, next: boolean, gesture: string): string {
   const source = next ? items.get([...items.values()].find((i) => i.kind === "arrow" && i.to === from.id)?.from ?? "") : from;
   const kind = from.kind === "note" || from.kind === "text" ? from.kind : "box";
   const i = { ...blank(newId("b"), kind), ...(kind === from.kind ? { shape: from.shape, color: from.color, style: from.style, size: from.size, meaning: from.meaning } : {}) } as Item;
-  [i.w, i.h] = kind === from.kind ? [from.w, from.h] : [144, 72];
+  [i.w, i.h] = kind === from.kind ? [from.w, from.h] : [144, i.h];
   [i.x, i.y] = next ? [from.x, from.y + from.h + 28] : [from.x + from.w + 90, from.y];
   while ([...items.values()].some((o) => o.kind !== "arrow" && o.kind !== "section" && o.kind !== "legend" && touches(o, i))) i.y += 24;
   const arrow = source ? [{ ...blank(newId("a"), "arrow"), from: source.id, to: i.id } as Item] : [];
@@ -169,7 +169,7 @@ export function keepTidy(): void {
   if (!t) return;
   tidying.trial = null;
   tidying.changed();
-  commit([...t.to].filter(([id]) => items.has(id)).map(([set, to]) => ({ set, to })));
+  commit([...t.to].filter(([id]) => items.has(id)).map(([set, to]) => ({ set, to: { ...to, ...(items.get(set)!.snug && !("snug" in to) ? { by_hand: items.get(set)!.by_hand } : {}) } })));
 }
 
 // Before and after

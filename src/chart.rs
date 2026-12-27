@@ -8,7 +8,7 @@ use crate::table::{self, tint};
 
 /// What a chart can be. `chart` picks one of them.
 pub const STYLES: &[Style] = &[
-    Style::Bars, Style::Columns, Style::Stacked, Style::Line, Style::Share, Style::Ring, Style::Dots, Style::Waterfall, Style::Number, Style::Chart,
+    Style::Bars, Style::Columns, Style::Stacked, Style::Line, Style::Share, Style::Ring, Style::Dots, Style::Waterfall, Style::Number, Style::Compare, Style::Chart,
 ];
 
 /// A number out of a cell, and how it was written.
@@ -206,6 +206,32 @@ pub fn say(v: f64, f: &Format) -> String {
         _ => (1.0, ""),
     };
     wear(v, plain(v / per, if per > 1.0 { 1 } else { f.decimals.min(3) }, f) + sign, f)
+}
+/// `63000` as `63,000`. Shorter numbers, and those that have their signs already, stay as they are.
+pub fn thousands(words: &str, sign: &str) -> String {
+    let all: Vec<char> = words.chars().collect();
+    let Some(from) = all.iter().position(char::is_ascii_digit) else { return words.into() };
+    let many = all[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let mark = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || matches!(c, '.' | ',' | '_' | '/' | ':' | '#'));
+    let after = &all[from + many..];
+    // `12.345.678` has them, `12345.6` and `12345,60` have not.
+    let grouped = matches!(after.first(), Some('.' | ',')) && after[1..].iter().take_while(|c| c.is_ascii_digit()).count() == 3;
+    if many < 5 || grouped || from > 0 && mark(all.get(from - 1)) || matches!(after.first(), Some('/' | ':' | '-')) { return words.into() }
+    let mut out: String = all[..from].iter().collect();
+    for k in 0..many {
+        if k > 0 && (many - k).is_multiple_of(3) { out.push_str(sign) }
+        out.push(all[from + k]);
+    }
+    out.extend(after);
+    out
+}
+/// How many digits stand behind the point.
+pub fn digits(said: &str, f: &Format) -> usize {
+    said.rsplit_once(if f.comma { ',' } else { '.' }).map_or(0, |(_, t)| t.chars().take_while(char::is_ascii_digit).count()).min(3)
+}
+/// With so many digits, also if the last ones are zeros: 2.20.
+pub fn exactly(v: f64, digits: usize, f: &Format) -> String {
+    if v.abs() >= 1e4 { say(v, f) } else { wear(v, fixed(v, digits, f), f) }
 }
 /// The same with all its digits: 36,900.
 pub fn full(v: f64, f: &Format) -> String {
@@ -437,6 +463,9 @@ pub fn read(item: &Item) -> Chart {
         comma,
         decimals: found.iter().map(|r| if r.v.abs() < 1e4 { r.decimals } else { 0 }).max().unwrap_or(0),
     };
+    if item.snug {
+        lines.iter_mut().flat_map(|r| r.said.iter_mut()).for_each(|t| *t = thousands(t, &format.group));
+    }
     let goal = {
         let (n, words) = item.goal.split_once(": ").unwrap_or((&item.goal, ""));
         aimed.or(number(n, comma).map(|r| (r.v, if words.is_empty() { format!("Goal {}", n.trim()) } else { words.trim().to_string() })))
@@ -449,6 +478,7 @@ pub fn read(item: &Item) -> Chart {
         Style::Share | Style::Ring if series.len() > 1 => Style::Stacked,
         Style::Dots | Style::Stacked if series.len() < 2 => Style::Columns,
         Style::Waterfall if series.len() > 1 => Style::Columns,
+        Style::Compare if series.len() < 2 => Style::Bars,
         s => s,
     };
     let mut chart = Chart { kind, name, series, rows: lines, goal, format, head };

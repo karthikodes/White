@@ -13,7 +13,7 @@ pub struct Pasted {
 }
 
 /// `None` when it is just words.
-pub fn read(text: &str) -> Option<Pasted> {
+pub fn read(text: &str, snug: bool) -> Option<Pasted> {
     let text = text.replace("\r\n", "\n");
     if let Some(p) = mermaid(&text) {
         return Some(p);
@@ -26,7 +26,7 @@ pub fn read(text: &str) -> Option<Pasted> {
     if lines.len() > 1 && lines.iter().all(|l| bullet(l).is_some()) && lines.iter().any(|l| indent(l) > indent(lines[0]) || bullet(l).unwrap().1) {
         return Some(list(&lines));
     }
-    own(&text)
+    own(&text, snug)
 }
 
 /// Cells from a spreadsheet, which come with tabs between them, or a table in Markdown.
@@ -41,8 +41,9 @@ fn rows(lines: &[&str]) -> Option<Vec<Vec<String>>> {
     tabs.then(|| lines.iter().map(|l| l.split('\t').map(cell).collect()).collect())
 }
 
-fn own(text: &str) -> Option<Pasted> {
+fn own(text: &str, snug: bool) -> Option<Pasted> {
     let mut reader = Reader::default();
+    reader.snug = snug;
     let lines = reader.number(text);
     // Prose is full of colons and dashes. Only arrows, sections with something in them or several signs count.
     let of = |f: &dyn Fn(&Read) -> bool| lines.iter().filter(|(_, l)| matches!(l, Ok(Some(r)) if f(r))).count();

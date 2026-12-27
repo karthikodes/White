@@ -1,8 +1,10 @@
 //! The board as an SVG, and as a PNG for agents and for export.
 
 mod ground;
+pub mod snug;
 
 use crate::facts::Sum;
+use crate::free;
 use crate::table::Side;
 use crate::look::{self, Face, Role, font_size, insets, lid, look, over};
 use crate::model::{Align, Board, Font, Heads, Item, Kind, Meaning, Rect, Shape, Size, Status, Style};
@@ -202,6 +204,8 @@ struct Inks<'a> {
     first: &'a str,
     second: &'a str,
     plate: bool,
+    /// Bold words among quiet ones.
+    strong: &'a str,
 }
 
 /// Words laid out in rows.
@@ -213,14 +217,15 @@ fn words(out: &mut String, item: &Item, r: &Rect, inks: Inks, paint: &Paint) {
     let room = r.w - 2.0 * side;
     let rows = rich::rows(item, room);
     let start = r.y + above + ((r.h - above - below - rich::height(&rows)) / 2.0).max(0.0);
-    let centre = item.align.map_or(item.kind == Kind::Box, |a| a == Align::Center);
+    let centre = item.align.unwrap_or(if item.kind == Kind::Box { Align::Center } else { Align::Left });
     for row in &rows {
         write_row(out, item, row, (r.x + side, start + row.y, room), centre, inks, paint);
     }
 }
 /// `at` is the left edge, the top and the room there is. Lines are broken with the letters of one look, so in another they
 /// are measured again, and made smaller if they would not fit.
-fn write_row(out: &mut String, item: &Item, row: &Row, at: (f64, f64, f64), centre: bool, inks: Inks, paint: &Paint) {
+fn write_row(out: &mut String, item: &Item, row: &Row, at: (f64, f64, f64), side: impl Into<Align>, inks: Inks, paint: &Paint) {
+    let side: Align = side.into();
     let l = row.size * look().line_height;
     let (left, y, room) = at;
     let y = y + paint.face_at(item.font, row.role, false).2 * row.size;
@@ -245,7 +250,12 @@ fn write_row(out: &mut String, item: &Item, row: &Row, at: (f64, f64, f64), cent
     if squeeze < 0.995 {
         runs.iter_mut().for_each(|r| (r.2, r.3) = (r.2 * squeeze, r.3 * squeeze));
     }
-    let mut x = if centre && !row.listed { left + (room - all * squeeze) / 2.0 } else { left + row.indent };
+    let mut x = match side {
+        _ if row.listed => left + row.indent,
+        Align::Center => left + (room - all * squeeze) / 2.0,
+        Align::Right => left + room - all * squeeze,
+        Align::Left => left + row.indent,
+    };
     match &row.lead {
         Some(Lead::Dot) => {
             let _ = write!(out, "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{color}\"/>", n(x - row.size * 0.75), n(y + l * 0.52), n(row.size * 0.16));
@@ -269,7 +279,7 @@ fn write_row(out: &mut String, item: &Item, row: &Row, at: (f64, f64, f64), cent
     for (run, f, size, wide) in runs {
         let m = &run.mark;
         let base = stands(f, size, y, l);
-        let mut ink = color.to_string();
+        let mut ink = if m.bold && item.snug && row.role != Role::Under { inks.strong } else { color }.to_string();
         let mut block = |color: &str, opacity: &str| {
             let _ = write!(out, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"4\" fill=\"{color}\"{opacity}/>", n(x - 2.0), n(y + l * 0.06), n(wide + 4.0), n(l * 0.9));
         };
@@ -409,13 +419,17 @@ fn body(out: &mut String, (kind, shape): (Kind, Shape), r: &Rect, b: &Body, id: 
 /// boxes as long as their numbers.
 fn table(out: &mut String, item: &Item, r: &Rect, paint: &Paint) {
     let g = crate::table::grid(item);
-    let (px, py) = crate::table::PADDING;
+    let (px, py) = crate::table::padding(item, false);
     let bars = crate::table::bars(item);
     let first = if item.color == "ink" { paint.text.clone() } else { paint.words(&item.color) };
     for row in &g.name {
-        write_row(out, item, row, (r.x, r.y + row.y, r.w), false, Inks { first: &first, second: &paint.second, plate: true }, paint);
+        write_row(out, item, row, (r.x, r.y + row.y, r.w), false, Inks { first: &first, second: &paint.second, plate: true, strong: &first }, paint);
     }
-    let plain = Inks { first: &paint.text, second: &paint.second, plate: true };
+    snug::beside(out, item, &g.name, r, paint);
+    if let Some(w) = &g.wise {
+        return snug::table(out, item, r, &g, w, paint);
+    }
+    let plain = Inks { first: &paint.text, second: &paint.second, plate: true, strong: &paint.text };
     if bars {
         let (size, _) = (font_size(item.kind, item.size), 0);
         let high = size * crate::table::BAR.0;
@@ -494,7 +508,7 @@ fn wide_in_sign(words: &str, paint: &Paint) -> f64 {
 }
 /// What the sign on the lower edge of a closed box says, and how wide it is: how many parts are inside or whose inside it has, and what the
 /// numbers in there come to, as much as there is room for.
-pub fn door_says(r: &Rect, all: usize, with: Option<&(String, String)>, sums: Option<&Vec<Sum>>, paint: &Paint) -> (String, f64) {
+fn door_says(item: &Item, r: &Rect, all: usize, with: Option<&(String, String)>, sums: Option<&Vec<Sum>>, paint: &Paint) -> (String, f64) {
     let ways = sums.map_or(vec![], |s| crate::facts::ways_to_say(s));
     if with.is_none() && ways.is_empty() {
         let words = all.to_string();
@@ -506,24 +520,33 @@ pub fn door_says(r: &Rect, all: usize, with: Option<&(String, String)>, sums: Op
         None => all.to_string(),
     };
     // Not much wider than its box, so that it reaches nothing beside it.
-    let room = (r.w + 16.0).max(120.0);
+    let row = crate::snug::is_row(item) && item.snug;
+    let room = if row { (r.w / 2.0 - 24.0).max(104.0) } else { (r.w + 16.0).max(120.0) };
     if let Some(words) = ways.iter().map(|w| format!("{head} \u{b7} {w}")).find(|w| wide(w) <= room) {
         let w = wide(&words);
         return (words, w);
     }
     // That it is too much is said in words, also where there is little room.
-    if let (Some((_, name)), true) = (with, sums.is_some_and(|s| s.iter().any(|s| s.over))) {
+    if let (Some((_, name)), true) = (with, row || sums.is_some_and(|s| s.iter().any(|s| s.over))) {
         if let Some(words) = ways.iter().map(|w| format!("as {name} \u{b7} {w}")).find(|w| wide(w) <= room) {
             let w = wide(&words);
             return (words, w);
         }
     }
+    if let (Some((_, name)), true) = (with, row && wide(&head) > room) { head = format!("as {name}") }
     // And never without the beginning of a name.
     while with.is_some() && wide(&head) > room && head.chars().count() > 12 {
         head = format!("{}\u{2026}", head.chars().take(head.chars().count() - 2).collect::<String>().trim_end());
     }
     let w = wide(&head);
     (head, w)
+}
+/// That sign, and where it is. On a compact board it keeps to the right half, because arrows go on below the middle.
+pub fn door_at(item: &Item, r: &Rect, all: usize, with: Option<&(String, String)>, sums: Option<&Vec<Sum>>, paint: &Paint) -> (String, Rect) {
+    let (words, w) = door_says(item, r, all, with, sums, paint);
+    let row = crate::snug::is_row(item) && item.snug;
+    let middle = !row && (matches!(item.shape, Shape::Ellipse | Shape::Diamond) || r.w < w + 40.0);
+    (words, Rect::new(if middle { r.x + (r.w - w) / 2.0 } else { r.right() - w - 14.0 }, r.bottom() - if row { 10.0 } else { 8.0 }, w, 22.0))
 }
 /// Every sign with words, with the thing it belongs to: for the tests, which look what lies on what.
 #[cfg(test)]
@@ -535,9 +558,8 @@ pub fn all_signs(board: &Board, paint: &Paint) -> Vec<(String, Rect, String)> {
         }
         let sums = board.sums.get(&i.id);
         if let Some(n) = board.inner.get(&i.id) {
-            let (words, w) = door_says(&r, n.0, board.shares.get(&i.id), sums, paint);
-            let middle = matches!(i.shape, Shape::Ellipse | Shape::Diamond) || r.w < w + 40.0;
-            out.push((i.id.clone(), Rect::new(if middle { r.x + (r.w - w) / 2.0 } else { r.right() - w - 14.0 }, r.bottom() - 8.0, w, 22.0), words));
+            let (words, at) = door_at(i, &r, n.0, board.shares.get(&i.id), sums, paint);
+            out.push((i.id.clone(), at, words));
         } else if let Some(s) = sums {
             let (q, w) = total_at(i, open, s, paint);
             out.push((i.id.clone(), q, w));
@@ -547,10 +569,8 @@ pub fn all_signs(board: &Board, paint: &Paint) -> Vec<(String, Rect, String)> {
 }
 /// That sign.
 fn door(out: &mut String, item: &Item, r: &Rect, (all, open): (usize, usize), with: Option<&(String, String)>, sums: Option<&Vec<Sum>>, paint: &Paint) {
-    let (words, w) = door_says(r, all, with, sums, paint);
+    let (words, Rect { x, y, w, .. }) = door_at(item, r, all, with, sums, paint);
     let words = escape(&words);
-    let middle = matches!(item.shape, Shape::Ellipse | Shape::Diamond) || r.w < w + 40.0;
-    let (x, y) = (if middle { r.x + (r.w - w) / 2.0 } else { r.right() - w - 14.0 }, r.bottom() - 8.0);
     let (back, face) = (if paint.dark { "#262B3D" } else { "#FFFFFF" }, paint.face_at(Font::Plain, Role::Name, false));
     let _ = write!(out, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"22\" rx=\"11\" fill=\"{back}\" stroke=\"{}\" stroke-width=\"{}\"/>", n(x), n(y), n(w), edge_of(sums.map_or(&[], |s| s), paint), if paint.drawn { 1.6 } else { 1.1 });
     let _ = write!(out, "<text x=\"{}\" y=\"{}\" {} font-size=\"{}\" fill=\"{}\">{words}</text>", n(x + 9.0), n(y + 15.4), family(face.0), n(12.5 * face.1), paint.text);
@@ -564,6 +584,19 @@ fn door(out: &mut String, item: &Item, r: &Rect, (all, open): (usize, usize), wi
 /// the frame below the name. `open`: a box whose inside one sees, which has its name within the frame.
 pub fn total_at(item: &Item, open: bool, sums: &[Sum], paint: &Paint) -> (Rect, String) {
     let r = item.rect();
+    if item.snug && item.kind == Kind::Section && !open {
+        // One number needs no name: it is that of the numbers below it. And of one alone there is no sum.
+        let sums: &[Sum] = &sums.iter().filter(|s| !s.once).cloned().collect::<Vec<_>>();
+        let ways = crate::facts::ways_to_say(sums);
+        let (t, size) = (crate::snug::title(item), crate::snug::heading_size(item));
+        let room = r.w - 2.0 * crate::snug::PAD - 8.0 - crate::snug::heading_tag(item);
+        // What stands small beside the name comes first, unless the numbers are those of the part itself.
+        let quiet = crate::snug::heading(item).1;
+        let beside = if quiet.is_empty() || crate::snug::heading_below(item) { 0.0 } else { look::text_width(&quiet, 13.5, Role::Words) + 8.0 };
+        let words = ways.iter().skip(if sums.len() == 1 && item.facts.is_empty() { 3 } else { 0 }).find(|w| look::text_width(w, size, Role::Name) + t.w + beside + 14.0 <= room).or(ways.last().filter(|_| beside == 0.0 && item.tag.is_empty())).cloned().unwrap_or_default();
+        let w = look::text_width(&words, size, Role::Name).min(room);
+        return (Rect::new(r.right() - crate::snug::PAD - 4.0 - w - crate::snug::heading_tag(item), t.y, w, t.h), words);
+    }
     let ways: Vec<(String, f64)> = crate::facts::ways_to_say(sums).into_iter().skip(usize::from(sums.len() > 2)).map(|w| { let n = wide_in_sign(&w, paint) + 20.0; (w, n) }).collect();
     let at = |x: f64, y: f64, w: &(String, f64)| (Rect::new(x, y, w.1, 22.0), w.0.clone());
     // What stands on the frame at the right already.
@@ -584,6 +617,10 @@ pub fn total_at(item: &Item, open: bool, sums: &[Sum], paint: &Paint) -> (Rect, 
     if open || name == 0.0 { at((r.right() - taken - w.1).max(r.x + 14.0), r.y - 11.0, w) } else { at(r.x + 14.0, r.y - 9.0, w) }
 }
 fn total(out: &mut String, item: &Item, open: bool, sums: &[Sum], paint: &Paint) {
+    if item.snug && item.kind == Kind::Section && !open {
+        let (q, words) = total_at(item, open, sums, paint);
+        return snug::total(out, item, &words, &q, sums.iter().any(|s| s.over), paint);
+    }
     let ((q, words), face) = (total_at(item, open, sums, paint), paint.face_at(Font::Plain, Role::Name, false));
     let _ = write!(out, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"22\" rx=\"11\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>", n(q.x), n(q.y), n(q.w), if paint.dark { "#262B3D" } else { "#FFFFFF" }, edge_of(sums, paint), if paint.drawn { 1.6 } else { 1.1 });
     let _ = write!(out, "<text x=\"{}\" y=\"{}\" {} font-size=\"{}\" fill=\"{}\">{}</text>", n(q.x + 10.0), n(q.y + 15.4), family(face.0), n(12.5 * face.1), paint.text, escape(&words));
@@ -624,29 +661,40 @@ fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Pa
     if inner.is_some() && item.style != Style::Bare && item.kind != Kind::Text {
         more_behind(out, item, &r, paint);
     }
-    let _ = write!(out, "<g{}>", if item.maybe { " opacity=\"0.62\"" } else if item.done == Some(true) { " opacity=\"0.6\"" } else { "" });
+    let seen = item.opacity * if item.maybe { 0.62 } else if item.done == Some(true) { 0.6 } else { 1.0 };
+    let _ = write!(out, "<g{}>", if seen < 1.0 { format!(" opacity=\"{}\"", n(seen)) } else { String::new() });
     let words_in = if item.color == "ink" { paint.text.clone() } else { paint.words(&item.color) };
     match item.kind {
+        Kind::Pen if item.is_plain() => plainly(out, item, &r, paint),
+        Kind::Box | Kind::Note if item.is_plain() => {
+            plainly(out, item, &r, paint);
+            // Words on a colour of somebody's own are light or dark, whichever can be read.
+            let ink = if item.color != "ink" { own_color(&item.color, true, paint) } else if item.fill.starts_with('#') { crate::paint::ink_on(&item.fill[..7]).into() } else if matches!(item.fill.as_str(), "" | "none" | "ink") { paint.text.clone() } else { paint.full_text().into() };
+            words(out, item, &r, Inks { first: &ink, second: &ink, plate: false, strong: &ink }, paint);
+        }
+        Kind::Section if item.snug && !board.walls.contains(&item.id) => snug::section(out, item, &r, paint),
         Kind::Section => {
             let f = &paint.section;
             let later = item.state == Some(Status::Later);
-            let color = if item.color == "ink" { f.edge.clone() } else { format!("{}{}", &paint.tone(&item.color)[..7], if paint.drawn { "" } else { "A6" }) };
-            let dash = if item.style == Style::Dashed || later { " stroke-dasharray=\"6 5\"" } else { "" };
+            let own = free::Pen::of(&item.line);
+            let color = if let Some(p) = &own { own_color(&p.color, true, paint) } else if item.line == "none" { "none".into() } else if item.color == "ink" { f.edge.clone() } else { format!("{}{}", &paint.tone(&item.color)[..7], if paint.drawn { "" } else { "A6" }) };
+            let width = own.as_ref().map_or(f.width, |p| p.width);
+            let dash = if item.style == Style::Dashed || later || own.is_some_and(|p| !p.dash.is_empty()) { " stroke-dasharray=\"6 5\"" } else { "" };
             if item.style != Style::Bare {
                 let d = if paint.drawn {
                     through(&by_hand(&corners(item.kind, item.shape, &r, paint), true, seed(&item.id), 1.2), true)
                 } else {
-                    outline(item.kind, item.shape, &r, f.width / 2.0, paint)
+                    outline(item.kind, item.shape, &r, width / 2.0, paint)
                 };
-                let fill = if f.fill.is_empty() { "none" } else { &f.fill };
-                let _ = write!(out, "<path d=\"{d}\" fill=\"{fill}\" stroke=\"{color}\" stroke-width=\"{}\"{dash}/>", f.width);
+                let fill = if !item.fill.is_empty() { own_color(&item.fill, false, paint) } else if f.fill.is_empty() { "none".into() } else { f.fill.clone() };
+                let _ = write!(out, "<path d=\"{d}\" fill=\"{fill}\" stroke=\"{color}\" stroke-width=\"{width}\"{dash}/>");
             }
             if board.walls.contains(&item.id) {
                 // A box that stands open has its name inside, at the top left.
                 let name = Item { text: item.text.split('\n').next().unwrap_or("").into(), size: Size::M, ..item.clone() };
                 let color = if item.color == "ink" { &paint.text } else { &words_in };
                 if let Some(row) = rich::rows(&name, r.w - 52.0).first() {
-                    write_row(out, &name, row, (r.x + 26.0, r.y + 13.0, r.w - 52.0), false, Inks { first: color, second: color, plate: true }, paint);
+                    write_row(out, &name, row, (r.x + 26.0, r.y + 13.0, r.w - 52.0), false, Inks { first: color, second: color, plate: true, strong: color }, paint);
                 }
                 out.push_str("</g>");
                 often(out, item, true, paint);
@@ -658,19 +706,43 @@ fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Pa
             let size = font_size(item.kind, item.size);
             let color = if item.color == "ink" { paint.text.clone() } else { words_in };
             for row in rich::rows(item, (r.w - 8.0).max(60.0)) {
-                write_row(out, item, &row, (r.x + 4.0, r.y - over(item) + row.y, r.w.max(60.0 + size)), false, Inks { first: &color, second: &color, plate: true }, paint);
+                write_row(out, item, &row, (r.x + 4.0, r.y - over(item) + row.y, r.w.max(60.0 + size)), false, Inks { first: &color, second: &color, plate: true, strong: &color }, paint);
             }
         }
+        Kind::Box if item.snug && item.shape == Shape::Frame => snug::frame(out, item, &r, paint),
         Kind::Box | Kind::Note => {
             let b = paint.body(item);
             if item.style != Style::Bare {
-                body(out, (item.kind, item.shape), &r, &b, &item.id, paint);
+                // Corners as round as somebody wants them.
+                let cut = paint.bent(item);
+                // A note is no leaf of paper here.
+                let kind = if crate::snug::is_row(item) { Kind::Box } else { item.kind };
+                body(out, (kind, item.shape), &r, &b, &item.id, cut.as_ref().unwrap_or(paint));
             }
-            words(out, item, &r, Inks { first: &b.text, second: &b.second, plate: item.style != Style::Fill }, paint);
+            if crate::snug::is_row(item) {
+                snug::row(out, item, &r, &b, paint);
+            } else {
+            words(out, item, &r, Inks { first: &b.text, second: &b.second, plate: item.style != Style::Fill, strong: &b.text }, paint);
+            }
+        }
+        Kind::Table if crate::compact::is_card(board, item) => {
+            snug::card(out, item, paint);
+            if crate::chart::is(item) { chart::chart(out, item, &r, paint) } else { table(out, item, &r, paint) }
         }
         Kind::Table if crate::chart::is(item) => chart::chart(out, item, &r, paint),
         Kind::Table => table(out, item, &r, paint),
-        Kind::Text => words(out, item, &r, Inks { first: &words_in, second: &paint.second, plate: true }, paint),
+        Kind::Text if item.is_literal() => {
+            let ink = own_color(&item.color, true, paint);
+            if !item.line.is_empty() {
+                // A line around the letters lies under them.
+                let mut under = String::new();
+                words(&mut under, item, &r, Inks { first: &ink, second: &ink, plate: false, strong: &ink }, paint);
+                out.push_str(&under.replace("<text ", &format!("<text{} stroke-linejoin=\"round\" ", pen_marks(&item.line, paint).replace(" stroke-linecap=\"round\" stroke-linejoin=\"round\"", ""))));
+            }
+            words(out, item, &r, Inks { first: &ink, second: &ink, plate: false, strong: &ink }, paint);
+        }
+        Kind::Text if item.snug && !item.exact => snug::text(out, item, &r, paint),
+        Kind::Text => words(out, item, &r, Inks { first: &words_in, second: &paint.second, plate: true, strong: &words_in }, paint),
         Kind::Pen => {
             let _ = write!(
                 out,
@@ -691,7 +763,7 @@ fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Pa
                 }
             }
         }
-        Kind::Arrow | Kind::Legend => {}
+        Kind::Arrow | Kind::Legend | Kind::Drawing => {}
     }
     out.push_str("</g>");
     if let Some(&n) = inner {
@@ -704,7 +776,9 @@ fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Pa
     let size = if item.kind == Kind::Text { 26.0 } else { 32.0 };
     // Several stand beside each other, those of a section to the left of the corner.
     let step = if item.kind == Kind::Section { -0.86 } else { 0.86 } * size;
-    for (k, sign) in signs(item).iter().enumerate() {
+    // In a row they stand in its disc.
+    let inside = crate::snug::is_row(item) || item.snug && item.shape == Shape::Frame;
+    for (k, sign) in signs(item).iter().filter(|_| !inside).enumerate() {
         badge(out, sign, x + k as f64 * step, y, size, &paint.badge(item), paint);
     }
 }
@@ -728,12 +802,12 @@ pub struct Legend {
 /// Every heading explains what stands under it. On a board without headings one legend stands above everything.
 pub fn legends(board: &Board) -> Vec<Legend> {
     let named: Vec<(String, String)> = board.legend().map_or(vec![], |l| l.text.split('\n').filter_map(|l| l.split_once(": ")).map(|(c, t)| (c.into(), t.into())).collect());
-    let mut heads: Vec<&Item> = board.solids().filter(|i| i.kind == Kind::Text && matches!(i.size, Size::L | Size::Xl)).collect();
+    let mut heads: Vec<&Item> = board.solids().filter(|i| i.kind == Kind::Text && matches!(i.size, Size::L | Size::Xl) && !board.pieces.contains_key(&i.id)).collect();
     heads.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
     // A thing belongs to the lowest heading above it, and of several beside each other to the last one that begins before it.
     let head_of = |i: &Item| heads.iter().filter(|h| h.y <= i.y && h.x <= i.x + i.w / 2.0).max_by(|a, b| if (a.y - b.y).abs() < 30.0 { a.x.total_cmp(&b.x) } else { a.y.total_cmp(&b.y) }).map(|h| h.id.as_str());
     let mut groups: Vec<(Option<&str>, Vec<&Item>)> = std::iter::once(None).chain(heads.iter().map(|h| Some(h.id.as_str()))).map(|h| (h, vec![])).collect();
-    for i in board.items.values().filter(|i| i.kind != Kind::Legend) {
+    for i in board.items.values().filter(|i| i.kind != Kind::Legend && !board.pieces.contains_key(&i.id)) {
         let h = head_of(i);
         groups.iter_mut().find(|g| g.0 == h).unwrap().1.push(i);
     }
@@ -884,7 +958,8 @@ fn split(pts: &[Point], line: &[Point], pauses: &[(usize, f64, f64)]) -> Vec<(Ve
     out
 }
 
-fn arrow(out: &mut String, item: &Item, route: &Route, paint: &Paint) {
+/// `late` is what comes on top of all lines: the words of arrows on a compact board.
+fn arrow(out: &mut String, late: &mut String, item: &Item, route: &Route, paint: &Paint) {
     let color = paint.stroke(&item.color);
     let pts = &route.points;
     let last = pts.len() - 1;
@@ -910,7 +985,11 @@ fn arrow(out: &mut String, item: &Item, route: &Route, paint: &Paint) {
     if item.heads == Heads::Both {
         head(out, pts[1], pts[0], &color, paint);
     }
-    if let Some(look::Label { lines, size, w, h }) = look::label(item) {
+    if item.snug && !item.text.trim().is_empty() {
+        let _ = write!(late, "<g{faded}>");
+        snug::label(late, item, route.label, paint);
+        late.push_str("</g>");
+    } else if let Some(look::Label { lines, size, w, h }) = look::label(item) {
         let (x, y) = route.label;
         let _ = write!(out, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"8\" fill=\"{}\"/>", n(x - w / 2.0), n(y - h / 2.0), n(w), n(h), paint.patch);
         let lh = size * look().line_height;
@@ -1001,6 +1080,77 @@ fn grain() -> &'static str {
     &GRAIN
 }
 
+/// A colour an item says itself: White's own ones follow the look, all others are as given.
+pub fn own_color(color: &str, line: bool, paint: &Paint) -> String {
+    if matches!(color, "" | "none") { "none".into() } else { paint.own(color, line) }
+}
+fn seen_through(color: &str, name: &str) -> String {
+    // Not every program that shows an SVG reads a colour with a fourth part.
+    match color.len() {
+        9 => format!("{name}=\"{}\" {name}-opacity=\"{}\"", &color[..7], n(u8::from_str_radix(&color[7..], 16).unwrap_or(255) as f64 / 255.0)),
+        _ => format!("{name}=\"{color}\""),
+    }
+}
+fn pen_marks(line: &str, paint: &Paint) -> String {
+    let Some(p) = free::Pen::of(line) else { return String::new() };
+    let dash = if p.dash.is_empty() { String::new() } else { format!(" stroke-dasharray=\"{}\"", p.dash.iter().map(|d| n(*d)).collect::<Vec<_>>().join(" ")) };
+    format!(" {} stroke-width=\"{}\"{dash}{}", seen_through(&own_color(&p.color, true, paint), "stroke"), n(p.width), if p.round { " stroke-linecap=\"round\" stroke-linejoin=\"round\"" } else { "" })
+}
+/// Painted as it says itself: no shadow, no line by hand, nothing of the look but the colours that belong to it.
+fn plainly(out: &mut String, item: &Item, r: &Rect, paint: &Paint) {
+    let fill = seen_through(&own_color(&item.fill, false, paint), "fill");
+    let pen = pen_marks(&item.line, paint);
+    if item.kind == Kind::Pen {
+        let all = free::on_board(item);
+        let _ = write!(out, "<path d=\"{}\" {fill}{pen}/>", free::path_words(&all, true));
+        for (tip, wide) in heads_of(item, &all) {
+            let color = free::Pen::of(&item.line).map_or("none".into(), |p| own_color(&p.color, true, paint));
+            let _ = wide;
+            let _ = write!(out, "<path d=\"M{} {}L{} {}L{} {}Z\" {}/>", n(tip[0].0), n(tip[0].1), n(tip[1].0), n(tip[1].1), n(tip[2].0), n(tip[2].1), seen_through(&color, "fill"));
+        }
+        return;
+    }
+    let d = match (item.shape, item.round) {
+        (Shape::Rounded | Shape::Rectangle, round) if item.kind == Kind::Box => {
+            let c = round.unwrap_or(if item.shape == Shape::Rectangle { 0.0 } else { radius(item.kind, item.shape, r.h, paint) }).min(r.w / 2.0).min(r.h / 2.0);
+            let _ = write!(out, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{} {fill}{pen}/>", n(r.x), n(r.y), n(r.w), n(r.h), if c > 0.0 { format!(" rx=\"{}\"", n(c)) } else { String::new() });
+            return;
+        }
+        _ => outline(item.kind, item.shape, r, 0.0, paint),
+    };
+    let _ = write!(out, "<path d=\"{d}\" {fill}{pen}/>");
+}
+/// The heads at the ends of a path: three points each, and how wide.
+pub fn heads_of(item: &Item, all: &[free::Seg]) -> Vec<([Point; 3], f64)> {
+    let Some(pen) = free::Pen::of(&item.line).filter(|_| item.heads != Heads::None) else { return vec![] };
+    let mut p: Vec<Point> = vec![];
+    for s in all {
+        match *s {
+            free::Seg::M(x, y) | free::Seg::L(x, y) => p.push((x, y)),
+            free::Seg::C(a, b, c, d, x, y) => p.extend([(a, b), (c, d), (x, y)]),
+            free::Seg::Z => {}
+        }
+    }
+    let far = |a: Point, b: Point| (a.0 - b.0).hypot(a.1 - b.1) > 0.5;
+    let long = 8.0 + pen.width * 2.2;
+    let one = |tip: Point, from: Option<&Point>| from.map(|f| {
+        let l = (tip.0 - f.0).hypot(tip.1 - f.1);
+        let (ux, uy) = ((tip.0 - f.0) / l, (tip.1 - f.1) / l);
+        // The tip a little further on, so that the line does not show beside it.
+        let t = (tip.0 + ux * pen.width, tip.1 + uy * pen.width);
+        let (bx, by, half) = (t.0 - ux * long, t.1 - uy * long, long * 0.55);
+        ([t, (bx - uy * half, by + ux * half), (bx + uy * half, by - ux * half)], long)
+    });
+    let mut out = vec![];
+    if let Some(e) = p.last() {
+        out.extend(one(*e, p.iter().rev().find(|q| far(**q, *e))));
+    }
+    if let Some(s) = p.first().filter(|_| item.heads == Heads::Both) {
+        out.extend(one(*s, p.iter().find(|q| far(**q, *s))));
+    }
+    out
+}
+
 /// `area: None` means everything on the board. `fonts` puts the letters into the file, for export.
 /// `files` is the folder with the board's pictures.
 pub fn svg(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, files: &Path) -> Picture {
@@ -1010,12 +1160,15 @@ pub fn svg(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, files:
 #[derive(Clone, Copy, PartialEq)]
 pub enum Ground {
     Nothing,
+    /// One colour, for a document.
+    Plain,
     /// Without the grain of the paper, which nobody sees in a very large picture, and which makes it ten times heavier.
     Smooth,
     Whole,
 }
 /// The same, on another ground.
 pub fn svg_on(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, files: &Path, behind: Ground) -> Picture {
+    let board = &*board.painted();
     let routes = routes(board);
     let explain = legends(board);
     let area = area.unwrap_or_else(|| {
@@ -1035,12 +1188,14 @@ pub fn svg_on(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, fil
         all.grow(40.0)
     });
     let mut out = String::new();
-    let mut free: Vec<Rect> = board.solids().filter(|i| matches!(i.kind, Kind::Text | Kind::Table)).map(|i| i.rect().grow(3.0)).collect();
+    let mut free: Vec<Rect> = board.solids().filter(|i| matches!(i.kind, Kind::Text | Kind::Table) && !board.pieces.contains_key(&i.id)).map(|i| i.rect().grow(3.0)).collect();
     free.extend(board.solids().filter(|i| i.kind == Kind::Section && !i.text.is_empty()).map(|i| look::title(i).grow(3.0)));
     // Two holes that overlap would cancel each other out.
     let mut apart: Vec<Rect> = vec![];
     free.into_iter().for_each(|r| if !apart.iter().any(|o| o.touches(&r)) { apart.push(r) });
-    if behind != Ground::Nothing {
+    if behind == Ground::Plain {
+        let _ = write!(out, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>", n(area.x), n(area.y), n(area.w), n(area.h), paint.board);
+    } else if behind != Ground::Nothing {
         ground(&mut out, &area, &apart, paint, behind == Ground::Whole);
     }
     let near = area.grow(60.0);
@@ -1049,18 +1204,20 @@ pub fn svg_on(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, fil
     for s in sections {
         thing(&mut out, s, board, paint, files);
     }
+    let mut late = String::new();
     for i in board.in_order() {
         match i.kind {
             Kind::Section | Kind::Legend => {}
             Kind::Arrow => {
                 if let Some(r) = routes.get(&i.id) {
-                    arrow(&mut out, i, r, paint);
+                    arrow(&mut out, &mut late, i, r, paint);
                 }
             }
             _ if i.rect().touches(&near) => thing(&mut out, i, board, paint, files),
             _ => {}
         }
     }
+    out.push_str(&late);
     explain.iter().for_each(|l| write_legend(&mut out, l, paint));
     // What the drawing turned out to need: how soft its shadows are, and its letters.
     let mut top = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{0}\" height=\"{1}\" viewBox=\"{2} {3} {0} {1}\">", n(area.w), n(area.h), n(area.x), n(area.y));
@@ -1083,7 +1240,7 @@ pub fn svg_on(board: &Board, area: Option<Rect>, paint: &Paint, fonts: bool, fil
     }
     out.insert_str(0, &top);
     out.push_str("</svg>");
-    Picture { svg: out, area, solid: behind != Ground::Nothing, soft: if behind == Ground::Nothing { None } else { ground::Soft::of(paint) } }
+    Picture { svg: out, area, solid: behind != Ground::Nothing, soft: if matches!(behind, Ground::Nothing | Ground::Plain) { None } else { ground::Soft::of(paint) } }
 }
 
 fn fonts() -> &'static FontdbResolver {

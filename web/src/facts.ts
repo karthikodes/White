@@ -1,6 +1,7 @@
 // Numbers about a thing, `size 4 GB`, and what those in a box or a section come to. The same as src/facts.rs, which explains it. A test holds
 // the two against each other by what stands in a picture.
 import { fully, number } from "./chart.ts";
+import { amount, factsAside, tagsOf } from "./snug.ts";
 import type { Item } from "./look.ts";
 
 const MOST = 6;
@@ -27,6 +28,14 @@ export function readFact(words: string): [name: string, value: string] | null {
   const name = m[1]!.trim(), value = words.trim().slice(m[1]!.length).trim();
   return [...name].length > 1 && [...name].length <= 24 && name.split(" ").length <= 2 && /^[\p{L} _-]+$/u.test(name) && of(value) ? [name, value] : null;
 }
+/** `Dec 2026` and `since 2022` are no numbers of something. As `is_date` in src/chalk.rs. */
+export function isDate(name: string, value: string): boolean {
+  const low = name.toLowerCase(), v = Number(value), months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+  const when = ["since", "from", "until", "till", "before", "after", "spring", "summer", "autumn", "fall", "winter", "early", "late", "mid", "end", "begin", "around", "about"];
+  if (/^\d+$/.test(value) && /^\p{Lu}/u.test(name) && !COUNTS.includes(low)) return true;
+  if (/^\d+$/.test(value) && v >= 1900 && v <= 2100 && !COUNTS.includes(low) && low !== "year") return true;
+  return /^\d+$/.test(value) && (v <= 31 || (v >= 1000 && v <= 2999)) && ((low.length > 2 && months.some((m) => m.startsWith(low))) || low === "sept" || when.includes(low));
+}
 /** What somebody has written into the field for them: `size 4 GB, cost 1,200`. `null` if something of it is no number with a name. */
 export function readFacts(words: string): Facts | null {
   const out: Facts = {};
@@ -38,11 +47,15 @@ export function readFacts(words: string): Facts | null {
   return Object.keys(out).length <= MOST ? out : null;
 }
 const list = (i: Item) => Object.entries(i.facts ?? {});
-export const factLine = (i: Item) => list(i).map(([n, v]) => `${n} ${v}`).join(" \u00b7 ");
+export const factLine = (i: Item) => list(i).map(([n, v]) => `${n} ${i.snug ? amount(v) : v}`).join(" \u00b7 ");
 /** All words that stand in a thing. A section says its numbers beside its name instead. */
-export const shown = (i: Item): string => (!i.facts || !["box", "note", "text"].includes(i.kind) || !list(i).length ? i.text : i.text ? `${i.text}\n${factLine(i)}` : factLine(i));
+export function shown(i: Item): string {
+  if (!["box", "note", "text"].includes(i.kind) || (!i.tag && !list(i).length)) return i.text;
+  const words = [factsAside(i) ? "" : factLine(i), i.kind === "text" ? "" : tagsOf(i)[1]].filter(Boolean).join(" \u00b7 ");
+  return !words ? i.text : i.text ? `${i.text}\n${words}` : words;
+}
 
-interface Much { name: string; kind: string; v: number; unit: string; each: number; lead: string; group: boolean; mixed: boolean }
+interface Much { name: string; kind: string; v: number; unit: string; each: number; lead: string; group: boolean; mixed: boolean; many: number }
 function much(name: string, value: string): Much | null {
   const r = of(value), low = name.toLowerCase();
   if (!r) return null;
@@ -50,7 +63,7 @@ function much(name: string, value: string): Much | null {
   if (NEVER.includes(low) || /[%/]/.test(unit) || unit.split(" ").includes("per")) return null;
   if (!known && !unit && !r.lead && !COUNTS.includes(low)) return null;
   const each = known?.[1] ?? 1;
-  return { name, kind: known?.[0] ?? `${r.lead.trim()}|${unit}`, v: r.v * each, unit, each, lead: r.lead, group: r.group !== null, mixed: false };
+  return { name, kind: known?.[0] ?? `${r.lead.trim()}|${unit}`, v: r.v * each, unit, each, lead: r.lead, group: r.group !== null, mixed: false, many: 1 };
 }
 const say = (m: Much, v: number, unit = true) => {
   const t = fully(v / m.each, { lead: m.lead, tail: "", group: m.group ? "," : "", comma: false, decimals: 2 });
@@ -65,14 +78,16 @@ function larger(m: Much): Much {
   return out;
 }
 
-export interface Sum { name: string; words: string; over: boolean }
+/** `once`: only one thing in it says such a number, and that is no sum. */
+export interface Sum { name: string; words: string; over: boolean; once?: boolean }
 /** `home`: the section something is in, or its box. `source`: the box that really has an inside. */
 export function sums(all: ReadonlyMap<string, Item>, home: (i: Item) => string | null, source: (id: string) => string): Map<string, Sum[]> {
   const out = new Map<string, Sum[]>(), items = [...all.values()].filter((i) => i.kind !== "arrow" && i.kind !== "legend");
   if (!items.some((i) => i.facts && list(i).length)) return out;
   const kids = new Map<string, Item[]>(), known = new Map<string, Much[]>(), way = new Set<string>();
   for (const i of [...items].sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : 1))) {
-    const h = i.maybe ? null : home(i);
+    // A headline says about all of it what its things say one by one.
+    const h = i.maybe || (i.snug && i.kind === "text" && i.size === "xl") ? null : home(i);
     if (h) kids.get(h)?.push(i) ?? kids.set(h, [i]);
   }
   const inside = (id: string): Much[] => {
@@ -85,10 +100,11 @@ export function sums(all: ReadonlyMap<string, Item>, home: (i: Item) => string |
       const mine = [...own.map(([n, v]) => much(n, v)).filter((m) => m !== null), ...inside(source(i.id)).filter((m) => !own.some(([n]) => n.toLowerCase() === m.name.toLowerCase()))];
       for (const m of mine) {
         const o = sum.find((o) => o.name.toLowerCase() === m.name.toLowerCase());
-        if (!o) sum.push({ ...m, v: m.v * times });
+        if (!o) sum.push({ ...m, v: m.v * times, many: Math.max(m.many, times) });
         else {
           o.mixed ||= m.mixed || m.kind !== o.kind;
           o.v += m.v * times;
+          o.many += Math.max(m.many, times);
           o.group ||= m.group;
           if (m.each > o.each) [o.each, o.unit] = [m.each, m.unit];
         }
@@ -104,14 +120,14 @@ export function sums(all: ReadonlyMap<string, Item>, home: (i: Item) => string |
     const there = inside(real).map(larger), said: Sum[] = there.map((m) => {
       const f = own.find(([n]) => n.toLowerCase() === m.name.toLowerCase()), o = f && much(...f);
       if (m.mixed) return { name: m.name, words: `${m.name}: units differ`, over: false };
-      if (!o || o.kind !== m.kind) return { name: m.name, words: `${m.name} ${say(m, m.v)}`, over: false };
+      if (!o || o.kind !== m.kind) return { name: m.name, words: `${m.name} ${say(m, m.v)}`, over: false, once: m.many < 2 };
       const over = m.v > o.v * (1 + 1e-9), more = over ? say(o, m.v - o.v, false) : "";
       return { name: m.name, words: `${m.name} ${say(o, m.v, false)} of ${say(o, o.v)}${over ? `, ${more.slice(o.lead.length) === "0" ? "a little" : more} over` : ""}`, over };
     });
     // What it says itself comes first, and before that what is too much.
     const says = (s: Sum) => own.some(([n]) => n.toLowerCase() === s.name.toLowerCase());
     said.sort((a, b) => Number(b.over) - Number(a.over) || Number(says(b)) - Number(says(a)));
-    if (i.kind === "section") for (const [n, v] of own) if (!there.some((m) => m.name.toLowerCase() === n.toLowerCase())) said.push({ name: n, words: `${n} ${v}`, over: false });
+    if (i.kind === "section") for (const [n, v] of own) if (!there.some((m) => m.name.toLowerCase() === n.toLowerCase())) said.push({ name: n, words: `${n} ${i.snug ? amount(v) : v}`, over: false });
     if (said.length) out.set(i.id, said);
   }
   return out;

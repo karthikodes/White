@@ -11,6 +11,7 @@ mod ask;
 #[cfg(target_os = "macos")]
 mod bundle;
 mod cage;
+mod compact;
 mod chalk;
 mod chart;
 #[cfg(test)]
@@ -28,11 +29,14 @@ mod echarts_tests;
 mod facts;
 mod files;
 mod frame;
+mod free;
 mod home;
 mod house;
 mod hub;
 mod icons;
 mod inside;
+mod kin;
+mod label;
 mod look;
 mod map;
 mod merge;
@@ -44,6 +48,7 @@ mod page;
 #[cfg(test)]
 mod page_tests;
 mod paint;
+mod palette;
 mod paste;
 mod pdf;
 mod plot;
@@ -53,6 +58,7 @@ mod route;
 mod setup;
 #[cfg(target_os = "macos")]
 mod shell;
+mod snug;
 mod start;
 mod store;
 mod swap;
@@ -60,6 +66,10 @@ mod swap;
 mod swap_tests;
 #[cfg(test)]
 mod shares_tests;
+#[cfg(test)]
+mod compact_tests;
+#[cfg(test)]
+mod free_tests;
 #[cfg(test)]
 mod facts_tests;
 #[cfg(test)]
@@ -81,6 +91,7 @@ mod web;
 mod window;
 #[cfg(windows)]
 mod windows;
+mod wise;
 mod words;
 
 use name::{LANGUAGE, NAME, PROGRAM};
@@ -298,7 +309,7 @@ fn full_path(file: &Path) -> Result<PathBuf, String> {
     };
     let short = file.extension().is_none();
     let known = [file.to_path_buf()].into_iter().chain(short.then(|| [named(".board.json"), named(".json")]).into_iter().flatten());
-    if let Some(p) = known.into_iter().find_map(|f| home::true_name(&f).ok().filter(|p| p.is_file())) {
+    if let Some(p) = known.into_iter().filter(|f| swap::is_there(f)).find_map(|f| home::true_name(&f).ok().filter(|p| p.is_file())) {
         return Ok(p);
     }
     let folder = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));

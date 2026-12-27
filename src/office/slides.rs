@@ -319,14 +319,14 @@ pub fn write(pages: &[Page], title: &str) -> Result<Vec<u8>, String> {
 }
 const NAMES: &str = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"";
 
-struct Drawing<'a> {
-    slide: &'a Slide,
+pub struct Drawing<'a> {
+    pub slide: &'a Slide,
     page: &'a Page,
     links: &'a mut Links,
     media: &'a mut Vec<(Vec<u8>, &'static str)>,
     /// Charts of all slides, with the size of their letters, and whether their names stand in them.
     charts: &'a mut Vec<(Item, i64, bool)>,
-    paint: &'static Paint,
+    pub paint: &'static Paint,
     /// Where the board begins on the slide, and how large one of its points is there.
     x: f64,
     y: f64,
@@ -335,17 +335,22 @@ struct Drawing<'a> {
     sites: HashMap<String, Vec<(f64, f64)>>,
     /// The number of each shape, for the arrows that hang on it.
     ids: HashMap<String, usize>,
-    next: usize,
+    pub next: usize,
     /// Boxes with a slide of their own.
     goes: HashMap<String, usize>,
-    out: String,
+    pub out: String,
 }
 impl<'a> Drawing<'a> {
     fn new(slide: &'a Slide, page: &'a Page, links: &'a mut Links, media: &'a mut Vec<(Vec<u8>, &'static str)>, charts: &'a mut Vec<(Item, i64, bool)>) -> Drawing<'a> {
-        let all = bounds(&slide.board, &slide.routes);
+        let mut all = bounds(&slide.board, &slide.routes);
+        // The name of the board stands at the top of the slide already.
+        if let Some(t) = slide.board.solids().find(|i| crate::snug::is_title(i) && outline::plain(&outline::line(i.text.split('\n').next().unwrap_or(""))) == slide.title && i.y < all.y + 12.0) {
+            let up = t.h - if !t.facts.is_empty() { 56.0 } else if t.text.contains('\n') { 22.0 } else { -10.0 };
+            (all.y, all.h) = (all.y + up, all.h - up);
+        }
         let k = fitted(&all);
         let (w, h) = (WIDE - 2.0 * SIDE, HIGH - TOP - LOW);
-        Drawing { slide, page, links, media, charts, paint: crate::paint::paper(), x: SIDE + (w - all.w * k) / 2.0 - all.x * k, y: TOP + (h - all.h * k) / 2.0 - all.y * k, k, sites: HashMap::new(), ids: HashMap::new(), next: 10, goes: HashMap::new(), out: String::new() }
+        Drawing { slide, page, links, media, charts, paint: crate::paint::document(&slide.board), x: SIDE + (w - all.w * k) / 2.0 - all.x * k, y: TOP + (h - all.h * k) / 2.0 - all.y * k, k, sites: HashMap::new(), ids: HashMap::new(), next: 10, goes: HashMap::new(), out: String::new() }
     }
     fn all(mut self) -> String {
         let slide = self.slide;
@@ -368,16 +373,26 @@ impl<'a> Drawing<'a> {
             }
         }
         self.sites.retain(|_, l| !l.is_empty());
+        let mut done: HashSet<&str> = HashSet::new();
         for i in &solids {
             self.thing(i);
+            if self.compact(i, &esc(&crate::change::short(&outline::called(i), 80))) {
+                done.insert(&i.id);
+            }
         }
         for a in slide.board.in_order().into_iter().filter(|i| i.kind == Kind::Arrow) {
             if let Some(r) = slide.routes.get(&a.id) {
                 self.arrow(a, r);
             }
         }
+        // Their words come on top of all lines.
+        for a in slide.board.in_order().into_iter().filter(|a| a.kind == Kind::Arrow && a.snug && !a.text.trim().is_empty()) {
+            if let Some(r) = slide.routes.get(&a.id) {
+                self.pill(r.label, &a.text, &a.color);
+            }
+        }
         for i in &solids {
-            self.sign(i);
+            if !done.contains(i.id.as_str()) { self.sign(i) }
             self.often(i);
             self.total(i);
             self.door(i);
@@ -387,20 +402,20 @@ impl<'a> Drawing<'a> {
     fn place(&self, r: &Rect) -> (i64, i64, i64, i64) {
         ((self.x + r.x * self.k).round() as i64, (self.y + r.y * self.k).round() as i64, (r.w * self.k).round().max(1.0) as i64, (r.h * self.k).round().max(1.0) as i64)
     }
-    fn size(&self, r: &Rect) -> (i64, i64) {
+    pub fn size(&self, r: &Rect) -> (i64, i64) {
         let (_, _, w, h) = self.place(r);
         (w, h)
     }
-    fn at(&self, r: &Rect, more: &str) -> String {
+    pub fn at(&self, r: &Rect, more: &str) -> String {
         let (x, y, w, h) = self.place(r);
         format!("<a:xfrm{more}><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></a:xfrm>")
     }
     /// The size of letters in hundredths of a point.
-    fn letters(&self, size: f64) -> i64 {
+    pub fn letters(&self, size: f64) -> i64 {
         ((size * self.k / 127.0) as i64).clamp(100, 40_000)
     }
-    fn line(&self, color: &str, width: f64, dash: bool, more: &str) -> String {
-        if color.is_empty() {
+    pub fn line(&self, color: &str, width: f64, dash: bool, more: &str) -> String {
+        if color.is_empty() || color == "none" || color.len() == 9 && color.ends_with("00") {
             return "<a:ln><a:noFill/></a:ln>".into();
         }
         format!("<a:ln w=\"{}\"{}><a:solidFill>{}</a:solidFill>{}{more}</a:ln>", ((width * self.k) as i64).clamp(3175, 38_100), if more == "<a:round/>" { " cap=\"rnd\"" } else { "" }, color_of(color), if dash { "<a:prstDash val=\"dash\"/>" } else { "" })
@@ -409,6 +424,25 @@ impl<'a> Drawing<'a> {
     fn thing(&mut self, i: &Item) {
         let (id, r) = (self.ids[&i.id], i.rect());
         let name = esc(&crate::change::short(&outline::called(i), 80));
+        if crate::compact::is_card(&self.slide.board, i) {
+            let (x, y) = crate::compact::CARD;
+            self.card(&Rect::new(r.x - x, r.y - y, r.w + 2.0 * x, r.h + 2.0 * y));
+        }
+        // The lines of a card have one ground, which comes with the first of them.
+        if let Some((1, n, true)) = crate::snug::card_line(i) {
+            let mut card = r;
+            for k in 2..=n {
+                let Some(next) = self.slide.board.solids().find(|o| crate::snug::card_line(o) == Some((k, n, true)) && (o.x - r.x).abs() < 2.0 && (o.y - card.bottom()).abs() < 3.0) else { break };
+                card = card.union(&next.rect());
+            }
+            self.card(&card);
+        }
+        if crate::compact::hidden(i) || super::snug::is(i) && i.kind == Kind::Text {
+            return;
+        }
+        if super::snug::is(i) && i.kind == Kind::Box && i.shape == Shape::Frame {
+            return self.picture(i);
+        }
         match i.kind {
             Kind::Table if super::chart::real(i) => return self.chart(i, id, &name),
             Kind::Table if crate::echarts::is(i) => {
@@ -422,10 +456,21 @@ impl<'a> Drawing<'a> {
             Kind::Table => return self.table(i, id, &name),
             Kind::Image => return self.photo(i, id, &name),
             Kind::Pen => {
-                let w = crate::draw::pen_width(i.size);
-                let path = drawn(&[(crate::draw::pen_path(i), false)], &r, self.size(&r), &[]);
-                let ln = self.line(&if i.color == "ink" { self.paint.text.clone() } else { self.paint.stroke(&i.color) }, w, false, "<a:round/>");
-                let _ = write!(self.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Drawing\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}{path}<a:noFill/>{ln}</p:spPr></p:sp>", self.at(&r, ""));
+                let own = !i.path.is_empty();
+                let filled = own && !matches!(i.fill.as_str(), "" | "none");
+                let path = if own { crate::free::path_words(&crate::free::on_board(i), true) } else { crate::draw::pen_path(i) };
+                let path = drawn(&[(path, filled)], &r, self.size(&r), &[]);
+                let ln = match crate::free::Pen::of(&i.line) {
+                    _ if !own => self.line(&if i.color == "ink" { self.paint.text.clone() } else { self.paint.stroke(&i.color) }, crate::draw::pen_width(i.size), false, "<a:round/>"),
+                    Some(p) => self.line(&self.paint.own(&p.color, true), p.width, !p.dash.is_empty(), match i.heads {
+                        Heads::None => "",
+                        Heads::End => "<a:tailEnd type=\"triangle\"/>",
+                        Heads::Both => "<a:headEnd type=\"triangle\"/><a:tailEnd type=\"triangle\"/>",
+                    }),
+                    None => self.line("", 0.0, false, ""),
+                };
+                let inside = if filled { format!("<a:solidFill>{}</a:solidFill>", color_of(&self.paint.own(&i.fill, false))) } else { "<a:noFill/>".into() };
+                let _ = write!(self.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Drawing\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}{path}{inside}{ln}</p:spPr></p:sp>", self.at(&r, ""));
                 return;
             }
             _ => {}
@@ -436,16 +481,35 @@ impl<'a> Drawing<'a> {
             Kind::Section => {
                 edge = if i.style == Style::Bare { String::new() } else if i.color == "ink" { "#C2C8E8".into() } else { self.paint.tone(&i.color) };
                 dash = i.style == Style::Dashed;
+                if let Some(p) = crate::free::Pen::of(&i.line) {
+                    (edge, width, dash) = (self.paint.own(&p.color, true), p.width, !p.dash.is_empty());
+                } else if !i.line.is_empty() {
+                    edge = String::new();
+                }
+                if !matches!(i.fill.as_str(), "" | "none") {
+                    fill = self.paint.own(&i.fill, false);
+                } else if i.snug && i.style != Style::Bare {
+                    let (top, low, own) = self.paint.pane(&i.color);
+                    // Between its upper and its lower colour.
+                    let mid = |k: usize| (u32::from_str_radix(top.get(k..k + 2).unwrap_or("FF"), 16).unwrap_or(255) + u32::from_str_radix(low.get(k..k + 2).unwrap_or("FF"), 16).unwrap_or(255)) / 2;
+                    fill = if top.len() == 9 { format!("{}{:02X}", &top[..7], mid(7)) } else { top.clone() };
+                    if i.line.is_empty() { edge = own }
+                }
             }
             Kind::Box | Kind::Note => {
                 let b = self.paint.body(i);
                 (text, second) = (b.text, b.second);
+                if i.snug && i.kind == Kind::Note && i.color == "ink" && i.meaning.is_none() {
+                    text = second.clone();
+                }
                 if i.style != Style::Bare {
                     (fill, edge, width, dash) = (b.top, b.edge, b.width, b.dash);
                 }
             }
             _ => {
-                if i.color != "ink" {
+                if i.is_literal() {
+                    text = self.paint.own(&i.color, true);
+                } else if i.color != "ink" {
                     text = self.paint.words(&i.color);
                 }
             }
@@ -459,19 +523,19 @@ impl<'a> Drawing<'a> {
             (_, Shape::Ellipse) => "<a:prstGeom prst=\"ellipse\"><a:avLst/></a:prstGeom>".into(),
             (_, Shape::Diamond) => "<a:prstGeom prst=\"diamond\"><a:avLst/></a:prstGeom>".into(),
             (_, Shape::Cylinder) => format!("<a:prstGeom prst=\"can\"><a:avLst><a:gd name=\"adj\" fmla=\"val {}\"/></a:avLst></a:prstGeom>", (crate::look::lid(&r) * 2.0 / short * 100_000.0).min(50_000.0) as i64),
-            _ => round(12.0 / short),
+            _ => round(i.round.unwrap_or(12.0).min(short / 2.0) / short),
         };
         // Only a shape of our own can have places of its own for arrows. A note is one anyway, for its corner.
         let shape = match self.sites.get(&i.id) {
             Some(more) => own(i, &r, self.size(&r), more, self.paint),
-            None if i.kind == Kind::Note => own(i, &r, self.size(&r), &[], self.paint),
+            None if i.kind == Kind::Note && !i.snug => own(i, &r, self.size(&r), &[], self.paint),
             None => shape,
         };
         let click = self.goes.get(self.slide.board.shares.get(&i.id).map_or(&i.id, |w| &w.0)).map(|n| format!("<a:hlinkClick r:id=\"{}\" action=\"ppaction://hlinksldjump\"/>", self.links.to("slide", &format!("slide{n}.xml"), false))).unwrap_or_default();
         let paint = if fill.is_empty() { "<a:noFill/>".to_string() } else { format!("<a:solidFill>{}</a:solidFill>", color_of(&fill)) };
         let body = if i.kind == Kind::Section { String::new() } else { self.words(i, &text, &second) };
         let _ = write!(self.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{name}\">{click}</p:cNvPr><p:cNvSpPr{}/><p:nvPr/></p:nvSpPr><p:spPr>{}{shape}{paint}{}</p:spPr>{body}</p:sp>", if i.kind == Kind::Text { " txBox=\"1\"" } else { "" }, self.at(&r, ""), self.line(&edge, width, dash, ""));
-        if i.kind == Kind::Section && !i.text.trim().is_empty() {
+        if i.kind == Kind::Section && !i.snug && !i.text.trim().is_empty() {
             // Its name stands above it, as on the board.
             self.next += 1;
             let color = if i.color == "ink" { self.paint.text.clone() } else { self.paint.words(&i.color) };
@@ -503,12 +567,23 @@ impl<'a> Drawing<'a> {
             }
         }
         let inset = |v: f64| (v.max(0.0) * self.k) as i64;
-        let anchor = if matches!(i.kind, Kind::Text) { "t" } else { "ctr" };
-        let mut out = format!("<p:txBody><a:bodyPr wrap=\"square\" lIns=\"{0}\" rIns=\"{0}\" tIns=\"{1}\" bIns=\"{2}\" anchor=\"{anchor}\"><a:normAutofit/></a:bodyPr><a:lstStyle/>", inset(side), inset(above), inset(below));
-        let first = crate::look::font_size(i.kind, i.size);
-        let under = crate::look::look().under[i.size.word()];
-        let bold = i.kind == Kind::Box || i.kind == Kind::Text && matches!(i.size, Size::L | Size::Xl);
-        let all = outline::lines(i);
+        let (mut right, mut centre) = (side, centre);
+        if crate::snug::is_row(i) {
+            let (l, r, a, b) = crate::look::sides(i);
+            // Two points for letters that are wider than ours.
+            (side, right, above, below, centre) = (l, r - 2.0, a - 3.0, b - 3.0, i.align == Some(Align::Center));
+        }
+        let anchor = if matches!(i.kind, Kind::Text) || crate::snug::card_line(i).is_some() { "t" } else { "ctr" };
+        let mut out = format!("<p:txBody><a:bodyPr wrap=\"square\" lIns=\"{}\" rIns=\"{}\" tIns=\"{}\" bIns=\"{}\" anchor=\"{anchor}\"><a:normAutofit/></a:bodyPr><a:lstStyle/>", inset(side), inset(right), inset(above), inset(below));
+        let own = crate::free::letters(i);
+        let usual = crate::look::font_size(i.kind, i.size);
+        let first = own.map_or(usual, |l| l.0);
+        let under = crate::look::look().under[i.size.word()] * first / usual;
+        let bold = own.map_or(i.kind == Kind::Box || i.kind == Kind::Text && matches!(i.size, Size::L | Size::Xl), |l| l.1 > 600);
+        if i.is_literal() {
+            out = out.replacen("wrap=\"square\"", "wrap=\"none\"", 1).replacen("<a:normAutofit/>", "", 1);
+        }
+        let all = outline::lines(&Item { text: crate::facts::shown(i).into_owned(), ..i.clone() });
         let named = i.kind == Kind::Box && all.first().is_some_and(|l| l.lead.is_none());
         for (n, l) in all.iter().enumerate() {
             let (size, color, b) = if named && n > 0 { (under, second, false) } else { (first, text, bold && (n == 0 || i.kind == Kind::Text)) };
@@ -629,6 +704,7 @@ impl<'a> Drawing<'a> {
                     let d: String = m.at.chunks(2).enumerate().map(|(k, p)| format!("{}{} {}", if k == 0 { "M" } else { "L" }, i.x + p[0], i.y + p[1])).collect();
                     (r, format!("{}<a:noFill/>{}", drawn(&[(d, false)], &r, self.size(&r), &[]), self.line(&ink, 2.6, false, "<a:round/>")))
                 }
+                "bar" if i.style == Style::Compare => (Rect::new(i.x + m.at[0], i.y + m.at[1], m.at[2], m.at[3]), format!("{}<a:solidFill>{}</a:solidFill>{}", round(0.5), color_of(&ink), self.line("", 0.0, false, ""))),
                 _ => continue,
             };
             self.next += 1;
@@ -704,6 +780,9 @@ impl<'a> Drawing<'a> {
             }
         };
         self.out.push_str(&made);
+        if a.snug && !a.text.trim().is_empty() {
+            return;
+        }
         if let Some(l) = crate::look::label(a) {
             self.next += 1;
             let words: String = l.lines.iter().map(|t| format!("<a:p><a:pPr algn=\"ctr\"/><a:r><a:rPr lang=\"en\" sz=\"{}\"><a:solidFill>{}</a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p>", self.letters(l.size), color_of(&self.paint.label), esc(t))).collect();
@@ -719,18 +798,21 @@ impl<'a> Drawing<'a> {
         // The inside of another box is on the slide of that one.
         let (Some(n), Some(goes)) = (self.slide.board.inner.get(&i.id).map(|c| c.0), self.goes.get(with.map_or(&i.id, |w| &w.0)).copied()) else { return };
         let r = i.rect();
-        let (says, w) = crate::draw::door_says(&r, n, with, self.slide.board.sums.get(&i.id), &self.paint);
+        let (says, at) = crate::draw::door_at(i, &r, n, with, self.slide.board.sums.get(&i.id), &self.paint);
         let says = esc(&says);
-        let x = if matches!(i.shape, Shape::Ellipse | Shape::Diamond) || r.w < w + 40.0 { r.x + (r.w - w) / 2.0 } else { r.right() - w - 14.0 };
         let link = self.links.to("slide", &format!("slide{goes}.xml"), false);
         self.next += 1;
         let _ = write!(self.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{}\" name=\"{n} parts inside\"><a:hlinkClick r:id=\"{link}\" action=\"ppaction://hlinksldjump\"/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}{}<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>{}</p:spPr><p:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"ctr\"/><a:lstStyle/><a:p><a:pPr algn=\"ctr\"/><a:r><a:rPr lang=\"en\" sz=\"{}\"><a:solidFill>{}</a:solidFill><a:latin typeface=\"+mn-lt\"/></a:rPr><a:t>{says} \u{203A}</a:t></a:r></a:p></p:txBody></p:sp>",
-            self.next, self.at(&Rect::new(x, r.bottom() - 8.0, w, 22.0), ""), round(0.5), self.line(&self.paint.line, 1.1, false, ""), self.letters(12.5), color_of(&self.paint.text));
+            self.next, self.at(&at, ""), round(0.5), self.line(&self.paint.line, 1.1, false, ""), self.letters(12.5), color_of(&self.paint.text));
     }
     /// What the numbers in a section come to.
     fn total(&mut self, i: &Item) {
         let Some(s) = self.slide.board.sums.get(&i.id).filter(|_| i.kind == Kind::Section) else { return };
         let (r, words) = crate::draw::total_at(i, self.slide.board.walls.contains(&i.id), s, &self.paint);
+        if i.snug && !self.slide.board.walls.contains(&i.id) {
+            let color = if i.color == "ink" { self.paint.text.clone() } else { self.paint.words(&i.color) };
+            return self.say(&r, "Sum", "r", &[(&words, crate::snug::heading_size(i), &color, true)]);
+        }
         self.next += 1;
         let _ = write!(self.out, "<p:sp><p:nvSpPr><p:cNvPr id=\"{}\" name=\"Sum\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}{}<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>{}</p:spPr><p:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"ctr\"/><a:lstStyle/><a:p><a:pPr algn=\"ctr\"/><a:r><a:rPr lang=\"en\" sz=\"{}\"><a:solidFill>{}</a:solidFill><a:latin typeface=\"+mn-lt\"/></a:rPr><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>",
             self.next, self.at(&r, ""), round(0.5), self.line(&self.paint.line, 1.1, false, ""), self.letters(12.5), color_of(&self.paint.text), esc(&words));
@@ -762,12 +844,12 @@ impl<'a> Drawing<'a> {
 
 /// `#RRGGBB`, with two more digits for how much one sees of it. Mixed with the white of the slide here, because not every
 /// program that shows slides knows colours one sees through.
-fn color_of(c: &str) -> String {
+pub fn color_of(c: &str) -> String {
     let much = c.get(7..9).and_then(|a| u32::from_str_radix(a, 16).ok()).unwrap_or(255);
     let part = |k: usize| u32::from_str_radix(&hex(c)[k..k + 2], 16).unwrap_or(0) * much / 255 + 255 - much;
     format!("<a:srgbClr val=\"{:02X}{:02X}{:02X}\"/>", part(0), part(2), part(4))
 }
-fn round(share: f64) -> String {
+pub fn round(share: f64) -> String {
     format!("<a:prstGeom prst=\"roundRect\"><a:avLst><a:gd name=\"adj\" fmla=\"val {}\"/></a:avLst></a:prstGeom>", (share * 100_000.0).clamp(0.0, 50_000.0) as i64)
 }
 
@@ -826,7 +908,7 @@ fn own(i: &Item, r: &Rect, size: (i64, i64), more: &[(f64, f64)], paint: &Paint)
 
 /// Paths of ours as a shape, each filled or only a line. `room` is the area their numbers are in, `sites` are the places for
 /// arrows. `size` is how large it gets on the slide: written in its units there is nothing to scale, which some programs forget.
-fn drawn(paths: &[(String, bool)], room: &Rect, size: (i64, i64), sites: &[(f64, f64)]) -> String {
+pub fn drawn(paths: &[(String, bool)], room: &Rect, size: (i64, i64), sites: &[(f64, f64)]) -> String {
     let all: String = paths.iter().map(|(d, full)| format!("<a:path w=\"{}\" h=\"{}\"{}>{}</a:path>", size.0, size.1, if *full { "" } else { " fill=\"none\"" }, steps(d, room, size))).collect();
     let guides: String = sites.iter().enumerate().map(|(k, s)| format!("<a:gd name=\"x{k}\" fmla=\"*/ w {} 100000\"/><a:gd name=\"y{k}\" fmla=\"*/ h {} 100000\"/>", (s.0 * 100_000.0).round() as i64, (s.1 * 100_000.0).round() as i64)).collect();
     // The way an arrow comes in at each place.

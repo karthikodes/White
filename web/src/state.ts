@@ -1,7 +1,7 @@
 // What the page knows, and its live connection. A person's changes show at once and are sent;
 // for a field with an unanswered change of ours, news from others about that field is ignored.
 import { sums, type Sum } from "./facts.ts";
-import { blank, isOpen, outer, type Fields, type Item, type Point, type Rect } from "./look.ts";
+import { blank, born, isOpen, outer, type Fields, type Item, type Point, type Rect } from "./look.ts";
 import { live, onNewKey, pageId, whyNot } from "./key.ts";
 import { BAND, SIDE, unfold, type Shape } from "./unfold.ts";
 import { routes, type Memory, type Route } from "./route.ts";
@@ -81,6 +81,10 @@ export const app = {
   /** Why it is not linked: the program is not there, has a new key, or this page is gone. */
   why: "away" as "away" | "locked" | "gone",
   ready: false,
+  /** New things are laid out the compact way, and what the whole board is painted with: a palette, or nothing for the look of whoever sees it. */
+  snug: false,
+  palette: "",
+  looks: {} as Record<string, object>,
   /** Item whose words are being edited, so the canvas leaves them out. */
   editing: null as string | null,
   /** Show only what is still open at full strength. */
@@ -105,6 +109,8 @@ export const hooks = {
   ask: (_m: any): void => {},
   /** How it should look, as the program keeps it. Nothing as long as nobody chose. */
   look: (_look: string | null | undefined) => {},
+  /** The board has another palette now. */
+  palette: () => {},
   /** The three questions, asked for from the menu. */
   setUp: () => {},
   /** This person changed something. */
@@ -148,10 +154,10 @@ export const hooks = {
 
 // Items
 
-const list = (f: Fields): Item => assign(blank(f.id!, f.kind!), f);
+const list = (f: Fields): Item => assign({ ...blank(f.id!, f.kind!), snug: false }, f);
 function assign(item: Item, f: Fields): Item {
   for (const [k, v] of Object.entries(f)) {
-    (item as unknown as Record<string, unknown>)[k] = v === null && ["text", "by", "edited_by", "src", "from_row", "to_row", "goal", "with", "icon"].includes(k) ? "" : v ?? (k === "times" ? 0 : null);
+    (item as unknown as Record<string, unknown>)[k] = v === null && ["text", "by", "edited_by", "src", "from_row", "to_row", "goal", "with", "icon", "fill", "line", "letters", "path", "sent", "no", "hue", "tag", "lay"].includes(k) ? "" : v ?? (k === "times" ? 0 : k === "opacity" ? 1 : k === "exact" || k === "snug" || k === "by_hand" ? false : null);
   }
   return item;
 }
@@ -164,10 +170,15 @@ export const inOrder = (): Item[] => (sorted ??= ordered(items.values()));
 export function ordered(list: Iterable<Item>): Item[] {
   // What others lie on comes first: sections, and boxes one looks into.
   const ground = (i: Item) => i.kind === "section" || opened.has(i.id);
+  // The pieces of a drawing lie on each other in their order, and all of them where the drawing lies among the other things.
+  const layer = (i: Item): Item => { const d = i.inside && i.kind !== "arrow" ? all.get(i.inside) : undefined; return d?.kind === "drawing" ? d : i; };
   return [...list].filter((i) => i.kind !== "legend").sort((a, b) => {
     const [s, t] = [ground(a), ground(b)];
     if (s !== t) return s ? -1 : 1;
     if (s && a.w * a.h !== b.w * b.h) return b.w * b.h - a.w * a.h;
+    const [p, q] = [layer(a), layer(b)];
+    if (p !== q) return p.z - q.z || (p.id < q.id ? -1 : 1);
+    if (p === a || q === b) return p === a && q === b ? 0 : p === a ? -1 : 1;
     return a.z - b.z || (a.id < b.id ? -1 : 1);
   });
 }
@@ -232,10 +243,11 @@ export function refold(): void {
   for (const [to, now] of [[opened, f.open], [stands, f.stands]] as const) to.clear(), now.forEach((id) => to.add(id));
   inner.clear();
   for (const i of all.values()) {
-    if (!i.inside || i.kind === "section" || i.kind === "pen" || i.kind === "arrow") continue;
+    if (!i.inside || (i.snug && i.kind === "text" && i.size === "xl") || i.kind === "section" || i.kind === "pen" || i.kind === "arrow" || pieceOf(i.id)) continue;
     const seen = new Set<string>();
     for (let b: string | null = i.inside; b && !seen.has(b); b = all.get(b)?.inside ?? null) {
       seen.add(b);
+      if (all.get(b)?.kind === "drawing") continue;
       const n = inner.get(b) ?? { all: 0, open: 0 };
       inner.set(b, { all: n.all + 1, open: n.open + Number(isOpen(i)) });
     }
@@ -246,6 +258,16 @@ export function refold(): void {
   touched();
 }
 export const isDeep = () => deep;
+/** The drawing something is a piece of. */
+export const pieceOf = (id: string): string | null => { const d = all.get(all.get(id)?.inside ?? ""); return d?.kind === "drawing" ? d.id : null; };
+/** The drawing one works in: that of the pieces one has chosen. */
+export const drawingNow = (): string | null => { for (const id of selection) return pieceOf(id); return null; };
+/** The level something lies on. A drawing is none: its pieces are where it is. */
+export function levelOf(i: Item): string | null {
+  let b = i.inside;
+  for (let k = 0; b && all.get(b)?.kind === "drawing" && k < 100; k++) b = all.get(b)!.inside;
+  return b;
+}
 
 // One inside for several boxes, as in src/inside.rs
 
@@ -314,7 +336,7 @@ export function shiftAt(box: string | null, x: number, y: number, but: ReadonlyS
 let grip = { gesture: "", at: new Map<string, { seen: Item; real: Item }>() };
 /** What somebody did to what they see, as changes to what is stored. */
 function real(ops: Op[], gesture = ""): Op[] {
-  if (!opened.size && !here.inside) return ops;
+  if (!opened.size && !here.inside && !ops.some((op) => "set" in op && pieceOf(op.set))) return ops;
   if (!gesture || gesture !== grip.gesture) grip = { gesture, at: new Map() };
   const less = (p: Point | null | undefined, by: Point): Point | null | undefined => p && [p[0] - by[0], p[1] - by[1]];
   return ops.map((op) => {
@@ -334,7 +356,8 @@ function real(ops: Op[], gesture = ""): Op[] {
     let g = grip.at.get(op.set);
     if (!g) grip.at.set(op.set, (g = { seen: { ...now }, real: { ...old } }));
     const to = { ...op.to };
-    for (const k of ["x", "y", "w", "h"] as const) if (to[k] !== undefined) to[k] = Math.round(g.real[k] + to[k]! - g.seen[k]);
+    const fine = old.exact ? 10 : 1;
+    for (const k of ["x", "y", "w", "h"] as const) if (to[k] !== undefined) to[k] = Math.round((g.real[k] + to[k]! - g.seen[k]) * fine) / fine;
     for (const k of ["start", "end"] as const) {
       const p = to[k];
       if (p) to[k] = less(p, g.seen[k] && g.real[k] ? [g.seen[k]![0] - g.real[k]![0], g.seen[k]![1] - g.real[k]![1]] : shiftAt(boxAt(...p), ...p))!;
@@ -453,6 +476,13 @@ export function hold(ids: string[]): void {
   send({ t: "hold", ids });
 }
 
+/** What the board itself says: how things are laid out on it, and its palette. */
+function about(m: Record<string, any>): void {
+  const was = JSON.stringify([app.palette, app.snug]);
+  [app.snug, app.palette, app.looks] = [m.snug, m.palette, m.looks];
+  born.snug = !!m.snug;
+  if (JSON.stringify([app.palette, app.snug]) !== was) hooks.palette();
+}
 function hear(m: Record<string, any>): void {
   switch (m.t) {
     case "hello": {
@@ -462,6 +492,7 @@ function hear(m: Record<string, any>): void {
       run = m.run;
       me.conn = m.conn;
       app.title = m.title;
+      about(m.about);
       app.file = m.file;
       app.program = m.program;
       app.elsewhere = m.elsewhere;
@@ -576,6 +607,7 @@ function hear(m: Record<string, any>): void {
       break;
     case "title":
       app.title = m.title;
+      about(m);
       tell("title");
       break;
     case "answer":
@@ -674,6 +706,18 @@ function homeOf(i: Item, sections: Item[]): string | null {
     if (holds && (!best || s.w * s.h < best.w * best.h || s.w * s.h === best.w * best.h && s.id < best.id)) best = s;
   }
   return best?.id ?? i.inside;
+}
+let cards: { of: number; is: Map<string, boolean>; frames: Item[] } | null = null;
+/** A table of the compact way that stands in no section has a pane of its own. */
+export function isCard(i: Item): boolean {
+  if (!i.snug || i.kind !== "table") return false;
+  if (cards?.of !== version) cards = { of: version, is: new Map(), frames: [...all.values()].filter((s) => s.kind === "section") };
+  let is = cards.is.get(i.id);
+  if (is === undefined) {
+    const me = all.get(i.id) ?? i, [x, y] = [me.x + me.w / 2, me.y + me.h / 2];
+    cards.is.set(i.id, (is = !cards.frames.some((s) => s.inside === me.inside && has(s, x, y))));
+  }
+  return is;
 }
 let summed: { of: number; is: Map<string, Sum[]> } | null = null;
 /** What the numbers in boxes and sections come to. Worked out once for each state of the board, also while something is being moved. */

@@ -1,6 +1,6 @@
 [package]
 name = "white"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.92"
 description = "A whiteboard a person and an AI agent use at the same time"
@@ -16,10 +16,12 @@ hayro = "0.10"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 ignore = "0.4"
-# These two are in the program anyway, for resvg.
+# These are in the program anyway, with resvg. The last two read what an agent draws.
 miniz_oxide = "0.9"
 png = "0.18"
 resvg = "0.51"
+roxmltree = "0.21"
+svgtypes = "0.16"
 # A small JavaScript engine for the charts that Apache ECharts draws. Nothing else runs in it.
 rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }

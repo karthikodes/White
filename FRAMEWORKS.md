@@ -48,7 +48,7 @@ Risks (optional):
 - `white frameworks --check <file>` says with line numbers what is wrong.
 
 **What works on a board** (learned from pictures of real ones): put the decision or advice first. Keep a risk and what is done about it on one line,
-`! <risk> -> <measure>`: arrows between two sections full of notes become a knot. The same words in two parts are one item, so ask for lines that differ,
+`! <risk> -> <measure>`: arrows between two sections full of notes become a knot. On boards from before the compact way the same words in two parts are one item, so ask for lines that differ,
 such as "Prices: Rosa decides" and "Prices: Ana types them in". No colon in a name that has an arrow, because the colon starts the label.
 
 ## Where they live

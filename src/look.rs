@@ -136,15 +136,30 @@ pub fn font_size(kind: Kind, size: Size) -> f64 {
 }
 /// The names of sections, of tables and of boxes that stand open have one size, so that they are on one line beside each other.
 pub fn size_as(item: &Item, first: Role) -> f64 {
+    if let Some((size, _)) = crate::free::letters(item) {
+        return size;
+    }
+    if item.snug {
+        match (item.kind, item.size) {
+            _ if item.id == crate::table::CELL => return look().sizes["title"][item.size.word()] * 0.8,
+            (Kind::Section, _) => return crate::snug::heading_size(item),
+            (Kind::Text, Size::Xl) => return 36.0,
+            (Kind::Text, Size::L) => return 21.0,
+            _ => {}
+        }
+    }
     font_size(if first == Role::Heading && item.id == crate::table::CELL { Kind::Section } else { item.kind }, item.size)
 }
 /// What the first words of an item are.
 pub fn role(item: &Item) -> Role {
+    if let Some((_, weight)) = crate::free::letters(item) {
+        return crate::free::role(weight);
+    }
     match item.kind {
         Kind::Box => Role::Name,
         Kind::Section => Role::Heading,
         Kind::Arrow => Role::Label,
-        Kind::Text if matches!(item.size, Size::L | Size::Xl) => Role::Heading,
+        Kind::Text if matches!(item.size, Size::L | Size::Xl) => if item.snug { Role::Name } else { Role::Heading },
         _ => Role::Words,
     }
 }
@@ -193,6 +208,10 @@ pub fn label(arrow: &Item) -> Option<Label> {
     if arrow.text.trim().is_empty() {
         return None;
     }
+    if arrow.snug {
+        let (w, h) = crate::snug::pill(&arrow.text);
+        return Some(Label { lines: vec![arrow.text.clone()], size: crate::snug::SMALL, w, h });
+    }
     let size = font_size(Kind::Arrow, arrow.size);
     let lines = wrap(&arrow.text, 190.0, size, Role::Label);
     let w = lines.iter().map(|s| text_width(s, size, Role::Label)).fold(0.0, f64::max) + 14.0;
@@ -206,7 +225,7 @@ pub fn up(v: f64, step: f64) -> f64 {
 }
 /// Room over a section for its name, which stands outside, above the line.
 pub fn over(item: &Item) -> f64 {
-    if item.kind != Kind::Section || item.text.trim().is_empty() {
+    if item.kind != Kind::Section || item.snug || item.text.trim().is_empty() {
         return 0.0;
     }
     let size = font_size(item.kind, item.size);
@@ -214,6 +233,10 @@ pub fn over(item: &Item) -> f64 {
 }
 /// The middle of the last line of the name of a section, and how far that line reaches from the left end of the frame. 0 without a name.
 pub fn last_line(item: &Item) -> (f64, f64) {
+    if item.snug {
+        let t = crate::snug::title(item);
+        return (t.cy(), t.right() - item.x);
+    }
     let size = font_size(item.kind, item.size);
     let lines = if item.text.trim().is_empty() { vec![] } else { wrap(&item.text, (item.w - 8.0).max(60.0), size, Role::Heading) };
     let high = size * look().line_height;
@@ -228,7 +251,11 @@ pub fn named(item: &Item) -> f64 {
 }
 /// Room a section keeps clear around what is in it. One without a line needs little.
 pub fn pad(section: &Item) -> f64 {
-    if section.style == Style::Bare { 12.0 } else { crate::desk::PAD }
+    if section.snug { crate::snug::PAD } else if section.style == Style::Bare { 12.0 } else { crate::desk::PAD }
+}
+/// From its upper edge to what is in it: a name that stands in the frame needs room there.
+pub fn pad_above(section: &Item) -> f64 {
+    if section.snug { crate::snug::band(section) } else { pad(section) }
 }
 /// All the room an item takes, a section with its name.
 pub fn outer(item: &Item) -> Rect {
@@ -237,6 +264,9 @@ pub fn outer(item: &Item) -> Rect {
 }
 /// The words over a section.
 pub fn title(item: &Item) -> Rect {
+    if item.snug {
+        return crate::snug::title(item);
+    }
     let size = font_size(item.kind, item.size);
     let wide = wrap(&item.text, (item.w - 8.0).max(60.0), size, Role::Heading).iter().map(|l| text_width(l, size, Role::Heading)).fold(0.0, f64::max);
     Rect::new(item.x + 4.0, item.y - over(item), wide, (over(item) - 6.0).max(0.0))
@@ -261,11 +291,17 @@ pub fn insets(item: &Item) -> (f64, f64, f64) {
             Shape::Pill => ((r.h / 2.0).min(26.0), 12.0, 12.0),
             Shape::Ellipse => (r.w * 0.147 + 4.0, r.h * 0.147 + 2.0, r.h * 0.147 + 2.0),
             Shape::Diamond => (r.w * 0.25, r.h * 0.25, r.h * 0.25),
+            Shape::Frame => (14.0, 13.75, 13.75),
             Shape::Cylinder => (14.0, lid(&r) * 2.0 + 9.0, lid(&r) + 8.0),
         },
         Kind::Note => (16.0, 14.0, 14.0),
         _ => (0.0, 0.0, 0.0),
     }
+}
+
+/// The same with a left and a right that may differ: left, right, top, bottom.
+pub fn sides(item: &Item) -> (f64, f64, f64, f64) {
+    crate::snug::sides(item).unwrap_or_else(|| { let (side, top, bottom) = insets(item); (side, side, top, bottom) })
 }
 
 /// Height an item needs for its words at its present width.
@@ -278,8 +314,9 @@ pub fn height_for(item: &Item) -> f64 {
         return table::grid(item).ys.last().copied().unwrap_or(0.0).ceil();
     }
     // Some shapes have more room at the edges the taller they are, so ask as if it were tall.
-    let (side, top, bottom) = insets(&Item { h: 1000.0, text: String::new(), points: vec![], ..item.clone() });
-    let words = rich::height(&rich::rows(item, item.w - 2.0 * side));
+    let (left, right, top, bottom) = sides(&Item { h: 1000.0, text: String::new(), points: vec![], ..item.clone() });
+    let words = rich::height(&rich::rows(item, item.w - left - right - if item.snug { crate::snug::figures_wide(item) * f64::from(u8::from(crate::snug::is_title(item))) } else { 0.0 }));
+    let words = if crate::snug::is_title(item) && !item.facts.is_empty() { words.max(48.0) } else { words };
     match (item.kind, item.shape) {
         (Kind::Box, Shape::Ellipse) => (words + 4.0) / 0.706,
         (Kind::Box, Shape::Diamond) => words * 2.0,

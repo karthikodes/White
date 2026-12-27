@@ -95,6 +95,10 @@ export function surroundings(programs: Record<string, string>, real: string[] = 
   return { env, log: () => existsSync(join(bin, "claude.log")) ? readFileSync(join(bin, "claude.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [] };
 }
 export const newFile = (name = "web-shop.json") => join(realpathSync(mkdtempSync(join(tmpdir(), "whiteboard-"))), name);
+/** Boards that begin now are laid out the compact way. Most tests are about things that are the same in both, and were written with the
+ * older one, so the boards they begin with are of that kind. This is one of the new kind. */
+const compact = new Set<string>();
+export const compactFile = (name = "plan.board.json") => { const f = newFile(name); compact.add(f); return f; };
 export const note = (env: NodeJS.ProcessEnv) => JSON.parse(readFileSync(join(env.WHITE_DATA!, "running.json"), "utf8")) as { port: number; key: string; pid: number };
 
 /** Far away from each other, because tests run side by side and some start again at the same port. */
@@ -109,8 +113,9 @@ async function freePort(): Promise<number> {
     if (free) return port;
   }
 }
-export async function start(file = newFile(), port?: number, more: string[] = [], env = ownFolders()): Promise<Running> {
+export async function start(file = newFile(), port?: number, more: string[] = [], env = ownFolders(), fresh = false): Promise<Running> {
   // Tests run side by side, so somebody may take a port between looking for a free one and using it. Then another one will do.
+  if (!fresh && !existsSync(file) && !compact.has(file)) writeFileSync(file, `{\n  "format": "board 1",\n  "title": "",\n  "items": [],\n  "chat": []\n}\n`);
   const begin = async (port: number): Promise<{ child: ChildProcess; base: string }> => {
     const child = spawn(program, ["serve", "--port", String(port), ...more], { stdio: ["ignore", "pipe", "pipe"], env });
     whites.push(child.pid!);

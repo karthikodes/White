@@ -77,6 +77,7 @@ Still open:
    | `waterfall` | steps up and down. `= Profit`, `Total` or a last row that is the sum stands on the ground, and an empty one is worked out | bridge |
    | `dots` | the first number to the right, the second up | scatter |
    | `number` | the last number, large, and how it changed | kpi, metric |
+   | `compare` | two numbers for each name, and a small bar for how much the first is ahead | versus, before after |
 
    A short one fits in a line: `Steps [funnel]: Visits 4,200, Baskets 1,900, Orders 1,100`.
 
@@ -122,10 +123,13 @@ Still open:
    both, and the answer says so. If Step is removed, its inside stays in Step two. `Step two [own inside]` ends it, and Step two is empty then. A box cannot have the
    inside of a box it is in, and one with things of its own inside keeps those. `look` says `Step two [same as Step, 4 inside]` and writes the inside once.
    In one text it may stand before Step does, and `Step:` with lines below it is then a box as well, and no section.
+   **What a table says by itself** on a compact board (COMPACT.md): numbers stand at the right, `none` and `not told` are quiet. `Scores, higher is better`
+   (or `lower`) lifts the best of those that belong together. A column of differences, `+0.65` and `-0.03`, gets small bars. A row or a column that says
+   `(ours)` is marked. Short words with a job for each column become cells in a hue of their own.
 5. **Meanings** are the first sign on the line: `!` pain, `?` question, `=` decision, `*` idea, `[ ]` task, `[x]` task that is done.
-   These become notes. `- text` is a plain note. A sign is followed by a space, so `Paid?` is just a name.
+   These become notes. `- text` is a plain note, and `+ text` one that speaks for something, with a tick. Several after each other are one card. A sign is followed by a space, so `Paid?` is just a name.
 6. **Details go in brackets at the end,** in any order: `Orders [db]`, `Paid? [diamond, green]`, `Card provider [red, fill]`.
-   - shape: `box` `rectangle` `ellipse` `diamond` `pill` `db`
+   - shape: `box` `rectangle` `ellipse` `diamond` `pill` `db`, and `frame`, a small picture of what goes in or comes out, with its name below
    - kind: `note` `text`
    - meaning: `step` `system` `pain` `question` `decision` `idea` `task`
    - state: `done` `open`, and how far a thing is: `works` (there today), `partly`, `later` (not yet), `pick` (the one you suggest, also `suggested`). `hurts`
@@ -135,6 +139,10 @@ Still open:
      White adds up what is in a section or a box, with `x6`, and shows it next to the name: never write sums yourself. `Backend [size 12 GB]` with 12.4 GB in it says
      `size 12.4 of 12 GB, 0.4 over`. ms and s, or MB and GB, are turned into each other. Other units cannot be added, and White says so. What makes no sum, such as a version, a
      speed or %, gets none. `look` says `size 12.4 GB inside`, which changes nothing when it comes back. `[size none]` takes one away
+   - on a compact board short words that mean nothing else are shown as they are: `Depot [14 km]`, `Van [new, only on Sundays, since 2022]`. The first stands large at the
+     right, the others small below the name or beside it. Six at most, each a number with a few words or up to four words. Said again with another number it is changed,
+     `[no tag]` takes all of them away. Only a word that looks like one of these here with a wrong letter is asked about (`ornage`)
+   - for a section, how it lays out what is in it: `list` (numbered, with a line from one to the next), `in a row`, `in a column`, `grid`
    - an icon before the name: `[icon cart]`. There are:
      `alert` `archive` `award` `bell` `bike` `book` `bot` `brain` `branch` `briefcase` `bug` `building` `bulb` `calendar` `camera` `card`
      `cart` `chart` `chat` `check` `clock` `cloud` `code` `coffee` `cpu` `database` `download` `eye` `file` `flag` `flame` `flow` `folder`
@@ -154,6 +162,10 @@ Still open:
      A name with a comma stands in quotes: `below "Alpha, first"`
    - exact place and size, which `look` gives when asked: `at 120,80`, `160x70`
    - `id=o2`, only when two items have the same words. Then `o2` is its name.
+     On a compact board a name counts inside its section first: `Price:` below Offer A and `Price:` below Offer B are two things. An arrow, a change or a
+     `remove` in a section means the one in there, then the one in a section around it, then one that is in no section. From elsewhere it is `Offer A / Price`, and
+     `look` writes it like this where it is needed. An arrow may name a thing before its own line comes: the section with that line is its home.
+     "Harbour" is "The Harbour" as long as only one of them is there
    - the name of a style that somebody saved: `Mill Lane [VIP]`. `look` says which there are. Other words beside it win over it.
 
    Brackets that hold no detail at all belong to the words: `Array [int]`. Forgotten brackets are forgiven where nothing else can be
@@ -162,11 +174,31 @@ Still open:
    arrows and what is inside it. `remove A -> B` removes one arrow. `One database or two? [done]` settles it.
 8. `[green] means paid` says what a colour means on this board. `[later] means next year` gives a state other words. The board then explains it by itself, in one
    line at the top or beside each heading, and only what is used there. So nobody draws a legend by hand. `[green] means` alone takes it away.
-9. `---` alone on a line draws a line across the board, between what stands before and after it.
-10. `# text` is the title of the board. On a page of a project it is also its name. `// text` is what the agent is doing right now, shown to the person.
+9. `---` alone on a line draws a line across the board, between what stands before and after it. On a compact board parts stand apart by themselves, and it does nothing.
+10. `# text` is the title of the board. On a compact board it stands on it, large: `# How a parcel travels: a line below it [cost $4, time 2 h, palette sunset]`, with its
+    numbers at the right. `[palette sunset]` may also be a line of its own: `night` `day` `sunset` `forest` `ocean` `sand`, any colour such as `#5B9DFF`, or `none`. On a page of a project it is also its name. `// text` is what the agent is doing right now, shown to the person.
 11. Words that look like Chalk go in quotes: `"Ratio 3 -> 4"`. Inside quotes, `\"` is a quote and `\n` a new line.
 12. A line that starts with `--- ` ends the drawing. `look` writes one before what Chalk has no words for, such as what the person has
     selected, so its whole answer can be sent back and changes nothing.
+
+**What a compact board also understands**, because people and models write it anyway:
+
+- A first line such as `Mill [40 people, since 1920]`, with other things after it and no arrow to it, is the title.
+- Indented lines make a part of any name above them, whatever stands in its brackets: `Night [list]`, `Oven [2 days]`, `! Trouble: sold out`. `inside Night:` is the same for a part.
+- Lines that each begin with a time are one list.
+- `Night -> Trouble` and `! Trouble: sold out by ten` are one thing: the words before the colon are its name.
+- An arrow to a heading that is new makes a part of all that stands below it. One to a heading that is there already does not work, and the answer says how to write the part.
+- `# Mill Lane: three ovens [bread 900 a day]`, indented below `inside Mill Lane:`, is the headline of that inside. The board keeps its own title. A picture of an inside without
+  one begins with the name of its box.
+- `A -> B: letters` and `A -> B: parcels` in one drawing are one arrow with both words. Later such a line changes the words, as ever.
+- Arrows from one thing to each of three or more in a part, or to all parts in it, are one arrow to the part. The answer says so.
+- `Chair: Ada -> Treasurer: Ben` are two names with a line each, and then so is `Chair -> Secretary: Cleo`. Otherwise the words after the colon stand beside the arrow.
+- A table or part with the name of a heading goes below that heading. A heading with nothing below it is not shown.
+- `2048 x 1024` in brackets says something about the thing. It is no size to draw it in.
+- Where several things have one name, an arrow means the one that other arrows lead to.
+- `[chart]` for rows with a column of words, or with more than six columns of numbers, stays a table.
+
+What is left out is said in the answer, always.
 
 Leave places, colours and ids out unless they mean something. The board lays new items out along their arrows and never moves what
 the person arranged.

@@ -45,6 +45,27 @@ and all results are in [bench](bench).
 
 What every agent has to read about all the tools before it starts is about 3,700 characters. In the first version it was 8,875.
 
+## How a board comes out
+
+What you or an AI write in lines is laid out by White: things stand close together, in rows that fill the same width, with short arrows between them.
+
+| You write | You see |
+|---|---|
+| `# Move [cost 900 euro, days 6]` | the title, with its numbers at the right. A first line like `Mill [40 people, since 1920]` is a title as well |
+| `Depot: weighs it [14 km]` | the name, a quiet line below it, the number at the right |
+| `Van [new, 2.4 t, only on Sundays]` | the first at the right, the others small below the name |
+| `A -> B -> C` | steps from top to bottom |
+| `How heavy? -> Small: under 2 kilos` | a way in a colour of its own, with the words beside the arrow |
+| `Monday:` and indented lines | a part. Several of one kind stand side by side, with the same things on the same line |
+| `08:00 Doors open` and more lines with times | one list in this order |
+| a table with "higher is better" in its name | the best is green, and a column of differences gets small bars |
+
+- **Move anything.** What you have dragged stays where you put it, and the rest is laid out around it. **Tidy** gives everything back to White.
+- **Colours for the whole board:** the button with the palette at the top right has day, night, sunset, forest, ocean, sand, and a field for any colour of yours.
+  In lines it is `[palette sunset]` or `[palette #5B9DFF]`. A single box takes a colour of its own as before.
+- **Nothing is left out in silence.** If White has no place for a word of an AI, its answer says so.
+- **Boards from before 0.6.0** stay as they are until you press Tidy or choose a palette. White 0.5.0 and older cannot open a new board, and leave the file as it is.
+
 ## Connect by hand
 
 `white connect` does this for you. If you would rather do it yourself, Claude Code, once for all your boards:

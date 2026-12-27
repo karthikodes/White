@@ -220,6 +220,14 @@ header > * { pointer-events: auto; }
 #pop .hint:only-child { margin: 0 4px; }
 #pop .ways { display: flex; gap: 3px; padding: 3px; border-radius: var(--small); background: var(--hover); }
 #pop * + .ways { margin-top: 9px; }
+#pop .palettes { display: grid; grid-template-columns: repeat(4, 62px); gap: 4px; margin: 4px 0 12px; }
+#pop .palettes > * { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 7px 0 6px; border-radius: 10px; font-size: 13px; cursor: pointer; }
+#pop .palettes > :hover { background: var(--hover); }
+#pop .palettes > [aria-pressed="true"], #pop .palettes > .on { background: var(--hover); box-shadow: inset 0 0 0 2px var(--me); }
+#pop .palettes i { display: flex; align-items: center; justify-content: center; gap: 3px; width: 46px; height: 28px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--faint); }
+#pop .palettes i.none { background: linear-gradient(135deg, #fbfaf8 50%, #0f1224 50%); }
+#pop .palettes b { width: 9px; height: 9px; border-radius: 50%; }
+#pop .palettes input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 #pop .ways button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 62px; height: 34px; padding: 0 9px; border-radius: 9px; font-weight: 500; font-size: 14px; }
 #pop .ways [aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 #pop .ways i { width: 20px; height: 14px; border-radius: 4px; border: 1.7px solid currentColor; }
@@ -729,3 +737,8 @@ body:has(#trial:not([hidden])) #dock { visibility: hidden; }
 #numbers.low .foot input, #numbers.low .top input { font-size: 16px; }
 #tip { position: fixed; z-index: 3; display: flex; gap: 7px; align-items: baseline; padding: 5px 10px; border-radius: 9px; background: var(--panel); border: var(--rim) solid var(--edge); box-shadow: var(--lift); font-size: 13.5px; pointer-events: none; white-space: nowrap; max-width: calc(100vw - 16px); overflow: hidden; text-overflow: ellipsis; }
 #tip span { color: var(--soft); overflow: hidden; text-overflow: ellipsis; }
+/* A colour somebody picks for one thing: the word is its own button. */
+#pop .own { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 74px; height: 34px; padding: 0 9px; border-radius: 9px; font-weight: 500; font-size: 14px; cursor: pointer; opacity: 0.85; }
+#pop .own input { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: none; opacity: 0.55; cursor: pointer; }
+#pop .own.on input { opacity: 1; }
+#pop .own:focus-within { outline: 2px solid var(--accent); }

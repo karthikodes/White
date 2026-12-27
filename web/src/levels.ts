@@ -3,10 +3,11 @@ import { $, h, icon, keep, kept, narrow } from "./dom.ts";
 import { LINES } from "./icons.ts";
 import { between, nameOf, type Item, type Rect } from "./look.ts";
 import { aim, fit, goTo, margins, overview, rebase, slideAll, still, stopTrip, takeView } from "./motion.ts";
-import { all, app, around, boundsOf, fold, here, hooks, inner, isDeep, items, on, opened, refold, select, sharersOf, sourceOf, tell, toWorld, version, view } from "./state.ts";
+import { all, app, around, boundsOf, fold, here, hooks, inner, isDeep, items, levelOf, on, opened, pieceOf, refold, select, sharersOf, sourceOf, tell, toWorld, version, view } from "./state.ts";
 import { seenOf } from "./legend.ts";
 import type { Route } from "./route.ts";
 import { room } from "./unfold.ts";
+import { originOf } from "./free.ts";
 
 type View = typeof view;
 /** How long it takes to go in, to come out, and to open a level. */
@@ -54,6 +55,13 @@ export function levelItems(level: string | null): Inside {
   return i;
 }
 
+/** A thing in the numbers of the level it lies on: a piece of a drawing has the numbers of that. */
+function onLevel(b: Item | undefined): Item | undefined {
+  const d = b && all.get(pieceOf(b.id) ?? "");
+  if (!d) return b;
+  const [x, y] = originOf(d);
+  return { ...b, x: b.x + x, y: b.y + y };
+}
 /** The boxes one is in, from the page inwards. */
 export function way(to = here.inside): Item[] {
   const out: Item[] = [];
@@ -194,8 +202,8 @@ export function showThem(ids: string[], most = 1, pick = false): boolean {
     return true;
   }
   // The level most of them are on.
-  const homes = list.map((i) => (i.kind === "arrow" ? all.get(i.from ?? i.to ?? "")?.inside : i.inside) ?? null), home = homes.sort((a, b) => homes.filter((h) => h === b).length - homes.filter((h) => h === a).length)[0]!;
-  const there = around(list.filter((i) => i.kind !== "arrow" && (i.inside ?? null) === home));
+  const homes = list.map((i) => (i.kind === "arrow" ? levelOf(all.get(i.from ?? i.to ?? "") ?? i) : levelOf(i)) ?? null), home = homes.sort((a, b) => homes.filter((h) => h === b).length - homes.filter((h) => h === a).length)[0]!;
+  const there = around(list.filter((i) => i.kind !== "arrow" && levelOf(i) === home).map((i) => onLevel(i)!));
   visit(home, there ? aim(room(there), most) : whole(home), true, pick ? ids : undefined);
   return true;
 }
@@ -238,8 +246,8 @@ function glideTo(smooth: boolean, about?: string): void {
   refold();
   if (smooth) {
     slideAll(was, (i) => {
-      let r: Rect = all.get(i.id)!;
-      for (let b = i.inside ? all.get(i.inside) : undefined; b; b = b.inside ? all.get(b.inside) : undefined) {
+      let r: Rect = onLevel(all.get(i.id)!)!;
+      for (let b = all.get(levelOf(i) ?? ""); b; b = b.inside ? all.get(b.inside) : undefined) {
         const t = rooms.get(b.id) ?? roomOf(b);
         r = { x: t.x + r.x * t.scale, y: t.y + r.y * t.scale, w: r.w * t.scale, h: r.h * t.scale };
         if (rooms.has(b.id)) return r;
@@ -313,7 +321,7 @@ on(["items", "title"], drawLevels);
 export const hasLevels = () => isDeep() && inner.size > 0;
 /** Where something is on the screen, and how large one of its points is there, on whatever level it lies. For the tests. */
 export function onScreen(id: string): [x: number, y: number, size: number] {
-  const i = all.get(id)!, its = way(i.inside), mine = trail(), common = mine.filter((b, k) => its[k]?.id === b.id).length;
+  const i = onLevel(all.get(id))!, its = way(levelOf(i)), mine = trail(), common = mine.filter((b, k) => its[k]?.id === b.id).length;
   let v = view as View;
   for (const b of mine.slice(common).reverse()) v = outOf(b)(v);
   for (const b of its.slice(common)) v = into(b)(v);

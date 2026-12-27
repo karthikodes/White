@@ -1,5 +1,16 @@
 # What is new
 
+## 0.6.0
+
+- New boards are compact and in colour: things stand close together, line up and have short arrows. Nobody has to say where anything goes.
+- Write as you speak. `Oven [900 euro, 2 days]` shows its price at the right, a first line becomes the title, and times become one list.
+- Parts of the same kind, such as offers or days of a week, stand side by side with the same things on the same line.
+- A table shows by itself what is best, what is yours, and how large a difference is.
+- Day, night, sunset, forest, ocean, sand, or any colour of yours: one click for the whole board.
+- An AI can draw freely, too: any shape, any path, in its place.
+- If White leaves out a word of an AI, it says so.
+- Boards from before stay as they are until you press Tidy or choose a palette. White 0.5.0 and older cannot open a new board, and leave it as it is.
+
 ## 0.5.0
 
 - Several boxes can have the same inside. Change it once and it is changed in all of them.
