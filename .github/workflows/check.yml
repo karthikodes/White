@@ -1,5 +1,6 @@
-# Builds White and runs its tests on three systems, for every change. It can read this repository and nothing else, and knows
-# no secrets. Actions are named by commit, because a version name can be moved to other code later.
+# Builds White and runs its tests on Linux and Windows, for every change. mac.yml does the same on a Mac. It can read this
+# repository and nothing else, and knows no secrets. Actions are named by commit, because a version name can be moved to other
+# code later.
 name: check
 
 on:
@@ -10,13 +11,17 @@ on:
   pull_request:
     paths: ["**", "!**.md", "!docs/**", "frameworks/**", "skill/**", "plugin/**"]
   workflow_dispatch:
+  # For mac.yml.
+  workflow_call:
+    inputs:
+      mac: { type: boolean, default: false }
 
 permissions:
   contents: read
 
 # A newer change on the same branch ends the run for the older one.
 concurrency:
-  group: check-${{ github.ref }}
+  group: check-${{ inputs.mac && 'mac-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -29,14 +34,12 @@ jobs:
     runs-on: ${{ matrix.system }}
     timeout-minutes: 60
     strategy:
-      # What fails on one system says nothing about the two others.
+      # What fails on one system says nothing about the other.
       fail-fast: false
       matrix:
-        include:
-          # Not the newest: one can wait half an hour for a machine with that.
-          - { name: macOS, system: macos-15 }
-          - { name: Linux, system: ubuntu-24.04 }
-          - { name: Windows, system: windows-2025 }
+        include: ${{ fromJSON(inputs.mac
+          && '[{"name":"macOS","system":"macos-15"}]'
+          || '[{"name":"Linux","system":"ubuntu-24.04"},{"name":"Windows","system":"windows-2025"}]') }}
     env:
       CARGO_TERM_COLOR: always
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright

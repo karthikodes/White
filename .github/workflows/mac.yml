@@ -1,0 +1,47 @@
+# The tests of check.yml on a Mac. Apart from it, because GitHub often has none to give, and that must not make the run for the
+# two other systems look failed.
+name: mac
+
+on:
+  push:
+    branches: [main]
+    paths: ["**", "!**.md", "!docs/**", "frameworks/**", "skill/**", "plugin/**"]
+  pull_request:
+    paths: ["**", "!**.md", "!docs/**", "frameworks/**", "skill/**", "plugin/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: mac
+    uses: $/.github/workflows/check.yml
+    with:
+      mac: true
+
+  # When GitHub has no free Mac for a quarter of an hour it calls the run failed, though nothing was tested. So this looks for
+  # the Mac, and shortly before that moment it cancels the run instead. Red then always means that a test failed.
+  machine:
+    name: Is there a Mac?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: write
+    steps:
+      - name: Wait for it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          while [ $SECONDS -lt 720 ]; do
+            status=$(gh api "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs" -q '.jobs[] | select(.name | endswith("macOS")) | .status' || true)
+            case "$status" in in_progress|completed) echo "A Mac took it after $SECONDS seconds"; exit 0;; esac
+            sleep 20
+          done
+          echo "::warning::GitHub had no free Mac, so White was not tested on one this time. Run it again later."
+          gh api -X POST "$run/cancel"
