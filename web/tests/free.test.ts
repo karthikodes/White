@@ -83,6 +83,7 @@ test("a drawing moves as one block, a new box goes beside it, and Delete takes a
   await until("items.size > 90", null);
   const d = (await all()).find((i) => i.kind === "drawing"), piece = (await all()).find((i) => i.inside === d.id && i.kind === "text");
   await draw("Post office [below Parcel]");
+  await until('[...items.values()].some((i) => i.text === "Post office")', null);
   const post = (await all()).find((i) => i.text === "Post office");
   assert.ok(post.y >= d.y + d.h, `${post.y} is not below ${d.y + d.h}`);
   await p.keyboard.press("1");

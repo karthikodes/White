@@ -33,6 +33,7 @@ test("words that come at once after Tab, as dictation and input methods send the
   await p.keyboard.press("Enter");
   await p.keyboard.press("Escape");
   await p.keyboard.press("1");
+  await p.waitForFunction(() => [...(window as any).whiteboard.items.values()].filter((i: any) => i.kind !== "arrow").length === 5, null, { timeout: 4000 }).catch(() => {});
   await pause(500);
   assert.deepEqual(await words(p), ["Buys again", "Comes back", "Customer", "Shop", "Tells a friend"]);
   const lines = await inFile(s.file);

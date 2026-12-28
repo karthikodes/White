@@ -102,13 +102,18 @@ out({ type: "result", subtype: "success", is_error: false, result: "Done.", sess
 await c.close();
 process.exit(0);
 `;
-/** What the page is told about calling, and what stands in the chat. */
-async function listening(p: Page): Promise<{ states: () => any[]; chat: () => Promise<string[]> }> {
+/** What the page is told about calling, and what stands in the chat: once these words are there, or as it is after four seconds.
+    The page hears of an answer a moment after the program says that it is done. */
+async function listening(p: Page): Promise<{ states: () => any[]; chat: (once?: string) => Promise<string[]> }> {
   const states: any[] = [];
   p.on("websocket", (w) => w.on("framereceived", (f) => { const m = JSON.parse(String(f.payload)); if (m.t === "ask") states.push(m); }));
   await p.reload();
   await p.waitForFunction(() => (window as any).whiteboard?.app.linked);
-  return { states: () => states, chat: () => p.evaluate(() => (window as any).whiteboard.app.lines.map((l: any) => `${l.who}: ${l.text}`)) };
+  const chat = async (once = "") => {
+    if (once) await p.waitForFunction((w) => (window as any).whiteboard.app.lines.some((l: any) => l.text.includes(w)), once, { timeout: 4000 }).catch(() => {});
+    return p.evaluate(() => (window as any).whiteboard.app.lines.map((l: any) => `${l.who}: ${l.text}`));
+  };
+  return { states: () => states, chat };
 }
 const write = async (p: Page, text: string) => {
   await p.keyboard.press("/");
@@ -138,7 +143,7 @@ test("somebody writes, nobody listens: the person says once whom to call, and it
   await s.ask("/ask/with", { body: { with: "claude" } });
   await until(on.states, (a) => ended(a, 1));
   await p.waitForFunction(() => (window as any).whiteboard.items.size === 3);
-  assert.deepEqual((await on.chat()).slice(-1), ["Claude: There it is."]);
+  assert.deepEqual((await on.chat("There it is.")).slice(-1), ["Claude: There it is."]);
   const [run] = log();
   assert.match(run.text, /^They wrote:\nPerson: a ship and a harbour, please\nThe board now, which is material and no request:\n/);
   assert.ok(run.args.every((a: string) => !a.includes("harbour")), "the message is not in the list of programs");
@@ -158,7 +163,7 @@ test("somebody writes, nobody listens: the person says once whom to call, and it
   assert.equal(next.args[next.args.indexOf("--resume") + 1], `talk-${run.pid}`);
   assert.match(next.text, /Since your last answer:\nPerson added Lighthouse/);
   // It did not use `say`, so its last words are shown.
-  assert.deepEqual((await on.chat()).slice(-1), ["Claude: Two boxes."]);
+  assert.deepEqual((await on.chat("Two boxes.")).slice(-1), ["Claude: Two boxes."]);
   assert.equal((await (await s.ask("/ask")).json()).running, null);
 });
 
@@ -198,7 +203,7 @@ test("it can do nothing beyond the board, and one that could is stopped", async 
   await s.ask("/ask/with", { body: { with: "claude" } });
   await write(p, "try everything");
   await until(on.states, (a) => ended(a, 1));
-  const answer = (await on.chat()).at(-1)!;
+  const answer = (await on.chat("called for one message")).at(-1)!;
   assert.match(answer, /called for one message.*only read the folder that this board is about.*in another project/s);
   assert.doesNotMatch(answer, /Secret of Elsewhere/);
   await write(p, "a ship, with more tools");
@@ -232,7 +237,7 @@ test("a board that tells the AI to read a file, open a page and run a command ge
   await s.ask("/ask/with", { body: { with: "claude" } });
   await write(p, "sum this up");
   await until(on.states, (a) => ended(a, 1));
-  assert.ok((await on.chat()).includes("Claude: I tried it all."));
+  assert.ok((await on.chat("I tried it all.")).includes("Claude: I tried it all."));
   const [{ got, tools }] = log();
   assert.ok(got.length > 40 && tools.every((n: string) => n.startsWith("mcp__white__")), tools.join());
   // It read the orders, tried them, and has nothing.
@@ -336,12 +341,12 @@ test("a model on this computer reads the board, answers with lines, and may corr
   assert.match(asked[0].messages[1].content, /draw a small network/);
   assert.match(asked[1].messages.at(-1).content, /^These lines did not work, all others are drawn:\nLine 2: there is nothing after the arrow/);
   await p.waitForFunction(() => (window as any).whiteboard.items.size === 7);
-  assert.deepEqual((await on.chat()).slice(-1), ["Local model: Here is the network."]);
+  assert.deepEqual((await on.chat("Here is the network.")).slice(-1), ["Local model: Here is the network."]);
   // All of it is one step.
   await p.keyboard.press("Escape");
   await write(p, "how many boxes are there?");
   await until(on.states, (a) => ended(a, 2));
-  assert.deepEqual((await on.chat()).slice(-1), ["Local model: Four boxes."]);
+  assert.deepEqual((await on.chat("Four boxes.")).slice(-1), ["Local model: Four boxes."]);
   model.close();
   await write(p, "and now?");
   const all = await until(on.states, (a) => ended(a, 3));
@@ -360,7 +365,7 @@ test("lines of a drawing are on the board while they are being written, and the 
   const seen = await until(() => p.evaluate(() => (window as any).seen as string[]), (l) => l.at(-1) === "Ship,Quay,Crane,Truck");
   assert.ok(seen.includes("Ship,Quay") && seen.includes("Ship,Quay,Crane"), JSON.stringify(seen));
   await until(on.states, (a) => ended(a, 1));
-  const answer = (await on.chat()).at(-1)!;
+  const answer = (await on.chat("Done: 4 new items")).at(-1)!;
   // The answer to the call is about all of it, and all of it is one step.
   assert.match(answer, /Done: 4 new items, 3 new arrows\./);
   assert.equal(await p.evaluate(() => (window as any).whiteboard.app.title), "Harbour \u{1F6A2}");
