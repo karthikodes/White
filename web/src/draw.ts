@@ -507,18 +507,19 @@ function picture(i: Item, r: Rect): void {
  * boxes as long as their numbers. The same as in src/draw.rs. */
 function table(i: Item, r: Rect): void {
   const writing = app.editing === i.id, plain: Inks = { first: paint.text, second: paint.second, plate: true };
+  // From far away the name is written larger, and there is no room beside it then.
   const title = (name: Row[], first: string) => {
-    if (!(writing && cell.row < 0) && name.length && !grown(i, name.map((l) => l.runs.map((t) => t.text).join("")).join(" "), r.x, r.y + 21.3, r.w, r.h, first)) for (const row of name) writeRow(i, row, r.x, r.y + row.y, r.w, false, { ...plain, first });
+    if (!(writing && cell.row < 0) && name.length && grown(i, name.map((l) => l.runs.map((t) => t.text).join("")).join(" "), r.x, r.y + 21.3, r.w, r.h, first)) return;
+    if (!(writing && cell.row < 0)) for (const row of name) writeRow(i, row, r.x, r.y + row.y, r.w, false, { ...plain, first });
+    compact.beside(i, name, r);
   };
   if (isChart(i)) {
     // One series takes the colour of the item, otherwise its name does.
     title(nameRows(i, read(i.text).name), hueOf(i) === "ink" || wearsColor(i) ? paint.text : inWords(hueOf(i)));
-    compact.beside(i, nameRows(i, read(i.text).name), r);
     return chart(c, i, r, view.zoom);
   }
   const g = grid(i), near = view.zoom > 0.2, all = read(i.text).rows;
   title(g.name, hueOf(i) === "ink" ? paint.text : inWords(hueOf(i)));
-  compact.beside(i, g.name, r);
   if (g.wise) return compact.table(i, r, g, g.wise);
   if (isBars(i)) {
     const high = fontSize(i.kind, i.size) * BAR[0], most = Math.max(1e-9, ...all.map((row) => number(row[1] ?? ""))), room = r.w - g.xs[1]!;

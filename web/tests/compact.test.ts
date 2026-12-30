@@ -164,3 +164,23 @@ test("words at the right, the order in a part and a small picture have their but
   await p.screenshot({ path: process.env.SHOT ?? "/dev/null", type: "png" });
   await p.context().close();
 });
+
+test("the small words beside the name of a table and of a chart wait while the name is written larger", async () => {
+  const s = await start(compactFile());
+  await run(["draw", s.file], ["Heat (in degrees):", "  | Oven | Stone | Steel |", "  | Ours | 410 | 380 |", "  | Old one | 390 | 384 |", "Sold (in loaves) [columns]:", "  May | 12", "  June | 19", "  July | 16"]);
+  const p = await open(b, s.address, { w: 1300, h: 900, calm: true, dark: false });
+  await rest(p);
+  /** All words that the canvas writes when the board is seen from so far away. */
+  const written = (zoom: number) => p.evaluate((zoom) => {
+    const w = (window as any).whiteboard, C = CanvasRenderingContext2D.prototype, old = C.fillText, out: string[] = [];
+    Object.assign(w.view, { x: -20 / zoom, y: -90 / zoom, zoom });
+    C.fillText = function (t: string, x: number, y: number) { out.push(t); return old.call(this, t, x, y); };
+    try { w.render(performance.now()); } finally { C.fillText = old; }
+    return out;
+  }, zoom);
+  const seen = (all: string[]) => ["Heat", "in degrees", "Sold", "in loaves"].filter((t) => all.includes(t));
+  assert.deepEqual(seen(await written(1)), ["Heat", "in degrees", "Sold", "in loaves"]);
+  assert.deepEqual(seen(await written(0.4)), ["Heat", "Sold"]);
+  await p.screenshot({ path: process.env.FAR ?? "/dev/null", type: "png" });
+  await p.context().close();
+});
