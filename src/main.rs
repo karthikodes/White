@@ -51,6 +51,7 @@ mod paint;
 mod palette;
 mod paste;
 mod pdf;
+mod picture;
 mod plot;
 mod rich;
 mod rescue;
@@ -126,6 +127,9 @@ For agents and scripts:
                         A folder gives all boards of the project in one file. It is written beside the board, or with
                         --out <file> where you say. --in <box> takes what is inside one box, --level 2 also opens what is in it,
                         --look day, night or notebook is for png and svg
+  {PROGRAM} picture <file>  lines of {LANGUAGE} in, a picture beside them out, and no board is kept: {PROGRAM} picture plan.chalk
+                        --to png (that is what it is without a word), svg or pdf, --out <file>, --look day, night or notebook,
+                        --level 2 for what is in the boxes too, --phone for a tall one. Without a file it reads what comes in
   {PROGRAM} map <folder>    print a picture of a codebase in 10 to 20 boxes. --deeper <part> opens one of them
   {PROGRAM} frameworks      standard forms to fill in: contract, decision, architecture and more. --help says how
 
@@ -155,6 +159,8 @@ enum Do {
     Look,
     /// A board or a project as a document or a picture, into a file.
     Export,
+    /// Lines in, a picture out, and no board.
+    Picture,
     Stop,
     Connect,
     /// The welcome again, or its answers without the page.
@@ -175,6 +181,7 @@ impl Do {
             Do::Draw => ("draw", &["--project", "--page", "--new", "--as", "--port", "--voice-model"]),
             Do::Look => ("look", &["--project", "--page", "--as", "--in", "--places", "--open", "--order", "--level", "--framework", "--port", "--voice-model"]),
             Do::Export => ("export", &["--to", "--out", "--in", "--level", "--look", "--port", "--voice-model"]),
+            Do::Picture => ("picture", &["--to", "--out", "--look", "--level", "--phone"]),
             Do::Setup => ("setup", &["--look", "--ideas", "--with", "--connect", "--first", "--app", "--no-open", "--port", "--voice-model"]),
             Do::Stop => ("stop", &["--anyway"]),
             Do::Serve => ("serve", &["--port", "--voice-model"]),
@@ -209,6 +216,8 @@ struct Asked {
     /// For `export`: as what, and into which file.
     to: Option<String>,
     out: Option<PathBuf>,
+    /// For `picture`: tall and narrow.
+    phone: bool,
     /// For `setup`: the answers.
     setup: Vec<(&'static str, String)>,
     /// For `stop`: also if something would be lost.
@@ -220,7 +229,7 @@ struct Asked {
 }
 
 fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, String> {
-    let mut asked = Asked { what: Do::Open, file: None, port: None, app: false, show: true, here: false, wait: None, project: None, called: None, look: vec![], setup: vec![], plugin: false, anyway: false, to: None, out: None, more: vec![] };
+    let mut asked = Asked { what: Do::Open, file: None, port: None, app: false, show: true, here: false, wait: None, project: None, called: None, look: vec![], setup: vec![], plugin: false, anyway: false, to: None, out: None, phone: false, more: vec![] };
     let (mut words, mut given) = (vec![], vec![]);
     while let Some(a) = args.next() {
         if a.starts_with("--") {
@@ -238,6 +247,7 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
             "--no-open" => asked.show = false,
             "--here" => asked.here = true,
             "--anyway" => asked.anyway = true,
+            "--phone" => asked.phone = true,
             "--voice-model" => {
                 let file = next("a file")?;
                 voice::use_model(file.clone().into());
@@ -275,6 +285,7 @@ fn read_args(mut args: impl Iterator<Item = String>) -> Result<Option<Asked>, St
         Some("draw") => Do::Draw,
         Some("look") => Do::Look,
         Some("export") => Do::Export,
+        Some("picture") => Do::Picture,
         Some("stop") => Do::Stop,
         Some("serve") => Do::Serve,
         Some("window") if cfg!(target_os = "macos") => Do::Window,
@@ -496,7 +507,68 @@ fn make_app(folder: Option<PathBuf>) -> Result<(), String> {
     Err(format!("There is only a Mac app, and not for this folder {folder:?}. `{PROGRAM} --app` opens a window here."))
 }
 
+/// Which look a picture gets, and how many levels of it are seen, from the words on the command line.
+fn how_seen(asked: &Asked, kind: &str, ask: &mut Value) -> Result<(), String> {
+    if let Some((_, look)) = asked.setup.iter().find(|a| a.0 == "look") {
+        if !["png", "svg"].contains(&kind) {
+            return Err("--look is for png and svg. Everything else is made for white paper.".into());
+        }
+        if !["day", "night", "notebook"].contains(&look.as_str()) {
+            return Err(format!("--look can be day, night or notebook, not {look}."));
+        }
+        ask["look"] = json!(look);
+    }
+    if let Some((_, level)) = asked.look.iter().find(|l| l.0 == "level") {
+        ask["level"] = json!(if level == "all" { 99 } else { level.parse::<u64>().map_err(|_| "--level needs a number, or all")? });
+    }
+    Ok(())
+}
+/// What a file is called says what it is, unless it is said.
+fn kind_of(asked: &Asked) -> Option<String> {
+    asked.to.clone().or_else(|| Some(asked.out.as_deref()?.extension()?.to_str()?.to_string())).map(|k| k.to_lowercase())
+}
+/// Where a file goes when nobody says it: never over something that is there already.
+fn free_name(folder: &Path, stem: &str, end: &str) -> PathBuf {
+    (1..).map(|k| folder.join(if k == 1 { format!("{stem}.{end}") } else { format!("{stem} {k}.{end}") })).find(|p| !p.exists()).unwrap()
+}
+
+/// `white picture`: what is wrong with the lines goes to the side, and the only answer is where the picture is.
+fn picture(asked: Asked) -> Result<(), String> {
+    let kind = kind_of(&asked).unwrap_or("png".into());
+    if !["png", "svg", "pdf"].contains(&kind.as_str()) {
+        return Err(format!("A picture can be png, svg or pdf, not {kind}. For documents there is `{PROGRAM} export`."));
+    }
+    let mut ask = json!({ "kind": kind, "sharp": if asked.phone { 3 } else { 2 } });
+    how_seen(&asked, &kind, &mut ask)?;
+    let lines = match &asked.file {
+        Some(f) => {
+            let text = std::fs::read(f).map_err(|e| format!("Cannot read {}: {e}", f.display()))?;
+            if store::read(&String::from_utf8_lossy(&text)).is_ok() {
+                return Err(format!("{0} is a board and not lines of {LANGUAGE}. Its picture: {PROGRAM} export {0} --to {kind}", f.display()));
+            }
+            text
+        }
+        None if std::io::IsTerminal::is_terminal(&std::io::stdin()) => return Err(format!("Which lines? Give a file, such as `{PROGRAM} picture plan.chalk`, or send them in.")),
+        None => {
+            let mut text = vec![];
+            std::io::Read::read_to_end(&mut std::io::stdin(), &mut text).map_err(|e| format!("Cannot read what comes in: {e}"))?;
+            text
+        }
+    };
+    let stem = asked.file.as_deref().and_then(Path::file_stem).map_or("picture".into(), |s| s.to_string_lossy().into_owned());
+    let (bytes, said) = picture::of_lines(&String::from_utf8_lossy(&lines), &stem, asked.phone, &ask)?;
+    said.iter().for_each(home::log);
+    let to = asked.out.unwrap_or_else(|| free_name(asked.file.as_deref().and_then(Path::parent).unwrap_or(Path::new("")), &stem, &kind));
+    std::fs::write(&to, bytes).map_err(|e| format!("Cannot write {}: {e}", to.display()))?;
+    println!("{}", std::path::absolute(&to).unwrap_or(to).display());
+    Ok(())
+}
+
 async fn run(asked: Asked) -> Result<(), String> {
+    // Nothing is started and no folder of White is needed for this one.
+    if asked.what == Do::Picture {
+        return tokio::task::block_in_place(|| picture(asked));
+    }
     let home = home::Home::find()?;
     let file = asked.file.as_deref().map(full_path).transpose()?;
     let folder = std::env::current_dir().ok();
@@ -514,7 +586,7 @@ async fn run(asked: Asked) -> Result<(), String> {
         Do::Serve => serve(home, asked.port).await,
         Do::App => make_app(asked.file),
         // It has taken another way, in `main`.
-        Do::Window => Ok(()),
+        Do::Window | Do::Picture => Ok(()),
         Do::Connect => connect::connect().await,
         Do::Setup => {
             let r = door::reach(&home, asked.port, &asked.more).await?;
@@ -595,9 +667,7 @@ async fn run(asked: Asked) -> Result<(), String> {
             if !file.exists() {
                 return Err(format!("There is no board {}", file.display()));
             }
-            // What the file is called says what it is, unless it is said.
-            let named = asked.out.as_deref().and_then(|o| o.extension()).and_then(|e| e.to_str()).map(str::to_lowercase);
-            let kind = asked.to.or(named).ok_or("As what? Say --to docx, xlsx, pptx, md, mmd, pdf, png or svg.")?.to_lowercase();
+            let kind = kind_of(&asked).ok_or("As what? Say --to docx, xlsx, pptx, md, mmd, pdf, png or svg.")?;
             let r = door::reach(&home, asked.port, &asked.more).await?;
             let opened: Value = serde_json::from_str(&answer(door::ask(&r, "POST", "/open", Some(&json!({ "path": file.display().to_string() }))).await)?).map_err(|e| e.to_string())?;
             if !["pdf", "png", "svg"].contains(&kind.as_str()) && !office::KINDS.iter().any(|k| k.0 == kind) {
@@ -605,23 +675,12 @@ async fn run(asked: Asked) -> Result<(), String> {
             }
             let mut ask = json!({ "kind": kind, "all": file.is_dir(), "sharp": 4 });
             let inside = asked.look.iter().find(|l| l.0 == "in").map(|l| l.1.trim().to_string());
-            if let Some((_, look)) = asked.setup.iter().find(|a| a.0 == "look") {
-                if !["png", "svg"].contains(&kind.as_str()) {
-                    return Err("--look is for png and svg. Everything else is made for white paper.".into());
-                }
-                if !["day", "night", "notebook"].contains(&look.as_str()) {
-                    return Err(format!("--look can be day, night or notebook, not {look}."));
-                }
-                ask["look"] = json!(look);
-            }
+            how_seen(&asked, &kind, &mut ask)?;
             if let Some(box_) = &inside {
                 if file.is_dir() {
                     return Err("--in is for one board. Give its file and not a folder.".into());
                 }
                 ask["in"] = json!(box_);
-            }
-            if let Some((_, level)) = asked.look.iter().find(|l| l.0 == "level") {
-                ask["level"] = json!(if level == "all" { 99 } else { level.parse::<u64>().map_err(|_| "--level needs a number, or all")? });
             }
             let bytes = door::ask(&r, "POST", &format!("/export?page={}", opened["page"].as_str().unwrap_or("")), Some(&ask)).await.map_err(|e| answer(Err(e)).unwrap_err())?;
             let to = asked.out.unwrap_or_else(|| {
@@ -630,7 +689,7 @@ async fn run(asked: Asked) -> Result<(), String> {
                 // What is inside a box is called after it.
                 let stem = inside.as_deref().map_or(stem.clone(), |i| format!("{stem}, {}", home::safe_name(&i.replace('"', ""))));
                 let folder = if file.is_dir() { file.as_path() } else { file.parent().unwrap_or(Path::new("")) };
-                (1..).map(|k| folder.join(if k == 1 { format!("{stem}.{kind}") } else { format!("{stem} {k}.{kind}") })).find(|p| !p.exists()).unwrap()
+                free_name(folder, &stem, &kind)
             });
             std::fs::write(&to, bytes).map_err(|e| format!("Cannot write {}: {e}", to.display()))?;
             println!("{}", std::path::absolute(&to).unwrap_or(to).display());

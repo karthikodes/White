@@ -1,6 +1,6 @@
 // The command line: every command knows its own options and no others, and what it does not understand it says.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -44,6 +44,44 @@ test("an export is what was asked for: the look, and the inside of one box", asy
   assert.ok(!existsSync(join(at, "no.png")));
   const folder = await white(["export", ".", "--to", "pdf", "--in", "Map"]);
   assert.ok(folder.code !== 0 && /--in is for one board/.test(folder.out), folder.out);
+});
+
+test("lines in, a picture out: no board is kept and no White is started", async () => {
+  const { at, env, white } = place(), size = (f: string) => { const png = readFileSync(join(at, f)); return [png.readUInt32BE(16), png.readUInt32BE(20)] as const; };
+  const plan = ["# Trip to the sea", "Before:", "  Pack -> Lock the door", "On the way:", "  Drive [240 km] -> Swim", "Costs:", "  Fuel [40 euro]", "  Room [90 euro]", "inside Pack:", "  Towel", "Lock the door -> Drive"];
+  writeFileSync(join(at, "plan.chalk"), plan.join("\n"));
+  const made = async (...words: string[]) => {
+    const r = await white(["picture", "plan.chalk", ...words]);
+    assert.equal(r.code, 0, r.out);
+    return r.out.trim();
+  };
+  // Beside its lines, called as they are, and never over one that is there.
+  assert.equal(await made(), join(at, "plan.png"));
+  assert.equal(await made(), join(at, "plan 2.png"));
+  assert.equal(await made("--phone", "--out", "tall.png"), join(at, "tall.png"));
+  const [w, h] = size("plan.png"), [pw, ph] = size("tall.png");
+  assert.ok(pw === 1440 && h / w < ph / pw, `${w}x${h}, for a phone ${pw}x${ph}`);
+  const day = readFileSync(await made("--to", "svg"), "utf8"), night = readFileSync(await made("--out", "night.svg", "--look", "night"), "utf8"), deep = readFileSync(await made("--out", "deep.svg", "--level", "2"), "utf8");
+  assert.ok(/>Swim</.test(day) && !/>Towel</.test(day) && />Towel</.test(deep) && night !== day);
+  assert.equal(readFileSync(await made("--to", "pdf")).subarray(0, 5).toString(), "%PDF-");
+  // Without a file it reads what comes in, and says what it could not do with it.
+  const piped = await white(["picture", "--out", "two.svg"], ["Sun -> Sea", "remove Nowhere"]);
+  assert.ok(piped.code === 0 && /line 2.*Nowhere/i.test(piped.out) && piped.out.trim().endsWith(join(at, "two.svg")), piped.out);
+  assert.match(readFileSync(join(at, "two.svg"), "utf8"), />Sea</);
+  writeFileSync(join(at, "real.board.json"), JSON.stringify({ format: "board 1", title: "", items: [], chat: [] }));
+  for (const [words, why] of [
+    [["gone.chalk"], /Cannot read gone\.chalk/],
+    [["plan.chalk", "--to", "docx"], /can be png, svg or pdf, not docx\. .*`white export`/],
+    [["plan.chalk", "--look", "pink"], /--look can be day, night or notebook/],
+    [["plan.chalk", "--page", "x"], /`white picture` does not know --page\. It knows .*--phone/],
+    [["real.board.json"], /is a board and not lines of Chalk\. Its picture: white export real\.board\.json --to png/],
+    [[], /Nothing was drawn/],
+  ] as const) {
+    const r = await white(["picture", ...words, "--out", "no.png"], [""]);
+    assert.ok(r.code !== 0 && why.test(r.out), `${words}: ${r.out}`);
+  }
+  assert.ok(!existsSync(join(at, "no.png")) && !existsSync(join(env.WHITE_DATA!, "running.json")));
+  assert.deepEqual(readdirSync(at).filter((f) => !/\.(png|svg|pdf|chalk)$/.test(f)), ["real.board.json"]);
 });
 
 test("an option that a command does not know is refused, before anything is done", async () => {

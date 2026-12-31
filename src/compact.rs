@@ -30,6 +30,21 @@ pub const CARD: (f64, f64) = (16.0, 13.0);
 const WINDOW: (f64, f64) = (1180.0, 880.0);
 /// Wider than this no line is easy to read.
 const WIDE: f64 = 460.0;
+/// How wide a board is that is read on a phone, held upright. Its words are then about as large as those of a message.
+const PHONE: f64 = 400.0;
+
+thread_local!(static FOR_PHONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+/// Whatever is laid out in `act` becomes one narrow column, as high as it needs.
+pub fn for_phone<T>(act: impl FnOnce() -> T) -> T {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            FOR_PHONE.set(self.0);
+        }
+    }
+    let _back = Back(FOR_PHONE.replace(true));
+    act()
+}
 
 pub fn is_card(board: &Board, i: &Item) -> bool {
     i.snug && i.kind == Kind::Table && board.parent(&i.id).is_none()
@@ -1243,6 +1258,10 @@ impl Lay<'_> {
         let (heads, others): (Vec<usize>, Vec<usize>) = tops.iter().copied().partition(|k| is_heading(self.items[*k]));
         let blocks = self.blocks(&others, None);
         let least = blocks.iter().map(|b| self.block_range(b, None).0).chain(heads.iter().map(|k| self.range(*k).0)).fold(0.0, f64::max);
+        if FOR_PHONE.get() {
+            let w = PHONE.max(least);
+            return (w, self.group(tops, None, w, None));
+        }
         // On a large board each width costs time, and a little more or less of it makes no difference any more.
         let widths: &[f64] = if self.items.len() > 300 { &[1080.0, 1560.0, 2100.0, 2500.0] } else { &[300.0, 380.0, 460.0, 560.0, 660.0, 760.0, 860.0, 960.0, 1080.0, 1200.0, 1360.0, 1560.0, 1800.0, 2100.0, 2500.0] };
         for w in widths.iter().copied() {

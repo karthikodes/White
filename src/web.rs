@@ -746,28 +746,8 @@ async fn export(State(house): State<Arc<House>>, Page(hub): Page, axum::Json(mut
     if let (Some(ids), [one]) = (ids, pages.as_mut_slice()) {
         one.1.items.retain(|id, _| ids.contains(id));
     }
-    let kind = ask["kind"].as_str().unwrap_or("png").to_string();
     let title = if pages.len() == 1 { pages[0].0.clone() } else { house.project_of(&hub).name() };
-    let made = tokio::task::spawn_blocking(move || -> Result<(&'static str, &'static str, (f64, f64), Vec<u8>), String> {
-        let sharp = ask["sharp"].as_f64().unwrap_or(2.0).clamp(0.1, 8.0);
-        let behind = match (ask["ground"] == json!(false) || kind == "pdf", sharp > 2.0) {
-            (true, _) => draw::Ground::Nothing,
-            (_, true) => draw::Ground::Smooth,
-            _ => draw::Ground::Whole,
-        };
-        // Paper is white, unless somebody has chosen the colours of this board.
-        let own = pages[0].1.snug && (kind == "pdf" || ask["paper"] == json!(true));
-        let behind = if own && kind == "pdf" && !pages[0].1.palette.is_empty() { draw::Ground::Plain } else { behind };
-        let look = if own { of(&pages[0].1, "day") } else if kind == "pdf" || ask["paper"] == json!(true) { crate::paint::paper() } else { of(&pages[0].1, ask["look"].as_str().unwrap_or("")) };
-        let all: Vec<draw::Picture> = pages.iter().map(|(_, b, files)| draw::svg_on(b, None, look, kind == "svg", files, behind)).collect();
-        let one = all.first().ok_or("There is nothing on it yet.")?;
-        let size = (one.area.w, one.area.h);
-        Ok(match kind.as_str() {
-            "pdf" => ("application/pdf", "pdf", size, crate::pdf::write(&all, &title)?),
-            "svg" => ("image/svg+xml", "svg", size, one.svg.clone().into_bytes()),
-            _ => ("image/png", "png", size, draw::png(one, sharp, ask["most"].as_f64().unwrap_or(16_000.0).clamp(16.0, 16_000.0))?),
-        })
-    });
+    let made = tokio::task::spawn_blocking(move || crate::picture::make(&pages, &ask, &title));
     match made.await.unwrap_or_else(|_| Err("Could not draw it.".into())) {
         Ok((kind, end, (w, h), bytes)) => {
             let mut r = download(&hub, kind, end, bytes);
