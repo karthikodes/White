@@ -15,6 +15,7 @@ import { dress } from "./ui.ts";
 import "./shell.ts";
 import { cage } from "./cage.ts";
 import "./walk.ts";
+import "./map.ts";
 import { pace } from "./hints.ts";
 import { greet } from "./welcome.ts";
 import { all, app, commit, connect, hooks, items, on, selection, tell, view } from "./state.ts";

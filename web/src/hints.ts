@@ -1,6 +1,6 @@
 // Three hints for the first minutes, one at a time and only where it fits. They take no click and go with the next one. What
 // somebody has done once is never explained again, and nothing is explained more than three times.
-import { $, finger, keep, kept } from "./dom.ts";
+import { $, finger, keep, kept, narrow } from "./dom.ts";
 import { chat, here as agent } from "./chat.ts";
 import { DOT_AWAY, doorOf, dotsOf, dotted, plusAt } from "./draw.ts";
 import { tool } from "./input.ts";
@@ -28,7 +28,7 @@ function learned(n: Name): void {
 
 const rect = (e: Element): Rect => (({ x, y, width: w, height: h }) => ({ x, y, w, h }))(e.getBoundingClientRect());
 /** On the screen, and clear of the bars at its edges. */
-const free = (r: Rect): Rect | null => (r.x > 8 && r.y > 60 && r.x + r.w < innerWidth - 8 && r.y + r.h < innerHeight - 110 ? r : null);
+const free = (r: Rect): Rect | null => (r.x > (narrow() ? 8 : 100) && r.y > 60 && r.x + r.w < innerWidth - 8 && r.y + r.h < innerHeight - (narrow() ? 110 : 20) ? r : null);
 const things = () => inOrder().filter((i) => !["arrow", "pen", "legend"].includes(i.kind) && !pieceOf(i.id));
 /** What each is about, on the screen, if it fits now. */
 const PLACES: Record<Name, () => Rect | null> = {
@@ -99,6 +99,10 @@ function show(n: Name, at: Rect): void {
   box.style.top = `${above ? at.y - high - 11 : at.y + at.h + 11}px`;
   box.style.setProperty("--at", `${Math.max(12, Math.min(w - 12, middle - x))}px`);
   box.toggleAttribute("data-above", above);
+  // The dock stands at the left of a wide window, so a word about one of its buttons stands beside it.
+  const beside = n === "ask" && !narrow();
+  box.toggleAttribute("data-beside", beside);
+  if (beside) box.style.left = `${at.x + at.w + 18}px`, box.style.top = `${at.y + at.h / 2 - high / 2}px`;
   gone = window.setTimeout(hide, pace.stays);
 }
 

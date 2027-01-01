@@ -1,5 +1,6 @@
 // Mouse, touch, pen and keyboard on the board.
 import { born, blank, nameOf, onGrid, heightFor, type Item, type Font, type Kind, type Point, type Rect, type Shape, type Size } from "./look.ts";
+import { isLayer, usualLayer } from "./layers.ts";
 import { decide } from "./maybe.ts";
 import { DOTS, HANDLES, canvas, choiceAt, corners, dotsOf, dotted, doorOf, drawnWays, labelBox, nameBox, overlay, plusAt, totalOf, wordsUnder } from "./draw.ts";
 import { fitted, follow, startEditing, stopEditing, tick } from "./edit.ts";
@@ -21,7 +22,7 @@ import { pieceOf, drawingNow, allSums,
   type Op, sourceOf,
 } from "./state.ts";
 
-export type Tool = "select" | "hand" | "point" | Kind;
+export type Tool = "select" | "hand" | "point" | "eraser" | Kind;
 export const tool = {
   now: "select" as Tool,
   shape: "rounded" as Shape,
@@ -54,7 +55,7 @@ export function pick(t: Tool, shape?: Shape): void {
 const round = Math.round;
 const DEFAULT: Partial<Record<Kind, [number, number]>> = { box: [144, 72], note: [192, 120], section: [456, 312], text: [60, 20] };
 
-const usual = (kind: Kind): [number, number] => (born.snug && kind === "box" ? [168, 44] : born.snug && kind === "note" ? [216, 44] : DEFAULT[kind]!);
+const usual = (kind: Kind): [number, number] => (kind === "box" && isLayer({ kind, shape: tool.shape }) ? usualLayer({ ...blank("", kind), shape: tool.shape } as Item) : born.snug && kind === "box" ? [168, 44] : born.snug && kind === "note" ? [216, 44] : DEFAULT[kind]!);
 
 // Finding things
 
@@ -161,17 +162,23 @@ function hitOne(x: number, y: number, touch: boolean): Hit {
       const lines = pointsOf(i), crossed = (l: Point[]) => l.filter((p, n) => { const q = l[n ? n - 1 : l.length - 1]!; return p[1] > y !== q[1] > y && x < ((q[0] - p[0]) * (y - p[1])) / (q[1] - p[1]) + p[0]; }).length;
       if ((i.fill && i.fill !== "none" && lines.some((l) => crossed(l) % 2)) || lines.some((l) => l.some((p, n) => n > 0 && toLine([x, y], l[n - 1]!, p) < far))) return { at: "item", id: i.id };
     } else if (i.kind === "pen") {
-      const p = i.points;
-      if (!has({ x: i.x - 8, y: i.y - 8, w: i.w + 16, h: i.h + 16 }, x, y)) continue;
-      let [mx, my] = [1, 1];
-      for (let n = 0; n < p.length; n += 2) [mx, my] = [Math.max(mx, p[n]!), Math.max(my, p[n + 1]!)];
-      for (let n = 2; n < p.length; n += 2) {
-        const at = (q: number): Point => [i.x + (p[q]! * i.w) / mx, i.y + (p[q + 1]! * i.h) / my];
-        if (toLine([x, y], at(n - 2), at(n)) < (touch ? 16 : 8) / view.zoom) return { at: "item", id: i.id };
-      }
+      if (onStroke(i, x, y, touch)) return { at: "item", id: i.id };
     } else if (has({ x: i.x - more, y: i.y - more, w: i.w + 2 * more, h: i.h + 2 * more }, x, y)) return { at: "item", id: i.id };
   }
   return null;
+}
+
+/** Whether a line of the pen goes through here. */
+function onStroke(i: Item, x: number, y: number, touch: boolean): boolean {
+  const p = i.points, far = (touch ? 16 : 8) / view.zoom;
+  if (!has({ x: i.x - far, y: i.y - far, w: i.w + 2 * far, h: i.h + 2 * far }, x, y)) return false;
+  let [mx, my] = [1, 1];
+  for (let n = 0; n < p.length; n += 2) [mx, my] = [Math.max(mx, p[n]!), Math.max(my, p[n + 1]!)];
+  for (let n = 2; n < p.length; n += 2) {
+    const at = (q: number): Point => [i.x + (p[q]! * i.w) / mx, i.y + (p[q + 1]! * i.h) / my];
+    if (toLine([x, y], at(n - 2), at(n)) < far) return true;
+  }
+  return false;
 }
 
 /** What an arrow would hang on here: items first, then a section. */
@@ -825,6 +832,29 @@ function write(x0: number, y0: number): Gesture {
     cancel: () => (overlay.draft = null),
   };
 }
+/** Takes away every pen line it touches, and nothing else. One undo brings all of them back. */
+function wipe(x0: number, y0: number, touch: boolean): Gesture {
+  const gesture = newId("e"), gone = new Set<string>();
+  let [lx, ly] = [x0, y0];
+  const at = (x: number, y: number) => {
+    // A quick hand leaves gaps between the points, so the way between them counts too.
+    const steps = Math.max(1, Math.ceil((Math.hypot(x - lx, y - ly) * view.zoom) / 6)), list: string[] = [];
+    for (let k = 1; k <= steps; k++) {
+      const [px, py] = [lx + ((x - lx) * k) / steps, ly + ((y - ly) * k) / steps];
+      for (const i of inOrder()) if (i.kind === "pen" && !i.path && !gone.has(i.id) && onStroke(i, px, py, touch)) gone.add(i.id), list.push(i.id);
+    }
+    [lx, ly] = [x, y];
+    if (list.length) commit(list.map((id) => ({ remove: id })), gesture);
+  };
+  at(x0, y0);
+  return {
+    move(_x, _y, e) {
+      const all = e.getCoalescedEvents?.() ?? [];
+      for (const c of all.length ? all : [e]) at(...toWorld(c.clientX, c.clientY));
+    },
+    end() {},
+  };
+}
 /** Leaves out points that lie on the line anyway (Ramer, Douglas and Peucker). */
 function thin(p: Point[], far: number): Point[] {
   if (p.length < 3) return p;
@@ -923,6 +953,7 @@ canvas.addEventListener("pointerdown", (e) => {
   quick.last = "";
   if (t === "point") doing = pointAt(x, y, touch);
   else if (t === "pen") doing = write(x, y);
+  else if (t === "eraser") doing = wipe(x, y, touch);
   else if (t === "arrow") doing = connect(x, y, under(x, y, null), null, null);
   else if (t === "box" || t === "note" || t === "section" || t === "text") doing = place(t, x, y);
   else {
@@ -1109,6 +1140,32 @@ export function restack(front: boolean): void {
   const home = drawingNow(), all = [...items.values()].filter((i) => pieceOf(i.id) === home), chosen = [...selection].map((i) => items.get(i)!).sort((a, b) => a.z - b.z);
   const edge = front ? Math.max(...all.map((i) => i.z)) + 1 : Math.min(...all.map((i) => i.z)) - chosen.length;
   commit(chosen.map((i, k) => ({ set: i.id, to: { z: edge + k } })));
+}
+export type Edge = "left" | "centre" | "right" | "top" | "middle" | "bottom" | "across" | "down";
+/** What can be lined up: whole things. Arrows follow, and what is in a section or a box goes with it. */
+export const lineable = (): Item[] => {
+  const list = [...selection].map((id) => items.get(id)).filter((i): i is Item => !!i && i.kind !== "arrow");
+  const taken = new Set(list.flatMap((i) => carried([i.id]).filter((o) => o.id !== i.id).map((o) => o.id)));
+  return list.filter((i) => !taken.has(i.id));
+};
+/** Lines the chosen things up at an edge or their middle, or gives them equal gaps. */
+export function lineUp(how: Edge): void {
+  const list = lineable(), all = around(list);
+  if (!all || list.length < 2) return;
+  const to = new Map<string, Point>();
+  if (how === "across" || how === "down") {
+    const [at, size] = how === "across" ? (["x", "w"] as const) : (["y", "h"] as const);
+    const row = [...list].sort((a, b) => a[at] + a[size] / 2 - (b[at] + b[size] / 2)), gap = (all[size] - row.reduce((n, i) => n + i[size], 0)) / (row.length - 1);
+    let next = all[at];
+    for (const i of row) {
+      to.set(i.id, how === "across" ? [next - i.x, 0] : [0, next - i.y]);
+      next += i[size] + gap;
+    }
+  } else for (const i of list) to.set(i.id, {
+    left: [all.x - i.x, 0], centre: [all.x + (all.w - i.w) / 2 - i.x, 0], right: [right(all) - right(i), 0],
+    top: [0, all.y - i.y], middle: [0, all.y + (all.h - i.h) / 2 - i.y], bottom: [0, bottom(all) - bottom(i)],
+  }[how] as Point);
+  commit([...to].flatMap(([id, [dx, dy]]) => (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 ? [] : carried([id]).filter((i) => i.kind !== "arrow").map((i) => ({ set: i.id, to: { x: round(i.x + dx), y: round(i.y + dy) } })))));
 }
 export function toggleDone(): void {
   const chosen = [...selection].map((i) => items.get(i)!);

@@ -1,6 +1,7 @@
 //! The board as an SVG, and as a PNG for agents and for export.
 
 mod ground;
+pub mod layers;
 pub mod snug;
 
 use crate::facts::Sum;
@@ -666,7 +667,7 @@ fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Pa
     let words_in = if item.color == "ink" { paint.text.clone() } else { paint.words(&item.color) };
     match item.kind {
         Kind::Pen if item.is_plain() => plainly(out, item, &r, paint),
-        Kind::Box | Kind::Note if item.is_plain() => {
+        Kind::Box | Kind::Note if item.is_plain() && !layers::is(item) => {
             plainly(out, item, &r, paint);
             // Words on a colour of somebody's own are light or dark, whichever can be read.
             let ink = if item.color != "ink" { own_color(&item.color, true, paint) } else if item.fill.starts_with('#') { crate::paint::ink_on(&item.fill[..7]).into() } else if matches!(item.fill.as_str(), "" | "none" | "ink") { paint.text.clone() } else { paint.full_text().into() };
@@ -717,10 +718,13 @@ fn thing(out: &mut String, item: &Item, board: &Board, paint: &Paint, files: &Pa
                 let cut = paint.bent(item);
                 // A note is no leaf of paper here.
                 let kind = if crate::snug::is_row(item) { Kind::Box } else { item.kind };
-                body(out, (kind, item.shape), &r, &b, &item.id, cut.as_ref().unwrap_or(paint));
+                if layers::is(item) { layers::draw(out, item, &r, &b, paint) } else { body(out, (kind, item.shape), &r, &b, &item.id, cut.as_ref().unwrap_or(paint)) }
             }
             if crate::snug::is_row(item) {
                 snug::row(out, item, &r, &b, paint);
+            } else if layers::is(item) {
+                // Its words stand below it, on the ground.
+                words(out, item, &r, Inks { first: &paint.text, second: &paint.second, plate: true, strong: &paint.text }, paint);
             } else {
             words(out, item, &r, Inks { first: &b.text, second: &b.second, plate: item.style != Style::Fill, strong: &b.text }, paint);
             }

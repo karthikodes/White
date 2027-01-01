@@ -55,6 +55,15 @@ export function pop(by: HTMLElement, content: HTMLElement | HTMLElement[], side:
   by.setAttribute("aria-expanded", "true");
   popped.replaceChildren(...[content].flat());
   popped.hidden = false;
+  popped.classList.toggle("beside", !!by.closest("#dock") && !narrow());
+  // The dock stands at the left of a wide window, so what belongs to it opens beside it.
+  if (by.closest("#dock") && !narrow()) {
+    const d = by.closest("#dock")!.getBoundingClientRect(), b = by.getBoundingClientRect(), high = popped.offsetHeight;
+    popped.style.left = `${d.right + 12}px`;
+    popped.style.top = `${Math.max(12, Math.min(innerHeight - high - 12, b.top + b.height / 2 - high / 2))}px`;
+    popped.style.bottom = "auto";
+    return;
+  }
   // From the edge of the bar the button sits in, so the window never lies on it.
   const b = by.getBoundingClientRect(), p = popped.getBoundingClientRect(), bar = (by.closest("#dock, #bar, #talk form") ?? by).getBoundingClientRect();
   let y = side === "above" ? bar.top - p.height - 12 : bar.bottom + 12;

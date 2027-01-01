@@ -301,7 +301,9 @@ impl Form {
     pub fn start(&self) -> String {
         let look = |p: &Part| if p.look.is_empty() { String::new() } else { format!(" [{}]", p.look) };
         let parts = self.parts.iter().filter(|p| !has_gap(&p.name)).map(|p| format!("{}{}:", p.name, look(p)));
-        [format!("# {}", self.title)].into_iter().chain(parts).collect::<Vec<_>>().join("\n")
+        // Somebody who fills it in writes the name, so a gap in it would only stand in the way.
+        let title = self.title.split('<').next().unwrap_or("").trim_end_matches([' ', ':', ',']);
+        [format!("# {}", if title.is_empty() { &self.name } else { title })].into_iter().chain(parts).collect::<Vec<_>>().join("\n")
     }
 
     /// Everything in `<...>`, which somebody has to replace.

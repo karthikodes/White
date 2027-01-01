@@ -325,7 +325,7 @@ interface Kept {
 type Behind = { sides: [number, number]; aside: [number, number] } | null;
 export type Memory = Map<string, Kept>;
 
-const SHAPE_NUMBER: Record<string, number> = { rounded: 1, rectangle: 2, ellipse: 3, diamond: 4, pill: 5, cylinder: 6 };
+const SHAPE_NUMBER: Record<string, number> = { rounded: 1, rectangle: 2, ellipse: 3, diamond: 4, pill: 5, cylinder: 6, layer: 7, block: 8, neurons: 9 };
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 

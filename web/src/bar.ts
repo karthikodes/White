@@ -12,7 +12,7 @@ import { hasNumbers, isChart } from "./chart.ts";
 import { buttons, kindPop, numbersOpen, openNumbers } from "./numbers.ts";
 import { swatch } from "./dock.ts";
 import { listed, mark, restyle, startEditing } from "./edit.ts";
-import { boxUp, duplicate, isBusy, join, ownInside, removeChosen, restack, shareInside, takeOutOf, toggleDone, tool } from "./input.ts";
+import { boxUp, duplicate, isBusy, join, ownInside, removeChosen, restack, shareInside, takeOutOf, toggleDone, tool, lineable, lineUp, type Edge } from "./input.ts";
 import { enter, toggle } from "./levels.ts";
 import { openFile, pagesOf, showAll } from "./files.ts";
 import { copyLines, tidying } from "./more.ts";
@@ -105,6 +105,7 @@ export function drawBar(anew = false): void {
       () => restyle(ids(), { heads: ({ end: "both", both: "none", none: "end" } as const)[heads ?? "none"] })),
     only("arrow") && list.length === 1 && b("Write", "Write on it (Enter)", icon(LINES.write), () => startEditing(list[0]!.id)),
     !whole && !only("image", "arrow") && !list.some((i) => i.path) && b(only("pen") ? "Size" : "Text", only("pen") ? "Thickness" : "Size, font and marks of the words", icon(LINES.size), (e) => textPop(e, side)),
+    lineable().length > 1 && b("Line up", "Line them up, or give them equal gaps", icon("M4 3v14M7 5.5h9.5v3.2H7zM7 11.3h6v3.2H7z"), (e) => linesPop(e, side)),
     !only("arrow", "pen") && b("Connect", list.length > 1 ? "Join them with arrows" : "Join it to another item", icon(LINES.connect), join),
     !whole && !only("arrow", "pen") && b("Meaning", "Meaning, state and icon", meaning ? bullet(meaning) : icon(LINES.meaning), (e) => meaningPop(e, side)),
     (list.some((i) => i.meaning || i.done) || only("note")) && b("Done", "Done (X)", icon(LINES.done), toggleDone, { "aria-pressed": done }),
@@ -129,10 +130,10 @@ function placeBar(): void {
   }
   if (hide || narrow()) return;
   const [x, y] = toScreen(r.x + r.w / 2, r.y), low = toScreen(0, r.y + r.h)[1];
-  const w = bar.offsetWidth, tall = bar.offsetHeight, floor = $("#dock").getBoundingClientRect().top - 12;
+  const w = bar.offsetWidth, tall = bar.offsetHeight, floor = innerHeight - 16, wall = $("#dock").getBoundingClientRect().right + 12;
   let top = y - tall - 42;
   if (top < 66) top = low + 42 + tall < floor ? low + 42 : Math.max(66, y + 16);
-  bar.style.left = `${Math.max(14, Math.min(innerWidth - w - 14, x - w / 2))}px`;
+  bar.style.left = `${Math.max(wall, Math.min(innerWidth - w - 14, x - w / 2))}px`;
   bar.style.top = `${Math.min(top, floor - tall)}px`;
 }
 
@@ -333,6 +334,14 @@ export function linePop(by: HTMLElement, side: Side, i: Item, what: "row" | "col
     ...(isChart(i) && what === "row" ? [row(now === "aim" ? "Not lifted any more" : "Lift this one", set(now === "aim" ? null : "aim"))] : []),
     row(`Delete this ${name}`, () => (what === "row" ? removeRow(i) : removeColumn(i))),
   ], side);
+}
+const EDGES: [Edge, string, string][] = [
+  ["left", "Left edges", "M3.5 3v14M6.5 5.5h10v3h-10zM6.5 11.5h6v3h-6z"], ["centre", "Centres", "M10 3v14M5 5.5h10v3H5zM7 11.5h6v3H7z"], ["right", "Right edges", "M16.5 3v14M3.5 5.5h10v3h-10zM7.5 11.5h6v3h-6z"], ["across", "Equal gaps across", "M3 3.5v13M17 3.5v13M7.5 6h5v8h-5z"],
+  ["top", "Top edges", "M3 3.5h14M5.5 6.5h3v10h-3zM11.5 6.5h3v6h-3z"], ["middle", "Middles", "M3 10h14M5.5 5h3v10h-3zM11.5 7h3v6h-3z"], ["bottom", "Bottom edges", "M3 16.5h14M5.5 3.5h3v10h-3zM11.5 7.5h3v6h-3z"], ["down", "Equal gaps down", "M3.5 3h13M3.5 17h13M6 7.5h8v5H6z"],
+];
+function linesPop(by: HTMLElement, side: Side): void {
+  const cell = ([how, name, art]: (typeof EDGES)[number]) => h("button", { class: "cell", "aria-label": name, title: name, on: () => lineUp(how) }, icon(art));
+  pop(by, [h("div", { class: "cells" }, ...EDGES.slice(0, 4).map(cell)), h("div", { class: "cells" }, ...EDGES.slice(4).map(cell))], side);
 }
 function morePop(by: HTMLElement, side: Side): void {
   const one = chosen().length === 1 ? chosen()[0]! : null;

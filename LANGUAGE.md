@@ -130,6 +130,8 @@ Still open:
    These become notes. `- text` is a plain note, and `+ text` one that speaks for something, with a tick. Several after each other are one card. A sign is followed by a space, so `Paid?` is just a name.
 6. **Details go in brackets at the end,** in any order: `Orders [db]`, `Paid? [diamond, green]`, `Card provider [red, fill]`.
    - shape: `box` `rectangle` `ellipse` `diamond` `pill` `db`, and `frame`, a small picture of what goes in or comes out, with its name below
+   - the parts of a neural network are shapes too: `layer`, a plate seen from the side, `block`, one with stripes for several steps in one, and `neurons`. The higher a layer, the larger
+     its picture, and the wider, the more channels it has: `Conv 3 x 3 [layer, 48x192]`. `Conv [layer, x6]` draws six of them, one behind the other
    - kind: `note` `text`
    - meaning: `step` `system` `pain` `question` `decision` `idea` `task`
    - state: `done` `open`, and how far a thing is: `works` (there today), `partly`, `later` (not yet), `pick` (the one you suggest, also `suggested`). `hurts`
@@ -176,7 +178,7 @@ Still open:
    line at the top or beside each heading, and only what is used there. So nobody draws a legend by hand. `[green] means` alone takes it away.
 9. `---` alone on a line draws a line across the board, between what stands before and after it. On a compact board parts stand apart by themselves, and it does nothing.
 10. `# text` is the title of the board. On a compact board it stands on it, large: `# How a parcel travels: a line below it [cost $4, time 2 h, palette sunset]`, with its
-    numbers at the right. `[palette sunset]` may also be a line of its own: `night` `day` `sunset` `forest` `ocean` `sand`, any colour such as `#5B9DFF`, or `none`. On a page of a project it is also its name. `// text` is what the agent is doing right now, shown to the person.
+    numbers at the right. `[palette sunset]` may also be a line of its own: `night` `black` `day` `sunset` `forest` `ocean` `sand`, any colour such as `#5B9DFF`, or `none`. On a page of a project it is also its name. `// text` is what the agent is doing right now, shown to the person.
 11. Words that look like Chalk go in quotes: `"Ratio 3 -> 4"`. Inside quotes, `\"` is a quote and `\n` a new line.
 12. A line that starts with `--- ` ends the drawing. `look` writes one before what Chalk has no words for, such as what the person has
     selected, so its whole answer can be sent back and changes nothing.

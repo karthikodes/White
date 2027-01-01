@@ -120,7 +120,7 @@ on("link", () => app.linked && send({ t: "look", look: paint.key }));
 
 /** A palette and the colours it is known by: the ground, and three that stand on it. All of it is in src/palette.rs. */
 const PALETTES: Record<string, string[]> = {
-  night: ["Night", "#0F1224", "#46CFE0", "#6EA8FF", "#B793FF"], day: ["Day", "#FBFAF8", "#0F97AB", "#3D74E8", "#E8851C"], sunset: ["Sunset", "#2A1030", "#FFC15E", "#FF8A6B", "#FF6FA5"],
+  night: ["Night", "#0F1224", "#46CFE0", "#6EA8FF", "#B793FF"], black: ["Black", "#040508", "#46CFE0", "#6EA8FF", "#B793FF"], day: ["Day", "#FBFAF8", "#0F97AB", "#3D74E8", "#E8851C"], sunset: ["Sunset", "#2A1030", "#FFC15E", "#FF8A6B", "#FF6FA5"],
   forest: ["Forest", "#0D211B", "#E8B44C", "#A9D468", "#7FE0C4"], ocean: ["Ocean", "#07202E", "#FFA96B", "#5CC4F5", "#5FE0C0"], sand: ["Sand", "#F6EFE3", "#D9772B", "#3F7CAC", "#5B8C3A"],
 };
 /** For everybody on this board, as one step that can be undone. */

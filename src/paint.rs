@@ -158,7 +158,7 @@ pub fn mix(a: &str, b: &str, share_of_b: f64) -> String {
     let c = [0, 1, 2].map(|i| (x[i] + (y[i] - x[i]) * share_of_b).round().clamp(0.0, 255.0) as u8);
     format!("#{:02X}{:02X}{:02X}{}", c[0], c[1], c[2], veil(a))
 }
-fn brightness(c: &str) -> f64 {
+pub fn brightness(c: &str) -> f64 {
     let l = channels(c).map(|v| {
         let v = v / 255.0;
         if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }

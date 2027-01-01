@@ -18,7 +18,7 @@ macro_rules! words {
 }
 
 words!(Kind { Box = "box", Text = "text", Note = "note", Section = "section", Arrow = "arrow", Pen = "pen", Image = "image", Table = "table", Legend = "legend", Drawing = "drawing" });
-words!(Shape { Rounded = "rounded", Rectangle = "rectangle", Ellipse = "ellipse", Diamond = "diamond", Pill = "pill", Cylinder = "cylinder", Frame = "frame" });
+words!(Shape { Rounded = "rounded", Rectangle = "rectangle", Ellipse = "ellipse", Diamond = "diamond", Pill = "pill", Cylinder = "cylinder", Frame = "frame", Layer = "layer", Block = "block", Neurons = "neurons" });
 words!(Style {
     Fill = "fill", Outline = "outline", Dashed = "dashed", Bare = "bare",
     // How a table is shown as a chart.

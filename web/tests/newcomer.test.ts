@@ -51,7 +51,7 @@ test("by mouse: a flow of five boxes, a note that means something, colour, shape
   const button = (name: string) => press(`#dock .stop[aria-label="${name}"]`);
 
   await button("Box");
-  await click(160, 330);
+  await click(290, 330);
   const words = ["Order comes in", "Check stock", "Pack", "Send", "Say thanks"];
   await p.keyboard.type(words[0]!);
   for (const [k, w] of words.slice(1).entries()) {
@@ -276,7 +276,7 @@ test("two clicks make an arrow, and several chosen items are joined in one", asy
   await click("B");
   assert.deepEqual(await arrows(), ["A>D", "D>B"]);
   await p.mouse.click(1100, 500);
-  await p.mouse.move(40, 120);
+  await p.mouse.move(100, 110);
   await p.mouse.down();
   await p.mouse.move(1260, 330, { steps: 5 });
   await p.mouse.up();
@@ -489,7 +489,7 @@ test("three hints, each where it fits, gone with the next click, and never again
   await p.evaluate(() => (window as any).whiteboard.put([{ id: "d", kind: "box", text: "Shop", x: 300, y: 460, w: 144, h: 72 }, { id: "e", kind: "box", text: "Till", x: 700, y: 460, w: 144, h: 72 }]));
   await says("Ask an AI about this board");
   const ask = (await p.locator("#ask").boundingBox())!, over = (await hint.boundingBox())!;
-  assert.ok(over.y + over.height <= ask.y && over.x < ask.x + ask.width / 2 && over.x + over.width > ask.x + ask.width / 2, JSON.stringify({ ask, over }));
+  assert.ok(over.x >= ask.x + ask.width && over.y < ask.y + ask.height / 2 && over.y + over.height > ask.y + ask.height / 2, JSON.stringify({ ask, over }));
   // One that is never followed comes three times.
   for (let k = 0; k < 2; k++) {
     await p.mouse.click(200 + 90 * k, 700);

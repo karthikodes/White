@@ -5,6 +5,7 @@ import { blank, fontSize, heightFor, up } from "./look.ts";
 import { natural } from "./rich.ts";
 import { startEditing } from "./edit.ts";
 import { overview } from "./motion.ts";
+import { openTemplates } from "./templates.ts";
 import { app, ask, here, isEmpty, items, on, toWorld } from "./state.ts";
 
 /** Small boards of glass: `b` is a box, `a` the one thing to look at, `o` something for later, `s` a section, `l` a line. */
@@ -65,6 +66,7 @@ box.append(
     b.addEventListener("click", () => void (lines ? begin(name as Begin) : askFolder(b)));
     return b;
   })),
+  h("button", { id: "forms", class: "sign", on: (e: Event) => void openTemplates(e.currentTarget as HTMLElement) }, "All templates"),
   h("p", {}, h("span", { class: "mouse" }, "Or double click anywhere and write"), h("span", { class: "finger" }, "Or tap twice anywhere and write")),
 );
 export type Begin = "Flow" | "Mind map" | "Architecture" | "Pros and cons" | "Plan";

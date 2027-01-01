@@ -3,6 +3,7 @@ import { height, rows } from "./rich.ts";
 import { isChart } from "./chart.ts";
 import { leastHigh } from "./plot.ts";
 import { grid } from "./table.ts";
+import { isLayer, layerHeight, layerInsets } from "./layers.ts";
 import { isLiteral, letters, high, roleOf } from "./free.ts";
 import { SMALL, headingSize, figuresWide, isTitle, pillOf, snugSides, snugTitle } from "./snug.ts";
 import icons from "../../shared/icons.json" with { type: "json" };
@@ -11,7 +12,7 @@ import widths from "../../shared/metrics.json" with { type: "json" };
 
 export type Kind = "box" | "text" | "note" | "section" | "arrow" | "pen" | "image" | "table" | "legend" | "drawing";
 export type Heads = "end" | "both" | "none";
-export type Shape = "rounded" | "rectangle" | "ellipse" | "diamond" | "pill" | "cylinder" | "frame";
+export type Shape = "rounded" | "rectangle" | "ellipse" | "diamond" | "pill" | "cylinder" | "frame" | "layer" | "block" | "neurons";
 export type Style = "fill" | "outline" | "dashed" | "bare"
   // How a table is shown as a chart.
   | "bars" | "columns" | "stacked" | "line" | "share" | "ring" | "dots" | "waterfall" | "number" | "compare" | "chart"
@@ -101,7 +102,7 @@ export interface Item extends Rect {
 export type Fields = Partial<Item>;
 
 export const LOOK = data;
-export const SHAPES: Shape[] = ["rounded", "rectangle", "pill", "ellipse", "diamond", "cylinder"];
+export const SHAPES: Shape[] = ["rounded", "rectangle", "pill", "ellipse", "diamond", "cylinder", "layer", "block", "neurons"];
 export const MEANINGS = Object.keys(data.meanings) as Meaning[];
 export const COLORS = data.colors;
 export const STATES = Object.keys(data.states) as State[];
@@ -307,6 +308,7 @@ export const lid = (r: Rect) => Math.min(Math.max(6, Math.min(15, r.w * 0.07)), 
 export function insets(i: Item, r: Rect = i): [number, number, number] {
   if (i.kind === "note") return [16, 14, 14];
   if (i.kind !== "box") return [0, 0, 0];
+  if (isLayer(i)) return layerInsets(i, r);
   switch (i.shape) {
     case "pill": return [Math.min(r.h / 2, 26), 12, 12];
     case "ellipse": return [r.w * 0.147 + 4, r.h * 0.147 + 2, r.h * 0.147 + 2];
@@ -329,6 +331,7 @@ export function heightFor(i: Item): number {
   if (isChart(i)) return Math.max(i.h, leastHigh(i));
   if (i.kind === "table") return Math.ceil(grid(i).ys.at(-1)!);
   if (isLiteral(i)) return high(i.text, letters(i)![0]);
+  if (isLayer(i)) return layerHeight(i);
   const [left, right, top, bottom] = sidesOf(i, { x: 0, y: 0, w: i.w, h: 1000 }), title = isTitle(i);
   let words = height(rows(i, i.w - left - right - (title ? figuresWide(i) : 0)));
   if (title && Object.keys(i.facts ?? {}).length) words = Math.max(words, 48);

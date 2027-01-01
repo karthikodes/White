@@ -1,5 +1,6 @@
 //! Sizes and letter widths. The page reads the same files, so both draw alike. Colours are in `paint.rs`.
 
+use crate::draw::layers;
 use crate::model::{Font, Item, Kind, Rect, Shape, Size, Style};
 use crate::rich;
 use crate::table;
@@ -286,12 +287,13 @@ pub fn lid(rect: &Rect) -> f64 {
 pub fn insets(item: &Item) -> (f64, f64, f64) {
     let r = item.rect();
     match item.kind {
+        _ if layers::is(item) => layers::insets(item),
         Kind::Box => match item.shape {
             Shape::Rounded | Shape::Rectangle => (14.0, 13.75, 13.75),
             Shape::Pill => ((r.h / 2.0).min(26.0), 12.0, 12.0),
             Shape::Ellipse => (r.w * 0.147 + 4.0, r.h * 0.147 + 2.0, r.h * 0.147 + 2.0),
             Shape::Diamond => (r.w * 0.25, r.h * 0.25, r.h * 0.25),
-            Shape::Frame => (14.0, 13.75, 13.75),
+            Shape::Frame | Shape::Layer | Shape::Block | Shape::Neurons => (14.0, 13.75, 13.75),
             Shape::Cylinder => (14.0, lid(&r) * 2.0 + 9.0, lid(&r) + 8.0),
         },
         Kind::Note => (16.0, 14.0, 14.0),
@@ -312,6 +314,9 @@ pub fn height_for(item: &Item) -> f64 {
     }
     if item.kind == Kind::Table {
         return table::grid(item).ys.last().copied().unwrap_or(0.0).ceil();
+    }
+    if layers::is(item) {
+        return layers::height_for(item);
     }
     // Some shapes have more room at the edges the taller they are, so ask as if it were tall.
     let (left, right, top, bottom) = sides(&Item { h: 1000.0, text: String::new(), points: vec![], ..item.clone() });
@@ -343,6 +348,11 @@ pub fn fit(item: &mut Item, keep_width: bool) {
             table::widen(item);
         }
         item.h = height_for(item);
+        return;
+    }
+    if layers::is(item) {
+        item.w = if keep_width { item.w } else { up(layers::usual_width(item), 24.0) };
+        item.h = up(layers::USUAL + layers::below(item), 24.0);
         return;
     }
     let size = font_size(item.kind, item.size) / if item.kind == Kind::Box { 16.5 } else { 15.5 };

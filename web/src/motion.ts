@@ -267,7 +267,7 @@ const talk = document.querySelector("#talk")!;
 /** Space the controls take at each edge, so nothing important hides under them. */
 export function margins(): { top: number; right: number; bottom: number; left: number } {
   const chat = innerHeight - talk.getBoundingClientRect().top + 22;
-  return innerWidth < 720 ? { top: 76, right: 24, bottom: Math.max(110, chat), left: 24 } : { top: document.querySelector("#tabs")!.getBoundingClientRect().height ? 106 : 84, right: 64, bottom: Math.max(126, chat), left: 64 };
+  return innerWidth < 720 ? { top: 76, right: 24, bottom: Math.max(110, chat), left: 24 } : { top: document.querySelector("#tabs")!.getBoundingClientRect().height ? 106 : 84, right: 64, bottom: Math.max(96, chat), left: document.querySelector("#dock")!.getBoundingClientRect().right + 34 };
 }
 function zoomFor(area: Rect): number {
   const m = margins();

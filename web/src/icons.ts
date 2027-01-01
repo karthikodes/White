@@ -8,6 +8,9 @@ export const SHAPE_ICONS: Record<Shape, string> = {
   pill: `<rect x="2" y="5.5" width="16" height="9" rx="4.5"/>`,
   ellipse: `<ellipse cx="10" cy="10" rx="8" ry="5.8"/>`,
   diamond: `<path d="M10 2.6 17.8 10 10 17.4 2.2 10z"/>`,
+  layer: `<path d="M6.5 6.5h3.4v11H6.5zM6.5 6.5l3.6-4h3.4l-3.6 4M13.5 2.5v11l-3.6 4"/>`,
+  block: `<path d="M5.5 6.5h5v11h-5zM5.5 6.5l3.6-4h5l-3.6 4M14.1 2.5v11l-3.6 4M5.5 10.2l5-1.6M5.5 13.6l5-1.6"/>`,
+  neurons: `<circle cx="4" cy="6.5" r="1.7"/><circle cx="4" cy="13.5" r="1.7"/><circle cx="16" cy="10" r="1.7"/><circle cx="10" cy="3.8" r="1.7"/><circle cx="10" cy="10" r="1.7"/><circle cx="10" cy="16.2" r="1.7"/><path d="M5.5 5.8l3-1.2M5.5 7.3l3 2M5.5 12.7l3-2M5.5 14.2l3 1.2M11.5 4.7l3.2 4.2M11.7 10h2.6M11.5 15.3l3.2-4.2"/>`,
   frame: `<rect x="3" y="3.2" width="14" height="9.4" rx="2.4"/><path d="M6 16.4h8"/>`,
   cylinder: `<path d="M4 5.6c0-1.6 2.7-2.6 6-2.6s6 1 6 2.6v8.8c0 1.6-2.7 2.6-6 2.6s-6-1-6-2.6zM4 5.6c0 1.6 2.7 2.6 6 2.6s6-1 6-2.6"/>`,
 };
@@ -49,6 +52,7 @@ export const LINES = {
 
 /** The dock, on the same square of 20. Lines in the colour of the words, never coloured. */
 export const ART: Record<string, string> = {
+  eraser: "M11.8 3.6 17 8.8l-7.4 7.4H6.4L3 12.8zM7.6 7.8l5.2 5.2M9.6 16.2H17",
   select: "M4.2 3.4 16.6 8.3l-5.4 1.8-2.1 5.5z",
   section: `<path d="M3 3.2h6.5"/><rect x="2.6" y="6.2" width="14.8" height="11" rx="3"/>`,
   arrow: "M3.8 16.2 15.8 4.2M8.6 4.2h7.2v7.2",

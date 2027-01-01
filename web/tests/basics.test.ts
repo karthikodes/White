@@ -157,7 +157,7 @@ for (const [look, w, h] of [["day", 1280, 800], ["night", 1280, 800], ["notebook
     await does("Insert has the rest, and finds it by a word", async () => {
       const was = overlaps(await all(p));
       await dock("Insert");
-      assert.deepEqual(await p.locator("#pop .thing b").allInnerTexts(), ["File", "Table", "Section", "Heading", "Checklist", "Chart", "Line"]);
+      assert.deepEqual(await p.locator("#pop .thing b").allInnerTexts(), ["Template", "File", "Table", "Section", "Heading", "Checklist", "Chart", "Line"]);
       await p.fill('#pop [aria-label="Find something to insert"]', "todo");
       assert.deepEqual(await p.locator("#pop .thing b").allInnerTexts(), ["Checklist"]);
       await p.keyboard.press("Enter");
@@ -179,7 +179,7 @@ for (const [look, w, h] of [["day", 1280, 800], ["night", 1280, 800], ["notebook
       await pause(600);
       // Everything can be seen, and nothing lies under the dock.
       const low = await p.evaluate(() => { const { items, view: v } = (window as any).whiteboard; return Math.max(...[...items.values()].filter((i: any) => i.kind !== "arrow").map((i: any) => (i.y + i.h - v.y) * v.zoom)); });
-      assert.ok(low <= (await p.locator("#dock").boundingBox())!.y, `${low}`);
+      assert.ok(low <= (small ? (await p.locator("#dock").boundingBox())!.y : h), `${low}`);
     });
     await does("Tidy shows first, covers nothing, and leaves nothing on top of something else", async () => {
       await dock("Tidy");
@@ -201,7 +201,7 @@ for (const [look, w, h] of [["day", 1280, 800], ["night", 1280, 800], ["notebook
       const keys = p.getByRole("dialog", { name: "Shortcuts" });
       await keys.waitFor();
       const [k, dock] = [(await keys.boundingBox())!, (await p.locator("#dock").boundingBox())!];
-      assert.ok(k.y > 0 && k.y + k.height <= dock.y, `${k.y + k.height} and ${dock.y}`);
+      assert.ok(k.y > 0 && k.y + k.height <= h && k.x >= dock.x + dock.width, `${k.x} and ${dock.x + dock.width}`);
       assert.equal(await keys.evaluate((e) => e.scrollHeight > e.clientHeight + 1), false);
       await p.keyboard.press("?");
       await keys.waitFor({ state: "hidden" });

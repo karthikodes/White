@@ -11,6 +11,7 @@ import { arrive } from "./motion.ts";
 import type { ChartKind } from "./chart.ts";
 import { example, kindThings, kinds, openNumbers } from "./numbers.ts";
 import { more } from "./palette.ts";
+import { openTemplates } from "./templates.ts";
 import { load, saved, tiles, type Saved } from "./styles.ts";
 import { commit, newId, select, toWorld } from "./state.ts";
 
@@ -38,6 +39,7 @@ function put(i: Item, least = 0): void {
   startEditing(i.id, { gesture });
 }
 const THINGS: Thing[] = [
+  { name: "Template", about: "a ready form: plan, SWOT, roadmap", also: "framework form start kanban canvas retro", art: "M3 3.5h14v4H3zM3 10.5h6v6H3zM12 10.5h5v6h-5z", act: () => void openTemplates(by ?? document.querySelector<HTMLElement>('#dock [aria-label="Insert"]')!) },
   { name: "File", about: "a picture, a PDF, or any other", also: "picture image photo pdf document upload excel word csv", art: ART.picture!, act: () => chooseFiles() },
   { name: "Table", about: "rows and columns, also from a spreadsheet", also: "cells grid spreadsheet excel", art: ART.table!, act: () => sizes() },
   { name: "Section", about: "a frame with a name around things", also: "group frame area", art: ART.section!, act: () => pick("section") },

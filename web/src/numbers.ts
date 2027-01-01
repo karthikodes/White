@@ -331,7 +331,7 @@ function place(first = false): void {
   }
   Object.assign(sheet.style, { bottom: "auto", height: "auto" });
   const [x, y] = toScreen(i.x, i.y), [right, bottom] = toScreen(i.x + i.w, i.y + i.h), w = sheet.offsetWidth, tall = sheet.offsetHeight, m = 14, gap = 24;
-  const floor = document.querySelector("#dock")!.getBoundingClientRect().top - 12;
+  const floor = innerHeight - 16;
   let left = right + gap;
   if (left + w > innerWidth - m && x - gap - w >= m) left = x - gap - w;
   else if (left + w > innerWidth - m && first) {

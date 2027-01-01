@@ -1408,7 +1408,7 @@ fn language_md_says_all_that_there_is() {
     assert_eq!(missing, Vec::<String>::new());
     // And all that every agent is told in the text of the tool.
     let rules = crate::tools::RULES;
-    let bracket = rules.split_once("details, also of known items: ").unwrap().1.split_once('\n').unwrap().0;
+    let bracket = rules.split_once("details, known ones too: ").unwrap().1.split_once('\n').unwrap().0;
     for w in bracket.split([',', ' ']).filter(|w| w.len() > 2 && !["colour", "Backend", "right", "page", "the", "same", "size", "(inside)"].contains(w)) {
         assert!(md.contains(&format!("`{w}")) || md.contains(&format!("{w}`")), "{w}");
     }

@@ -1,7 +1,7 @@
 // The dock: everything common, one click each. A click takes a tool, a drag carries the item to the board.
 import { COLORS, SHAPES, type Kind, type Size } from "./look.ts";
 import { inLine, tone } from "./paint.ts";
-import { $, close, finger, h, html, icon, kept, keep, pop } from "./dom.ts";
+import { $, close, finger, narrow, h, html, icon, kept, keep, pop } from "./dom.ts";
 import { ARROWS, ART, LINES, SHAPE_ICONS, arrowArt } from "./icons.ts";
 import { carry, pick, tool, type Tool } from "./input.ts";
 import { chat } from "./chat.ts";
@@ -47,11 +47,12 @@ const colors = (kind: Kind) => cells(...COLORS.map((c) => cell(c, swatch(c), (to
   kind === "pen" ? open("pen") : close();
 })));
 const WIDTHS: [Size, string, number][] = [["s", "Thin", 2], ["m", "Medium", 3.5], ["l", "Thick", 7], ["xl", "Very thick", 12]];
+const eraser = () => [h("hr"), cell("Eraser", icon(ART.eraser!), tool.now === "eraser", () => { pick("eraser"); close(); })];
 const widths = () => cells(...WIDTHS.map(([s, name, w]) => cell(name, html(`<svg viewBox="0 0 32 32"><path d="M6 20c5-9 9 5 20-7" fill="none" stroke="${inLine(tool.color.pen ?? "ink")}" stroke-width="${w}" stroke-linecap="round"/></svg>`), tool.pen === s, () => {
   tool.pen = s;
   pick("pen");
   open("pen");
-})));
+})), ...eraser());
 const arrows = () => cells(...ARROWS.map(([name, heads, style, d]) => cell(name, html(arrowArt(d)), tool.arrow.heads === heads && tool.arrow.style === style, () => {
   tool.arrow = { heads, style };
   pick("arrow");
@@ -88,7 +89,7 @@ function carried(b: HTMLElement, kind: Parameters<typeof carry>[0]): void {
   b.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     let load: ReturnType<typeof carry> | null = null;
-    const over = (m: PointerEvent) => m.clientY > dock.getBoundingClientRect().top - 6;
+    const over = (m: PointerEvent) => { const d = dock.getBoundingClientRect(); return narrow() ? m.clientY > d.top - 6 : m.clientX < d.right + 6; };
     const move = (m: PointerEvent) => {
       // On a phone a finger along the dock scrolls it. Up and out of it carries.
       if (!load && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 8 && !over(m)) {
@@ -121,7 +122,7 @@ export function drawDock(): void {
       drawn.set(s.id, art);
       b.firstElementChild!.replaceChildren(icon(art));
     }
-    if (TOOLS.includes(s)) b.setAttribute("aria-pressed", String(tool.now === s.id || (s.id === "select" && (tool.now === "hand" || tool.now === "point"))));
+    if (TOOLS.includes(s)) b.setAttribute("aria-pressed", String(tool.now === s.id || (s.id === "select" && (tool.now === "hand" || tool.now === "point")) || (s.id === "pen" && tool.now === "eraser")));
   }
 }
 tool.changed = () => {
@@ -131,7 +132,7 @@ tool.changed = () => {
   document.body.classList.toggle("armed", tool.now !== "select");
   if (tool.from) open("arrow");
   const says = SAYS[tool.now] ?? (tool.now === "text" && tool.size === "l" ? "Click where the heading goes" : "");
-  if (says) pop(made.get("insert")!, [hint(says)], "above", true);
+  if (says) pop(made.get(tool.now === "eraser" ? "pen" : "insert")!, [hint(says)], "above", true);
 };
 
 // Words under the drawings, for as long as somebody wants them
@@ -144,6 +145,6 @@ function dressed(): void {
 dressed();
 on("chat", () => made.get("ask")!.setAttribute("aria-expanded", String(chat.isOpen)));
 /** A tool that has no button of its own says what to do in a line above the dock. */
-const SAYS: Partial<Record<Tool, string>> = { section: "Drag a frame around things, or click" };
+const SAYS: Partial<Record<Tool, string>> = { section: "Drag a frame around things, or click", eraser: "Drag over pen lines to wipe them out" };
 /** The same as the buttons, for the search box. */
 export const stops = TOOLS;

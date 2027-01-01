@@ -193,6 +193,10 @@ fn detail(word: &str) -> Option<Vec<(&'static str, Value)>> {
         "diamond" => return shape(Shape::Diamond),
         "pill" => return shape(Shape::Pill),
         "db" | "database" | "cylinder" => return shape(Shape::Cylinder),
+        // The parts of a neural network.
+        "layer" | "plate" => return shape(Shape::Layer),
+        "block" => return shape(Shape::Block),
+        "neurons" | "neural net" | "neural network" => return shape(Shape::Neurons),
         // A small picture of what goes in or comes out.
         "frame" => return shape(Shape::Frame),
         "list" | "numbered" | "numbered list" => return Some(vec![("lay", json!("list"))]),

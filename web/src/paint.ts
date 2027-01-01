@@ -45,7 +45,7 @@ export function mix(a: string, b: string, share: number): string {
   const [p, q] = [channels(a), channels(b)];
   return ("#" + p.map((v, k) => Math.max(0, Math.min(255, Math.round(v + (q[k]! - v) * share))).toString(16).padStart(2, "0")).join("") + a.slice(7)).toUpperCase();
 }
-function brightness(hex: string): number {
+export function brightness(hex: string): number {
   const l = channels(hex).map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return 0.2126 * l[0]! + 0.7152 * l[1]! + 0.0722 * l[2]!;
 }

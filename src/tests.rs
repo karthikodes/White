@@ -703,6 +703,25 @@ fn the_page_and_the_program_agree() {
         cases.push(json!({ "items": b.in_order().iter().map(|i| i.fields()).collect::<Vec<_>>(), "routes": routes, "pauses": pauses, "heights": heights, "open": b.walls }));
     }
     assert!(paused >= 5, "{paused} lines pause behind a name");
+    // The parts of a network. Their words stand below them and may be wider than they are.
+    let (mut b, mut heights) = (Board::default(), serde_json::Map::new());
+    for (k, shape) in ["layer", "block", "neurons"].iter().enumerate() {
+        for (j, text) in ["", "Conv", "Conv 3 x 3\n64 channels, and a few words more"].iter().enumerate() {
+            let mut i = Item::new(&format!("n{k}{j}"), Kind::Box);
+            (i.x, i.y, i.text) = (k as f64 * 300.0, j as f64 * 200.0, text.to_string());
+            [("shape", json!(shape)), ("times", json!(j * 3))].iter().for_each(|(k, v)| i.set(k, v).unwrap());
+            crate::look::fit(&mut i, false);
+            heights.insert(i.id.clone(), json!(crate::look::height_for(&i)));
+            b.items.insert(i.id.clone(), i);
+        }
+    }
+    cases.push(json!({ "items": b.in_order().iter().map(|i| i.fields()).collect::<Vec<_>>(), "routes": {}, "pauses": {}, "heights": heights, "open": [] }));
+    let plates: Vec<Value> = [(40.0, 117.0, 1), (200.0, 117.0, 6), (20.0, 300.0, 1), (60.0, 300.0, 12), (500.0, 40.0, 40)]
+        .map(|(w, h, times)| {
+            let (p, (dots, r)) = (crate::draw::layers::plates(w, h, times), crate::draw::layers::neurons(w, h));
+            json!({ "w": w, "h": h, "times": times, "plates": [n(p.high), n(p.thick), n(p.back), n(p.up), p.count], "dots": dots.iter().map(|c| c.iter().map(|d| [n(d.0), n(d.1)]).collect::<Vec<_>>()).collect::<Vec<_>>(), "r": n(r) })
+        })
+        .into();
     // Words with Markdown in them: every row, and where each piece of it stands.
     let pieces = [
         "Orders", "**now** and then", "~~old~~ prices :cart: now", "==look here==", "run `cargo test`", "see [the page](https://example.com/a)", "https://example.com/very/long.",
@@ -740,7 +759,7 @@ fn the_page_and_the_program_agree() {
     }
     let paints = json!({ "items": worn.iter().map(Item::fields).collect::<Vec<_>>(), "looks": crate::paint::table(&worn) });
     let paints = serde_json::to_string(&paints).unwrap().replace("},\"", "},\n\"");
-    let text = format!("{{\"paints\":{paints},\n\"rich\":[\n{}\n],\n\"cases\":[\n{}\n]}}\n", rich.iter().map(Value::to_string).collect::<Vec<_>>().join(",\n"), cases.iter().map(Value::to_string).collect::<Vec<_>>().join(",\n"));
+    let text = format!("{{\"paints\":{paints},\n\"rich\":[\n{}\n],\n\"parts\":[\n{}\n],\n\"cases\":[\n{}\n]}}\n", rich.iter().map(Value::to_string).collect::<Vec<_>>().join(",\n"), plates.iter().map(Value::to_string).collect::<Vec<_>>().join(",\n"), cases.iter().map(Value::to_string).collect::<Vec<_>>().join(",\n"));
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/web/tests/shared-cases.json");
     if std::env::var("UPDATE").is_ok() {
         std::fs::write(path, &text).unwrap();

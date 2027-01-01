@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { blank, heightFor, type Fields, type Item } from "../src/look.ts";
 import { LOOKS, badgeOf, bodyOf, full, inLine, inWords, setPaint, tone, wash, type LookName } from "../src/paint.ts";
+import { neurons, plates } from "../src/layers.ts";
 import { rows } from "../src/rich.ts";
 import { routes } from "../src/route.ts";
 
@@ -15,7 +16,7 @@ interface Case {
   heights: Record<string, number>;
   open: string[];
 }
-const { cases, paints, rich } = JSON.parse(readFileSync(new URL("./shared-cases.json", import.meta.url), "utf8")) as { cases: Case[]; rich: { item: Fields; room: number; rows: [number, number, number, number, string, [string, number, number, string | null][]][] }[]; paints: { items: Fields[]; looks: Record<LookName, { inks: Record<string, string[]>; worn: unknown[][] }> } };
+const { cases, paints, parts, rich } = JSON.parse(readFileSync(new URL("./shared-cases.json", import.meta.url), "utf8")) as { cases: Case[]; parts: { w: number; h: number; times: number; plates: number[]; dots: [number, number][][]; r: number }[]; rich: { item: Fields; room: number; rows: [number, number, number, number, string, [string, number, number, string | null][]][] }[]; paints: { items: Fields[]; looks: Record<LookName, { inks: Record<string, string[]>; worn: unknown[][] }> } };
 const n = (v: number) => (Math.sign(v) * Math.round(Math.abs(v) * 100)) / 100;
 
 test("two items that almost touch still have an arrow with two ends", () => {
@@ -51,6 +52,14 @@ test("words break into lines at the same places", () => {
       if (f.kind !== "box" && f.kind !== "table") continue;
       assert.equal(heightFor({ ...blank(f.id!, f.kind), ...f } as Item), c.heights[f.id!]);
     }
+  }
+});
+
+test("the parts of a neural network look the same in the page and in the program", () => {
+  for (const p of parts) {
+    const q = plates(p.w, p.h, p.times), [dots, r] = neurons(p.w, p.h);
+    assert.deepEqual([...[q.high, q.thick, q.back, q.up].map(n), q.count], p.plates);
+    assert.deepEqual([dots.map((c) => c.map((d) => d.map(n))), n(r)], [p.dots, p.r]);
   }
 });
 

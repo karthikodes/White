@@ -35,7 +35,7 @@ Steps [list]:  numbered
 inside Orders:  the inside of a box, indented, for detail, nine on a level. From elsewhere: Orders / Cache
 ! pain  ? question  = decision  * idea  [ ] task  [x] done task  - note  + good
 API: one short line under its name
-Orders [db, icon cart]  details, also of known items: diamond pill db frame, a colour, \
+Orders [db, icon cart]  details, known ones too: diamond pill db layer frame, a colour, \
 dashed, works partly later pick hurts done, in Backend, on the page, right of X
 Layer [x6, memory 4 GB]  six. White adds up each box and section, never you. \
 A limit: Backend [memory 9 GB]

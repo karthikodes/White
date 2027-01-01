@@ -1,4 +1,4 @@
-//! The palettes of a whole board: six with a name, and one from any colour somebody picks. A palette is a few colours. The rest of
+//! The palettes of a whole board: seven with a name, and one from any colour somebody picks. A palette is a few colours. The rest of
 //! a look follows from them here, and the page gets it ready made.
 
 use crate::paint::{Paint, contrast, mix};
@@ -28,7 +28,7 @@ struct Few {
     /// orange, blue, violet, green, teal, yellow, red.
     tones: [String; 7],
 }
-pub const NAMES: &[&str] = &["night", "day", "sunset", "forest", "ocean", "sand"];
+pub const NAMES: &[&str] = &["night", "black", "day", "sunset", "forest", "ocean", "sand"];
 const TONES: [&str; 7] = ["orange", "blue", "violet", "green", "teal", "yellow", "red"];
 
 #[allow(clippy::too_many_arguments)]
@@ -44,6 +44,8 @@ fn named(name: &str) -> Option<Few> {
     let at = |p: (f64, f64, f64, f64), c| (p.0, p.1, p.2, p.3, c);
     Some(match name {
         "night" => few(name, "#0F1224", [at(above, "#2B2F6B"), at(below, "#123C4A")], "#F3F4FB", "#A6ABC8", "#FFFFFF0D", "#FFFFFF1C", "#141833", 0.26, ["#F7D65A", "#2A2205"],
+            ["#FFB457", "#6EA8FF", "#B793FF", "#4FD8A0", "#46CFE0", "#F7D65A", "#FF8B80"]),
+        "black" => few(name, "#040508", [at(above, "#0D0F1C"), at(below, "#07110F")], "#F3F4FB", "#A6ABC8", "#FFFFFF0B", "#FFFFFF1F", "#0C0E16", 0.26, ["#F7D65A", "#2A2205"],
             ["#FFB457", "#6EA8FF", "#B793FF", "#4FD8A0", "#46CFE0", "#F7D65A", "#FF8B80"]),
         "day" => few(name, "#FBFAF8", [at(above, "#E3E6FF"), at(below, "#FFE9DA")], "#1D2140", "#5F6585", "#FFFFFFB8", "#1D214018", "#FFFFFF", 0.13, ["#2A2F5C", "#FFFFFF"],
             ["#E8851C", "#3D74E8", "#8A55E0", "#179A68", "#0F97AB", "#B98A00", "#DB4C3F"]),

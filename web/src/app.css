@@ -200,6 +200,7 @@ header > * { pointer-events: auto; }
 #pop .icons { display: grid; grid-template-columns: repeat(8, 38px); gap: 2px; max-height: 210px; overflow: auto; margin-top: 6px; }
 #pop .icons .cell { width: 38px; height: 38px; }
 #pop .cells { display: flex; gap: 3px; justify-content: center; }
+#pop .cells hr { width: 1px; height: 24px; margin: 8px 6px; }
 #pop .cells + .cells { margin-top: 7px; }
 #pop .cell { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--small); }
 #pop .cell svg[viewBox="0 0 32 32"] { width: 30px; height: 30px; }
@@ -362,6 +363,7 @@ form[data-voice="listening"] #say { color: var(--soft); }
 #hint { position: fixed; z-index: 3; max-width: calc(100vw - 20px); padding: 7px 12px; border-radius: 10px; background: var(--text); color: var(--board); font-weight: 500; font-size: 13.5px; pointer-events: none; animation: rise .22s ease-out; }
 #hint::after { content: ""; position: absolute; left: var(--at); top: -4px; width: 10px; height: 10px; margin-left: -5px; border-radius: 2px; background: inherit; rotate: 45deg; }
 #hint[data-above]::after { top: auto; bottom: -4px; }
+#hint[data-beside]::after { left: -1px; top: calc(50% - 5px); bottom: auto; }
 
 /* Tidying is only tried out until somebody says keep. */
 /* It stands where the dock is, so it covers nothing of what it tidied. */
@@ -537,6 +539,53 @@ body:has(#trial:not([hidden])) #dock { visibility: hidden; }
   .start { padding: 14px 10px 11px; gap: 8px; font-size: 15px; }
   #empty p { font-size: 15px; }
 }
+/* In a wide window the dock stands at the left, and everything that belonged above it opens beside it. */
+@media (min-width: 720px) {
+  #dock { left: 16px; top: 50%; bottom: auto; transform: translateY(-50%); flex-direction: column; }
+  .group { flex-direction: column; }
+  .group + .group { margin: 7px 0 0; padding: 8px 0 0; }
+  .group + .group::before { left: 10px; right: 10px; top: 0; bottom: auto; width: auto; height: 1px; }
+  .stop, #ask { min-width: 58px; }
+  #ask { margin: 5px 0 0; }
+  .tip { left: calc(100% + 14px); bottom: auto; top: 50%; transform: translate(-4px, -50%); }
+  #talk, #dock.bare ~ #talk { bottom: max(18px, env(safe-area-inset-bottom)); width: min(640px, calc(100vw - 220px)); }
+  #empty { padding-bottom: 40px; }
+  body:has(#trial:not([hidden])) #dock, .numbered #dock { visibility: visible; }
+}
+@media (min-width: 720px) and (hover: hover) { .stop:hover:not([aria-expanded="true"]) .tip { transform: translate(0, -50%); } }
+/* A low window has no room for the words under the drawings. Pointing at one says them. */
+@media (min-width: 720px) and (max-height: 660px) {
+  #dock .word { display: none; }
+  #dock .stop { min-width: 44px; padding: 9px 6px; }
+  #dock:not(.bare) .tip b, #dock:not(.bare) .tip:not(:has(kbd)) { display: inline; }
+}
+@media (min-width: 720px) and (max-height: 460px) { #dock .stop { padding: 5px 6px; } }
+
+/* Beside the dock a tray is narrow, so the board one wants to draw on stays free. */
+#pop.beside .cells { display: grid; grid-template-columns: repeat(2, 40px); justify-content: center; }
+#pop.beside .cells hr { display: none; }
+#pop.beside:not(:has(.things, .forms, .kinds, .size)) { min-width: 0; max-width: 142px; }
+#pop.beside .hint { line-height: 1.35; }
+
+#map { position: fixed; z-index: 2; right: 18px; bottom: calc(max(18px, env(safe-area-inset-bottom)) + 50px); padding: 5px; border-radius: 16px; line-height: 0; }
+#map[hidden] { display: none; }
+#map canvas { width: 212px; height: 138px; border-radius: 11px; cursor: pointer; touch-action: none; }
+#levels:not([hidden]) ~ #map { bottom: calc(max(18px, env(safe-area-inset-bottom)) + 100px); }
+#where .i { width: 18px; height: 18px; }
+#zoom #where { min-width: 34px; margin-left: 2px; }
+#where[aria-pressed="true"] { background: var(--hover); }
+@media (max-width: 1079px) { #map { bottom: max(18px, env(safe-area-inset-bottom)); } }
+@media (max-width: 719px) { #map { display: none; } }
+
+#forms { pointer-events: auto; height: 38px; padding: 0 18px; border-radius: 19px; font-weight: 500; font-size: 15px; }
+#forms:hover { background: var(--panel); }
+#empty.inside #forms, #empty.waits #forms { display: none; }
+#pop:has(.forms) { max-width: calc(100vw - 20px); overflow: hidden; }
+#pop .forms { display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 2px; width: min(580px, calc(100vw - 50px)); height: min(430px, calc(100dvh - 190px)); overflow: auto; }
+#pop .forms h3, #pop .forms p { grid-column: 1 / -1; }
+#pop .forms h3:not(:first-child) { margin-top: 14px; }
+#pop .forms .thing { align-items: start; }
+@media (max-width: 719px) { #pop .forms { grid-template-columns: 1fr; } }
 @media (max-width: 719px) and (max-height: 620px) { .start svg { max-width: 104px; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

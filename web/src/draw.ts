@@ -1,13 +1,14 @@
 // Draws the board on the canvas. The SVG export in src/draw.rs draws the same shapes.
 import { shown, waysToSay } from "./facts.ts";
 import { headsOf, isLiteral, isPlain, letters, pathOf, penOf } from "./free.ts";
-import { hueOf, ICON, LINE, LOOK, between, iconOf, isIcon, fontSize, insets, isOpen, labelOf, lastLine, lid, nameOf, penWidth, textWidth, title, sidesOf, signsOf, type Face, type Item, type Kind, type Point, type Rect, type Role, type Shape, outer } from "./look.ts";
+import { blank, hueOf, ICON, LINE, LOOK, between, iconOf, isIcon, fontSize, insets, isOpen, labelOf, lastLine, lid, nameOf, penWidth, textWidth, title, sidesOf, signsOf, type Face, type Item, type Kind, type Point, type Rect, type Role, type Shape, outer } from "./look.ts";
 import { CODE, height, rows, type Row, type Run } from "./rich.ts";
 import * as compact from "./draw-snug.ts";
 import { PAD as SNUG_PAD, heading, headingBelow, headingSize, headingTag, isFrame, isRow, placeOf } from "./snug.ts";
 import { BAR, padding, at as cell, grid, isBars, number, read, rowRect, tint } from "./table.ts";
 import { badgeOf, bodyOf, chipInks, faceOf, full, inLine, inWords, inkOn, own, paint, tickInks, wash, type Badge, type Body, type Shadow } from "./paint.ts";
 import { isChart, isGrid } from "./chart.ts";
+import { drawLayer, isLayer } from "./layers.ts";
 import { chart, wearsColor } from "./draw-chart.ts";
 import { legends } from "./legend.ts";
 import { ARRIVE, GLOW, TICK, arrivals, ease, glows, hasArrived, landing, shownRect, sliding, ticks } from "./motion.ts";
@@ -16,7 +17,7 @@ import { insideOf, levelItems, roomOf, trail, viewAround, wallOf, type Inside } 
 import { routes, type Route } from "./route.ts";
 import { NO, YES, ideas } from "./maybe.ts";
 import { nameRows } from "./plot.ts";
-import { all, allRoutes, allSums, app, around, has, here, inner, inOrder, isCard, items, opened, ordered, pieceOf, right, routesWith, selection, sourceOf, tell, touches, view } from "./state.ts";
+import { all, allRoutes, allSums, app, around, contents, has, here, inner, inOrder, isCard, items, opened, ordered, pieceOf, right, routesWith, selection, sourceOf, tell, touches, view } from "./state.ts";
 
 export const canvas = document.querySelector<HTMLCanvasElement>("#board")!;
 /** Where everything is drawn: the board, or for a moment a small picture of it. */
@@ -24,6 +25,8 @@ export let c = canvas.getContext("2d")!;
 
 /** Drawn on top while the person works: guides, the selection frame, an arrow on its way. */
 export const overlay = {
+  /** The questions of the form this board follows, by the part they belong to (templates.ts). */
+  asks: new Map<string, string>(),
   guides: [] as [Point, Point][],
   marquee: null as Rect | null,
   draft: null as Item | null,
@@ -168,6 +171,8 @@ function pen(kind: Kind, shape: Shape, w: number, h: number, id: string): { edge
   }
   return p;
 }
+
+const plate = (i: Item, r: Rect, b: Body) => drawLayer(i, r, b, { c, zoom: view.zoom, byHand: paint.drawn ? (points, part) => byHand(points, true, seedOf(i.id) + part, 0.8) : null });
 
 const broken = new WeakMap<Item, { key: string; rows: Row[]; high: number }>();
 export function rowsOf(i: Item, room: number): { rows: Row[]; high: number } {
@@ -598,7 +603,19 @@ export function nameBox(i: Item): Rect {
   if (fontSize("section", i.size) >= size || i.w * view.zoom < 40) return t;
   return { x: i.x + 4, y: i.y - 14 - size, w: Math.min(i.w - 8, textWidth(i.text, size, "heading")), h: size + 12 };
 }
+/** What an empty part of a form is for, pale, until something stands in it. It is not on the board and in no picture of it. */
+function purpose(i: Item, r: Rect): void {
+  const q = overlay.asks.get(i.id);
+  if (!q || view.zoom < 0.3 || r.w < 120 || r.h < 60 || contents(i).length) return;
+  const words = { ...blank("ask", "text"), text: q } as Item, room = r.w - 40;
+  let y = r.y + 20;
+  c.save();
+  const { rows, high } = rowsOf(words, room);
+  if (high <= r.h - 28) for (const row of rows) writeRow(words, row, r.x + 20, y + row.y, room, false, { first: paint.second, second: paint.second, plate: true });
+  c.restore();
+}
 function section(i: Item, r: Rect): void {
+  purpose(i, r);
   if (i.snug) return compact.section(i, r);
   const f = paint.section, line = penOf(i.line), color = line ? own(line.color, true) : i.line ? "#00000000" : hueOf(i) === "ink" ? f.edge : inLine(hueOf(i)).slice(0, 7) + (paint.drawn ? "" : "A6");
   if (i.style !== "bare") {
@@ -776,7 +793,7 @@ function often(i: Item, r: Rect): void {
 /** `only` the words, because the body is there. */
 function front(i: Item, r: Rect, only = false): void {
   if (i.kind === "section") section(i, r);
-  else if (isPlain(i) && ["box", "note", "pen"].includes(i.kind)) {
+  else if (isPlain(i) && !isLayer(i) && ["box", "note", "pen"].includes(i.kind)) {
     if (!only) plainly(i, r);
     const ink = i.kind === "pen" ? "" : wordsOn(i);
     if (ink) words(i, r, { first: ink, second: ink, plate: false });
@@ -788,6 +805,11 @@ function front(i: Item, r: Rect, only = false): void {
   } else if (isFrame(i)) compact.frame(i, r);
   else if (i.kind === "box" || i.kind === "note") {
     const b = bodyOf(i), row = isRow(i);
+    if (isLayer(i)) {
+      // Its words stand below it, on the ground.
+      if (i.style !== "bare" && !only) plate(i, r, b);
+      return words(i, r, mainInks());
+    }
     if (i.style !== "bare" && !only) body(row ? "box" : i.kind, i.shape, r, b, i.id);
     if (row) return compact.row(i, r, b);
     words(i, r, { first: b.text, second: b.second, plate: i.style !== "fill" });
@@ -981,7 +1003,8 @@ function closed(i: Item, r: Rect, n: { all: number; open: number }, within = fal
   const solid = (!bare || isPlain(i)) && i.kind !== "image";
   if (solid && cut < 1) {
     c.globalAlpha = alpha * (1 - cut);
-    if (isPlain(i)) plainly(i, r);
+    if (isLayer(i)) plate(i, r, bodyOf(i));
+    else if (isPlain(i)) plainly(i, r);
     else body(isRow(i) ? "box" : i.kind, i.shape, r, bodyOf(i), i.id);
   }
   // One name goes before the other one comes.

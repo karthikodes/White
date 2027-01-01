@@ -284,6 +284,7 @@ impl Lay<'_> {
                 let inner = if kids.is_empty() { 30.0 } else { self.group(&kids, Some(k), w - 2.0 * PAD, None) };
                 snug::band(&one(w)) + inner + PAD
             }
+            _ if crate::draw::layers::is(i) => crate::draw::layers::USUAL + crate::draw::layers::below(&one(w)),
             _ if snug::is_row(i) && i.style != Style::Bare => look::height_for(&one(w)).max(42.0),
             _ => look::height_for(&one(w)),
         }
