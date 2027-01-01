@@ -61,10 +61,18 @@ What you or an AI write in lines is laid out by White: things stand close togeth
 | a table with "higher is better" in its name | the best is green, and a column of differences gets small bars |
 
 - **Move anything.** What you have dragged stays where you put it, and the rest is laid out around it. **Tidy** gives everything back to White.
-- **Colours for the whole board:** the button with the palette at the top right has day, night, sunset, forest, ocean, sand, and a field for any colour of yours.
+- **Colours for the whole board:** the button with the palette at the top right has day, night, black, sunset, forest, ocean, sand, and a field for any colour of yours.
   In lines it is `[palette sunset]` or `[palette #5B9DFF]`. A single box takes a colour of its own as before.
 - **Nothing is left out in silence.** If White has no place for a word of an AI, its answer says so.
 - **Boards from before 0.6.0** stay as they are until you press Tidy or choose a palette. White 0.5.0 and older cannot open a new board, and leave the file as it is.
+
+## By hand
+
+- **Templates:** "All templates" on an empty board, or **Template** under Insert. There are 32, such as SWOT, roadmap and retrospective. Each empty part says what belongs into it, pale, until something
+  stands there. One undo takes the whole template away.
+- **The small map:** the last button beside the zoom. It shows the whole board and a frame for what you see. Click or drag on it to go there.
+- **The eraser:** in the drawer of the **Pen**. It wipes out pen lines and nothing else, and one undo brings back all that one stroke took.
+- **Line up:** choose two or more things, then **Line up** in their bar: by an edge, by the middle, or with equal gaps. What is in a section goes along.
 
 ## Connect by hand
 
@@ -143,6 +151,7 @@ original moves. The same file twice is kept once.
 From a terminal, or for your AI:
 
 ```
+white picture plan.chalk --phone        # lines in, a picture out: no board, nothing running. Also --to svg or pdf, --look night
 white export plan.board.json --to docx   # also pptx, xlsx, md, and others: white export --help
 ```
 
@@ -179,6 +188,13 @@ on the second one says whose inside it has. "Give it an inside of its own" parts
 
 - **How often it is there:** the field "There ... times" under Meaning, for example for three servers that are all alike. A small ×3 stands on its corner.
 - **For your AI:** `Second database [same as Database]` and `Shop server [x3]`.
+
+## Neural networks
+
+Three shapes draw the parts of a network: **Layer**, a plate seen from the side, **Block**, one with stripes for several steps in one, and **Neurons**. Pull an edge: the higher a layer, the
+larger its picture, and the wider, the more channels it has. Its words stand below it. Say under Meaning that it is there 6 times, and six of them stand one behind the other.
+
+**For your AI:** `Conv [layer, x6]`, `Attention [block]`, `Classifier [neurons]`.
 
 ## Numbers that add up
 
