@@ -1,5 +1,15 @@
 # What is new
 
+## 0.6.1
+
+- The buttons stand at the left of the window, and what they open stands beside them. On a phone they stay at the bottom.
+- 32 templates for people, such as SWOT, roadmap and retrospective: on an empty board, and under Insert. Each part says what belongs into it until something stands there.
+- A small map of the whole board, an eraser for the pen, and buttons that line things up or give them equal gaps.
+- The parts of a neural network as shapes: layer, block and neurons. And a black palette.
+- `white picture plan.chalk` turns a few lines into a picture in one step, as PNG, SVG or PDF. No board is kept and nothing has to run. `--phone` makes a tall one.
+- A drawing is understood without its brackets or its colon. When nothing stands below it, White says so and does not leave an empty box behind in silence.
+- The small words beside a table's name can be read at every zoom.
+
 ## 0.6.0
 
 - New boards are compact and in colour: things stand close together, line up and have short arrows. Nobody has to say where anything goes.

@@ -14,6 +14,9 @@ The tools `look`, `draw`, `arrange`, `say`, `wait`, `picture` and `map` belong t
 2. **Few words in a box.** A name of two to four words, never a sentence. One whole idea is one `draw`.
 3. **Detail inside.** At most about nine boxes on a level. What belongs to one box goes into it: `inside Checkout:` and the lines indented under it.
 
+**Only a picture is wanted,** for a document or a chat? Then no board is needed: `white picture plan.chalk --out plan.png` in a terminal, with the same lines as in
+`draw`. Charts are drawn too (`Sales [line]:`). `--look night`, `--phone` for a tall one, `--to svg` or `pdf`.
+
 For a plan, a decision, an agreement or an architecture ask `look` with `framework` first: it knows good forms. To show or
 explain a project, that form is "project map". `map` is for the code alone: which files use which.
 
