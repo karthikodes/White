@@ -1,5 +1,5 @@
-// The welcome: three questions on a small board of their own, the first time White is opened on a computer. An answer draws
-// the arrow, and the board glides on. Nothing on the computer changes before a press on a button that says what it does, and
+// The welcome, the first time White is opened on a computer: who draws here, and what the first board is about. From the menu it
+// asks for the look as well. An answer draws the arrow, and the board glides on. Nothing on the computer changes before a press on a button that says what it does, and
 // whoever leaves keeps the usual settings. What was answered is kept by the program, see src/setup.rs.
 import { asking, called } from "./ask.ts";
 import { chat, isWriting, linger, say } from "./chat.ts";
@@ -73,10 +73,12 @@ export async function setUp(first = false): Promise<void> {
   chat.open(false);
   const words = h("textarea", { "aria-label": "What are you working on?", spellcheck: false, placeholder: "We're opening a second coffee shop in spring and need to plan it", maxLength: 3000 }) as HTMLTextAreaElement;
   const way = h("div", { class: "way" }), dialog = (box = h("dialog", { id: "welcome", "aria-label": `Set up ${NAME}`, tabIndex: -1 }) as HTMLDialogElement);
+  /** The first time the look is not asked for: it is that of the computer, and the button with the palette changes it. */
+  const many = first ? 2 : 3;
   const steps: { stop: HTMLElement; all: HTMLElement[]; wide: number; go: HTMLElement }[] = [];
   const step = (title: string, under: HTMLElement, all: HTMLElement[], wide: number, go: HTMLElement, foot: Child, ...inside: Child[]) => {
     const card = h("section", {}, h("div", { class: "in" }, h("h1", { tabIndex: -1 }, title), under, ...inside), h("footer", {}, foot, go));
-    const stop = h("div", { class: "stop1" }, card, steps.length < 2 && h("i", { class: "join" }), steps.length < 2 && html(`<svg class="head" viewBox="0 0 16 18" aria-hidden="true"><path d="M5 2l9 7-9 7"/></svg>`));
+    const stop = h("div", { class: "stop1" }, card, steps.length < many - 1 && h("i", { class: "join" }), steps.length < many - 1 && html(`<svg class="head" viewBox="0 0 16 18" aria-hidden="true"><path d="M5 2l9 7-9 7"/></svg>`));
     steps.push({ stop, all, wide, go });
     way.append(stop);
   };
@@ -103,7 +105,7 @@ export async function setUp(first = false): Promise<void> {
     else document.startViewTransition(change).finished.catch(() => {});
   } }, board(d), h("span", {}, name)));
   choose(looks, looks[WAYS.findIndex((w) => w[0] === worn())]!);
-  step("How should it look?", h("p", {}, "Press one and see. You can change it any time."), looks, 2, press("Next", "on", () => to(1)), h("small", {}, "Three questions, half a minute"),
+  if (!first) step("How should it look?", h("p", {}, "Press one and see. You can change it any time."), looks, 2, press("Next", "on", () => to(1)), null,
     h("div", { class: "looks", role: "radiogroup", "aria-label": "Look" }, ...looks));
 
   // 2. Who may draw here. Connecting happens on the button and nowhere else.
@@ -139,8 +141,8 @@ export async function setUp(first = false): Promise<void> {
       r.small.textContent = !r.p ? "Cursor, LM Studio and others: I show you the line to paste" : working && asked.includes(r) ? "Connecting" : facts(r.p);
     }
     const some = rows.some((r) => r.p?.found || (r.p && ready(r.p)));
-    // Without anybody who could have ideas nobody is asked about them.
-    own.hidden = !some && !rows.some((r) => r.ticked);
+    // Without anybody who could have ideas nobody is asked about them, and the first time the usual is taken.
+    own.hidden = first || (!some && !rows.some((r) => r.ticked));
     under.textContent = some ? `I looked on this computer. The ones you tick can use ${NAME} from now on.` : "I found no AI on this computer. You can draw alone, and connect one later.";
     link.textContent = working ? "One moment" : asked.length > 2 ? `Connect all ${asked.length}` : asked.length === 2 ? "Connect both" : asked.length ? `Connect ${asked[0]!.p!.name}` : rows.some((r) => r.ticked) ? "Next" : "Nobody for now";
     (link as HTMLButtonElement).disabled = working;
@@ -168,18 +170,18 @@ export async function setUp(first = false): Promise<void> {
     const mine = rows.filter((r) => r.p && r.ticked && ready(r.p)), who = mine.find((r) => r.p!.id === s.with) ?? mine.find((r) => r.p!.signed_in !== false) ?? mine[0];
     if ((who?.p!.id ?? null) !== s.with) s.with = who?.p!.id ?? null, await tell({ with: s.with });
     drawLast();
-    if (!box || at !== 1) return;
+    if (!box || at !== many - 2) return;
     if (!went.every(Boolean)) return link.focus({ preventScroll: true });
     // Long enough to read that it worked.
     if (went.length) await new Promise((r) => setTimeout(r, 500));
-    if (at === 1) to(2);
+    if (at === many - 2) to(many - 1);
   };
   const ideas = ([["suggest", "Suggest first"], ["draw", "Just draw"]] as const).map(([id, name], k) => h("button", { type: "button", role: "radio", on: () => (choose(ideas, ideas[k]!), (s.ideas = id), void tell({ ideas: id })) }, name));
   choose(ideas, ideas[s.ideas === "draw" ? 1 : 0]!);
   const own = h("div", { class: "ideas" }, h("span", { id: "own" }, "When they have ideas of their own"), h("div", { class: "two2", role: "radiogroup", "aria-labelledby": "own" }, ...ideas));
   const more = h("details", {}, h("summary", {}, "What this changes"), does);
   more.addEventListener("toggle", () => more.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" }));
-  step("Who draws with you?", under, rows.map((r) => r.el), 1, link, back(),
+  step("Who draws with you?", under, rows.map((r) => r.el), 1, link, first ? h("small", {}, "Two questions, and you draw") : back(),
     h("div", { class: "ais" }, ...rows.flatMap((r) => [r.el, r.below])),
     own,
     more);
@@ -220,7 +222,7 @@ export async function setUp(first = false): Promise<void> {
     if (!box) return;
     box = front = null;
     dialog.classList.add("over");
-    if (at === 2) dialog.style.setProperty("--at", "3");
+    if (at === many - 1) dialog.style.setProperty("--at", String(many));
     void tell({ done: true });
     const end = () => {
       dialog.close();
@@ -328,5 +330,7 @@ export async function greet(): Promise<void> {
   // An AI that started White is about to draw. It must not draw behind a curtain.
   if (pages.some((p) => p.agents.length)) return;
   void tell({ done: true });
+  // Whoever let their AI install White has answered already.
+  if (s.programs.some((p) => p.id !== "local" && p.connected !== "no")) return;
   if (!all.trash && !pages.some((p) => p.items || p.trouble)) await setUp(true);
 }

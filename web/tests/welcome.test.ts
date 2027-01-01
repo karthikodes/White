@@ -1,4 +1,4 @@
-// The three questions at the first start: when they come, what they change, and that nothing happens unasked.
+// The two questions at the first start, and the three from the menu: when they come, what they change, and that nothing happens unasked.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright-core";
@@ -23,6 +23,16 @@ const at = (p: Page) => p.locator("#welcome .now h1").textContent();
 const on = (p: Page) => p.locator("#welcome .now .on");
 const gone = (p: Page) => p.waitForFunction(() => !document.querySelector("#welcome"));
 const names = (p: Page) => p.evaluate(() => [...(window as any).whiteboard.items.values()].map((i: any) => i.text).filter(Boolean));
+
+/** All three questions, as the menu asks them. */
+async function asked(setup: object = {}, how: Parameters<typeof open>[2] = {}) {
+  const r = await fresh({ done: true, ...setup }, how);
+  await r.p.waitForFunction(() => (window as any).whiteboard?.app.ready);
+  await r.p.locator("#menu").click();
+  await r.p.getByRole("button", { name: "Set up White" }).click();
+  await up(r.p);
+  return r;
+}
 
 test("it comes by itself once, and never to somebody who has drawn before", async () => {
   const { p, s } = await fresh();
@@ -50,8 +60,7 @@ test("it comes by itself once, and never to somebody who has drawn before", asyn
 });
 
 test("a look changes the whole page at the press, and the program keeps it", async () => {
-  const { p, s } = await fresh();
-  await up(p);
+  const { p, s } = await asked();
   const ground = () => p.evaluate(() => getComputedStyle(document.querySelector("#welcome")!).backgroundImage), before = await ground();
   await p.getByRole("radio", { name: "Night" }).click();
   assert.notEqual(await ground(), before);
@@ -62,10 +71,22 @@ test("a look changes the whole page at the press, and the program keeps it", asy
   assert.equal(await p.getByRole("radio", { name: "Notebook" }).getAttribute("aria-checked"), "true");
 });
 
+test("the first time there are two questions, and none for somebody whose AI has installed White", async () => {
+  const { p } = await fresh();
+  await up(p);
+  assert.equal(await at(p), "Who draws with you?");
+  assert.deepEqual([await p.locator("#welcome .stop1").count(), await p.locator("#welcome .back").count(), await p.locator("#welcome .join").count()], [2, 1, 1]);
+  for (const connected of ["yes", "plugin"] as const) {
+    const { p, s } = await fresh({ programs: [{ ...CLAUDE, connected }, CODEX] });
+    await p.waitForFunction(() => (window as any).whiteboard?.app.ready);
+    await pause(400);
+    assert.deepEqual([await p.locator("#welcome").count(), await p.locator("#starts").isVisible(), s.setup.done], [0, true, true], connected);
+  }
+});
+
 test("programs are there at once, whoever is signed in is found out later, and the button says what it does", async () => {
   const { p, s } = await fresh({ programs: [{ ...CLAUDE, signed_in: null }, { ...CODEX, signed_in: null }, { ...CODEX, id: "local", name: "LM Studio", found: false, needs: "Needs LM Studio or Ollama" }] });
   await up(p);
-  await on(p).click();
   const row = (name: string) => p.getByRole("checkbox", { name: new RegExp(`^${name}`) });
   assert.match((await row("Claude Code").textContent())!, /Found$/);
   assert.equal(await on(p).textContent(), "Connect both");
@@ -95,7 +116,6 @@ test("one that cannot be connected says why in its row, and the other counts", a
   const { p, s } = await fresh({}, {}, { wait: 250, answers: { codex: { wrong: "It could not be added. Codex says: no room left.", next: "by hand", run: "codex mcp add white" } } });
   await up(p);
   await on(p).click();
-  await on(p).click();
   await p.waitForFunction(() => [...document.querySelectorAll(".ais small")].filter((e) => e.textContent === "Connecting").length === 2);
   assert.equal(await on(p).isDisabled(), true);
   await p.waitForSelector("#welcome .wrong");
@@ -120,7 +140,6 @@ test("the first sentence is the first line of the chat, and without an AI the fo
   const one = await fresh();
   await up(one.p);
   await on(one.p).click();
-  await on(one.p).click();
   await one.p.waitForFunction(() => document.querySelector("#welcome .now textarea"));
   await one.p.getByRole("button", { name: "Plan a project" }).click();
   await one.p.keyboard.type("a second coffee shop");
@@ -133,14 +152,8 @@ test("the first sentence is the first line of the chat, and without an AI the fo
   const alone = async () => {
     const r = await fresh({ programs: [{ ...CLAUDE, found: false, needs: "Not on this computer" }] });
     await up(r.p);
-    await on(r.p).click();
     assert.match((await r.p.locator("#welcome .now .in > p").textContent())!, /found no AI/);
-    // Nobody could have ideas, until some other app is to be connected.
-    const other = r.p.getByRole("checkbox", { name: "Another app" });
     assert.ok(await r.p.locator("#welcome .now .ideas").isHidden());
-    await other.click();
-    assert.ok(await r.p.locator("#welcome .now .ideas").isVisible());
-    await other.click();
     await on(r.p).click();
     return r.p;
   };
@@ -167,20 +180,18 @@ test("the first sentence is the first line of the chat, and without an AI the fo
 });
 
 test("whoever leaves keeps what was answered, and nothing else happened", async () => {
-  const { p, s } = await fresh();
-  await up(p);
+  const { p, s } = await asked();
   await p.getByRole("radio", { name: "Night" }).click();
   await on(p).click();
   await p.keyboard.press("Escape");
   await gone(p);
-  assert.deepEqual(s.said.map((x) => [x.path, x.body]), [["/setup", { done: true }], ["/setup", { look: "night" }], ["/setup", { done: true }]]);
+  assert.deepEqual(s.said.map((x) => [x.path, x.body]), [["/setup", { look: "night" }], ["/setup", { done: true }]]);
   assert.equal(await p.evaluate(() => document.documentElement.classList.contains("dark")), true);
   assert.match((await p.locator("#notes").textContent())!, /menu, under "Set up White"/);
   assert.equal(await p.evaluate(() => document.activeElement!.id), "board");
   // Nothing on a Mac either, unless it is ticked.
   const two = await fresh({ mac: true });
   await up(two.p);
-  await on(two.p).click();
   await on(two.p).click();
   await two.p.waitForFunction(() => document.querySelector("#welcome .now textarea"));
   await two.p.getByRole("checkbox", { name: "Also put White in my Applications" }).click();
@@ -190,8 +201,7 @@ test("whoever leaves keeps what was answered, and nothing else happened", async 
 });
 
 test("keys alone are enough, each heading is said, and only the page in front can be reached", async () => {
-  const { p, s } = await fresh();
-  await up(p);
+  const { p, s } = await asked();
   const focused = () => p.evaluate(() => document.activeElement!.textContent);
   assert.equal(await focused(), "How should it look?");
   await p.keyboard.press("3");
@@ -202,6 +212,7 @@ test("keys alone are enough, each heading is said, and only the page in front ca
   assert.equal(await focused(), "Day");
   await p.keyboard.press("Enter");
   assert.equal(await focused(), "Who draws with you?");
+  assert.ok(await p.locator("#welcome .now .ideas").isVisible());
   assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll<HTMLElement>("#welcome .stop1")].map((e) => e.inert)), [true, false, true]);
   await p.keyboard.press("2");
   assert.equal(await on(p).textContent(), "Connect Claude Code");
@@ -225,8 +236,7 @@ test("keys alone are enough, each heading is said, and only the page in front ca
 
 test("it fits a phone and a low window: what is in it scrolls, and the buttons stay", async () => {
   for (const [w, h, touch] of [[360, 640, true], [1100, 600, false], [1280, 480, false]] as const) {
-    const { p } = await fresh({ mac: true, programs: [CLAUDE, CODEX, { ...CODEX, id: "local", name: "A model on this computer" }] }, { w, h, touch });
-    await up(p);
+    const { p } = await asked({ mac: true, programs: [CLAUDE, CODEX, { ...CODEX, id: "local", name: "A model on this computer" }] }, { w, h, touch });
     for (let n = 0; n < 3; n++) {
       const r = await p.evaluate(() => {
         const card = document.querySelector("#welcome .now section")!.getBoundingClientRect(), on = document.querySelector("#welcome .now .on")!.getBoundingClientRect(), top = document.querySelector("#welcome .top")!.getBoundingClientRect();
@@ -276,12 +286,9 @@ async function newComputer(how: Parameters<typeof open>[2] = {}) {
 test("the whole way with the real program: from the first page to the first board, and the next page knows", async () => {
   const { env, log, w, p } = await newComputer(), setup = () => JSON.parse(readFileSync(join(env.WHITE_DATA!, "setup.json"), "utf8"));
   await up(p);
-  await p.getByRole("radio", { name: "Night" }).click();
-  await on(p).click();
   await p.waitForFunction(() => /Found, signed in/.test(document.querySelector(".ais")!.textContent!));
   assert.match((await p.getByRole("checkbox", { name: "Codex" }).textContent())!, /Not on this computer/);
   assert.deepEqual(log().filter((a) => a[0] === "mcp"), [], "looking connects nobody");
-  await p.getByRole("radio", { name: "Just draw" }).click();
   await on(p).click();
   await p.waitForFunction(() => document.querySelector("#welcome .now textarea"));
   assert.deepEqual(log().filter((a) => a[0] === "mcp"), [["mcp", "add", "--scope", "user", "white", "--", program, "mcp"]]);
@@ -315,12 +322,13 @@ test("the whole way with the real program: from the first page to the first boar
   await pause(900);
   await rest(p);
   assert.deepEqual([await p.locator("#talk.open").count(), await covered()], [1, 0]);
-  // Its ideas are drawn right away, as was asked for.
-  assert.equal(await p.evaluate(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.maybe)), false);
-  assert.deepEqual(setup(), { done: true, look: "night", ideas: "draw" });
+  // Its ideas stand there pale, which is the usual.
+  assert.equal(await p.evaluate(() => [...(window as any).whiteboard.items.values()].some((i: any) => i.maybe)), true);
+  assert.deepEqual(setup(), { done: true, look: null, ideas: "suggest" });
   // Another browser, or the window on a Mac, is dressed the same and asks nothing.
   const q = await open(b, w.address, { calm: true });
-  await q.waitForFunction(() => document.documentElement.classList.contains("dark"));
+  await q.waitForFunction(() => (window as any).whiteboard?.app.ready);
+  await pause(300);
   assert.equal(await q.locator("#welcome").count(), 0);
   await q.keyboard.press("Escape");
   await q.locator("#look").click();

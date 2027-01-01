@@ -110,7 +110,8 @@ main() {
       say "  export PATH=\"\$HOME/.local/bin:\$PATH\""
       say "" ;;
   esac
-  "$white" </dev/null
+  # What stands behind the name of this script is for White itself, such as: setup --connect codex
+  "$white" "$@" </dev/null
 }
 
 main "$@"

@@ -36,14 +36,23 @@ This is an early version. It works, I use it on a Mac, and it changes every day.
 
 ## Start
 
-**With Claude Code**, type this in it. It brings White along, and Claude can use it at once:
+**Give this to your AI**, in Claude Code or Codex. It installs White, connects itself and opens your first board. You do nothing else:
+
+```
+Install White for me and draw a first board: https://raw.githubusercontent.com/karthikodes/White/main/INSTALL.md
+```
+
+From the next chat on, just say *draw how our checkout works on the whiteboard*. Or press **Ask AI** on the board and write there.
+
+<details>
+<summary><b>I would rather do it myself</b></summary>
+
+**In Claude Code**, on a Mac or Linux, type this. Then say `/white:setup`:
 
 ```
 /plugin marketplace add karthikodes/White
 /plugin install white@white
 ```
-
-Then say `/white:setup`, or just *draw how our checkout works on the whiteboard*. (Mac and Linux. On Windows take one of the other ways.)
 
 **In a terminal**, on a Mac or Linux:
 
@@ -51,8 +60,10 @@ Then say `/white:setup`, or just *draw how our checkout works on the whiteboard*
 curl -fsSL https://raw.githubusercontent.com/karthikodes/White/main/install.sh | sh
 ```
 
-It fetches one file for your computer, checks that it is exactly the one it should be, and puts it into `~/.local/bin`. No password, and nothing else is changed.
-On Windows, take the `.exe` from the [newest release](https://github.com/karthikodes/White/releases/latest).
+It fetches one file for your computer, checks that it is exactly the one it should be, and puts it into `~/.local/bin`. No password, and nothing else is changed. White opens in your
+browser, finds the AI you have and connects the ones you tick.
+
+**On Windows**, take the `.exe` from the [newest release](https://github.com/karthikodes/White/releases/latest).
 
 **From the code**, with [Rust](https://www.rust-lang.org/tools/install) 1.92 or newer:
 
@@ -63,13 +74,12 @@ cargo build --release
 target/release/white
 ```
 
-White opens in your browser and asks three things: how it should look, which AI draws with you, and what you are working on. Half a minute later your first board stands there. `white app` makes White.app on a Mac: the same program with a window of its own.
+`white connect` connects Claude Code and Codex later, and shows what it changes before it does. Other programs that speak MCP start `white mcp` ([how](GUIDE.md#connect-by-hand)).
+`white app` makes White.app on a Mac: the same program with a window of its own.
+
+</details>
 
 ## Bring your AI
-
-The welcome finds Claude Code and Codex on your computer and connects the ones you tick. It shows what it changes before it does. Later, `white connect` does the same in a terminal. Other programs that speak MCP start `white mcp` ([how](GUIDE.md#connect-by-hand)).
-
-Then it works from both sides:
 
 - **From your AI:** say *Draw how our checkout works on the whiteboard, then wait for me there.*
 - **From the board:** press **Ask AI** and write. White starts the Claude Code or Codex you already have, on your own plan, and gives it the drawing tools only. It cannot open your files or run anything.

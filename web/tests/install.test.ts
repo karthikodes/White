@@ -16,8 +16,8 @@ after(() => made.close());
 const script = (version: string, program: string, file?: Buffer) => made.script(real, version, program, file);
 const home = () => mkdtempSync(join(tmpdir(), "white-home-"));
 /** Runs it as `curl ... | sh` does. */
-const sh = (text: string, HOME: string, more: NodeJS.ProcessEnv = {}) => new Promise<{ code: number; said: string }>((done) => {
-  const c = spawn("sh", [], { env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME, ...more } });
+const sh = (text: string, HOME: string, more: NodeJS.ProcessEnv = {}, words: string[] = []) => new Promise<{ code: number; said: string }>((done) => {
+  const c = spawn("sh", words.length ? ["-s", "--", ...words] : [], { env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME, ...more } });
   let said = "";
   for (const o of [c.stdout, c.stderr]) o.on("data", (d) => (said += d));
   c.stdin.on("error", () => {});
@@ -37,6 +37,12 @@ test("it fetches one file, checks it, puts it there and opens White", async () =
   assert.deepEqual(made.asked.splice(0), []);
   assert.match((await sh(script("9.9.0", white("9.9.0")), h)).said, /White 9\.9\.0 is there: \S+ \(it was 9\.8\.7\)/);
   assert.equal(there(h), white("9.9.0"));
+});
+
+test("what stands behind it is for White: an AI installs it and answers for the person in one step", async () => {
+  const h = home(), file = script("9.8.7", white("9.8.7"));
+  const r = await sh(file, h, {}, ["setup", "--connect", "codex", "--first", "My shop"]);
+  assert.deepEqual([r.code, readFileSync(join(h, "log"), "utf8")], [0, "started setup --connect codex --first My shop\n"], r.said);
 });
 
 test("anything but the exact file changes nothing", async () => {
