@@ -204,6 +204,47 @@ fn the_place_of_a_drawing_needs_no_brackets() {
         }
     }
 }
+/// Agents forget the colon or write a capital. With SVG below it is meant as a drawing all the same.
+#[test]
+fn a_drawing_is_known_by_the_svg_below_it() {
+    let rect = "<rect width=\"10\" height=\"10\" fill=\"red\"/>";
+    for head in ["drawing Sign at 0,0", "drawing Sign [at 0,0]", "Drawing Sign at 0,0:", "Drawing Sign"] {
+        for space in ["  ", ""] {
+            let h = hub("free-loose");
+            scribble(&h, &format!("{head}\n\n{space}{rect}\nShop"));
+            let b = h.state().board.clone();
+            let d = b.items.values().find(|i| i.kind == Kind::Drawing).unwrap_or_else(|| panic!("{head}"));
+            assert_eq!((d.text.as_str(), d.x, d.y, b.pieces_of(&d.id).len()), ("Sign", 0.0, 0.0, 1), "{head}");
+            assert_eq!(item(&b, "Shop").kind, Kind::Box);
+        }
+    }
+    // Words that only begin like one stay what they are.
+    let h = hub("free-words");
+    scribble(&h, "Drawing room\nDrawing conclusions -> Report\ndrawing board:\n  Pen\n");
+    let b = h.state().board.clone();
+    assert!(b.items.values().all(|i| i.kind != Kind::Drawing));
+    item(&b, "Drawing room");
+}
+/// An empty box in the place of a picture is not what anybody wanted, so it is said.
+#[test]
+fn a_drawing_with_nothing_below_says_so() {
+    let all = |h: &std::sync::Arc<crate::hub::Hub>, lines: &str| {
+        let mut r = crate::chalk::Reader::default();
+        let mut n = r.number(lines);
+        n.extend(r.end());
+        h.draw(&crate::tests::claude(), &mut r, n, Default::default())
+    };
+    for head in ["drawing Sign at 0,0:", "drawing Sign [at 0,0]:"] {
+        for more in ["", "Shop\n"] {
+            let h = hub("free-empty");
+            let d = all(&h, &format!("{head}\n{more}"));
+            assert!(format!("{:?} {:?}", d.notes, d.report.notes).contains("no SVG lines below"), "{head} {more} {:?} {:?}", d.notes, d.report.notes);
+        }
+    }
+    let h = hub("free-section");
+    let d = all(&h, "drawing board:\n  Pen\n");
+    assert!(!format!("{:?}", d.notes).contains("no SVG"), "{:?}", d.notes);
+}
 /// A place that somebody says is one, on a compact board too.
 #[test]
 fn what_is_exact_or_has_a_place_stays_there_on_a_compact_board() {

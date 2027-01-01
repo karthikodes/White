@@ -995,6 +995,23 @@ fn heads_drawing(line: &str) -> Option<(&str, usize)> {
     let name = t.trim_end().strip_prefix("drawing ")?.strip_suffix(':')?.trim();
     (!name.is_empty()).then(|| (name, line.len() - t.len()))
 }
+/// The same without its colon or with a capital, which only the SVG below it (`next`) tells from other words.
+fn heads_drawing_loosely<'a>(line: &'a str, next: Option<&str>) -> Option<(&'a str, usize)> {
+    let svg = next?.trim_start().strip_prefix('<')?.starts_with(|c: char| c.is_ascii_alphabetic());
+    let t = line.trim_start();
+    let (word, name) = t.split_once(' ')?;
+    let name = name.trim().trim_end_matches(':').trim_end();
+    (svg && word.eq_ignore_ascii_case("drawing") && !name.is_empty()).then(|| (name, line.len() - t.len()))
+}
+/// A drawing without anything drawn: what its line says by itself, which is a box or the name of a section.
+fn undrawn(name: &str, indent: usize) -> Result<Option<Read>, String> {
+    let placed = placed_name(name);
+    let mut read = read_line(&format!("{}drawing {placed}:", " ".repeat(indent)))?;
+    if let Some(r) = read.as_mut().filter(|_| placed.contains("[at ")) {
+        r.notes.push(format!("{} has no SVG lines below it, so it is only a box. Lines such as `<rect .../>` below it, indented, make it a drawing", quote(&format!("drawing {}", name.trim()))));
+    }
+    Ok(read)
+}
 /// How many elements a line opens and does not close.
 fn opens(line: &str) -> i64 {
     let mut n = 0;
@@ -2124,7 +2141,8 @@ impl Reader {
             if self.sheet.is_some() && self.on_the_sheet(l, &mut out) {
                 continue;
             }
-            if let Some((name, indent)) = heads_drawing(l).filter(|_| !self.ended && self.json.is_none()) {
+            let below = || rest.clone().find(|n| !n.trim().is_empty());
+            if let Some((name, indent)) = heads_drawing(l).or_else(|| heads_drawing_loosely(l, below())).filter(|_| !self.ended && self.json.is_none()) {
                 self.sheet = Some(Sheet { head: (name.into(), indent, self.count), begun: false, text: String::new(), first: 0, named: false, deep: 0 });
                 continue;
             }
@@ -2201,7 +2219,7 @@ impl Reader {
             self.put_sheet(out);
         } else {
             let (name, indent, line) = s.head.clone();
-            out.push((line, read_line(&format!("{}drawing {name}:", " ".repeat(indent)))));
+            out.push((line, undrawn(&name, indent)));
         }
         self.sheet = None;
         false
@@ -2225,7 +2243,7 @@ impl Reader {
         // Something in it was never closed, which its reader says, or nothing stood below the name.
         self.put_sheet(&mut out);
         if let Some(s) = self.sheet.take().filter(|s| !s.begun) {
-            out.push((s.head.2, read_line(&format!("{}drawing {}:", " ".repeat(s.head.1), s.head.0))));
+            out.push((s.head.2, undrawn(&s.head.0, s.head.1)));
         }
         out.extend(self.json.take().map(|(at, _)| (at, Err("a bracket in the JSON behind `with` is never closed".into()))));
         out
